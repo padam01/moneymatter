@@ -1,6 +1,7 @@
 import type { TransactionFilterParams } from '@/api/transactions';
 import { getBankRowPermissions } from '@/common/utils/bank-row-permissions';
 import type { BulkEditFormValues } from '@/components/transactions-list/bulk-edit-dialog.vue';
+import { provideChatPageContext } from '@/composable/chat/use-chat-page-context';
 import { useAccountsStore } from '@/stores';
 import {
   type AccountModel,
@@ -33,6 +34,9 @@ export const isUndeletableTx = ({
   [tx, oppositeTx].some(
     (leg) => !!leg && !getBankRowPermissions({ transaction: leg, account: accountsRecord[leg.accountId] }).canDelete,
   );
+
+/** A page context carries a sample of the ticked rows; the server bounds it to the same size. */
+const CHAT_SELECTION_MAX_IDS = 50;
 
 /** The whole result set behind the loaded rows: its totals and the filters that produce it. */
 export interface MatchingTransactions {
@@ -115,6 +119,15 @@ export function useBulkTransactionActions({
       ? Math.max(allMatching.value.summary.count - excludedIds.value.size, 0)
       : selection.selectedCount.value,
   );
+
+  // The chat sees the rows ticked here (a sample of them when there are many), so "these" has an answer.
+  provideChatPageContext(() => {
+    const ids = [...selection.selectedIds.value];
+    if (ids.length === 0) return {};
+    return {
+      selection: { kind: 'transaction', ids: ids.slice(0, CHAT_SELECTION_MAX_IDS), total: selectedCount.value },
+    };
+  });
 
   const selectedTotals = computed(() => {
     const transactions = getTransactions();
