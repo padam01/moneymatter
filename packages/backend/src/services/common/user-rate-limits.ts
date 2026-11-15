@@ -34,3 +34,12 @@ export const RATE_SOURCE_SAVE_LIMIT = userRateLimit({ prefix: 'rate-source-save'
  * user typed, so it stays low enough that the endpoint cannot be used to hammer a host.
  */
 export const RATE_SOURCE_TEST_LIMIT = userRateLimit({ prefix: 'rate-source-test', windowSeconds: 60, maxAttempts: 20 });
+
+/** Chat attachment uploads: 30 per 10 minutes per user. */
+export const CHAT_ATTACHMENT_LIMIT = userRateLimit({ prefix: 'chat-attachment', windowSeconds: 10 * 60, maxAttempts: 30 });
+
+/** Chat messages and proposal comments: 30 per 10 minutes per user. */
+export const CHAT_MESSAGE_LIMIT = userRateLimit({ prefix: 'chat-message', windowSeconds: 10 * 60, maxAttempts: 30 });
+
+/** Chat card approvals: 120 per minute per user. */
+export const CHAT_APPROVAL_LIMIT = userRateLimit({ prefix: 'chat-approval', windowSeconds: 60, maxAttempts: 120 });

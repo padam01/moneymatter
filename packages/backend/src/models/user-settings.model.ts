@@ -5,12 +5,14 @@ import {
   AI_FEATURE,
   AI_PROVIDER,
   CATEGORY_ORDER_ROOT_KEY,
+  CHAT_RETENTION_OPTIONS,
   COLOR_THEME_BACKGROUNDS,
   COLOR_THEME_HEX_PATTERN,
   COLOR_THEME_IDS,
   COLOR_THEME_STRENGTHS,
   CURRENCY_DISPLAY_PREFERENCES,
   type CategoryMappingPreset,
+  type ChatRetentionDays,
   type ColorThemeSettings,
   DASHBOARD_DENSITIES,
   DASHBOARD_GRID_COLS,
@@ -116,6 +118,15 @@ const ZodAiSettingsSchema = z.object({
   customInstructions: z.string().max(AI_CUSTOM_INSTRUCTIONS_MAX_LENGTH).optional(),
   /** List order is priority: the first dialable connection answers unconfigured features. */
   connections: z.array(ZodAiConnectionSchema).max(MAX_AI_CONNECTIONS).optional(),
+  chat: z
+    .object({
+      retentionDays: z
+        .number()
+        .refine((days): days is ChatRetentionDays => CHAT_RETENTION_OPTIONS.some((option) => option === days))
+        .nullable()
+        .optional(),
+    })
+    .optional(),
 });
 
 const optionalFlag = z.boolean().optional();

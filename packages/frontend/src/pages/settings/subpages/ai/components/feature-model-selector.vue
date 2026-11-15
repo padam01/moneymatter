@@ -37,6 +37,7 @@
         </ModelSelectorCard>
       </template>
     </SettingsSection>
+    <ChatSettings />
   </div>
 </template>
 
@@ -52,6 +53,7 @@ import { type Component, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 
 import AiUsageMeterCard from './ai-usage-meter-card.vue';
+import ChatSettings from './features/chat-settings.vue';
 import CustomInstructions from './features/custom-instructions.vue';
 import ModelSelectorCard from './shared/model-selector-card.vue';
 

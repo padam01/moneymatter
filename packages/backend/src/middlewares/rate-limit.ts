@@ -4,7 +4,14 @@ import { TooManyRequests } from '@js/errors';
 import { logger } from '@js/utils';
 import Users from '@models/users.model';
 import { RateLimitService } from '@services/common/rate-limit.service';
-import { RATE_SOURCE_SAVE_LIMIT, RATE_SOURCE_TEST_LIMIT, type UserRateLimit } from '@services/common/user-rate-limits';
+import {
+  CHAT_APPROVAL_LIMIT,
+  CHAT_ATTACHMENT_LIMIT,
+  CHAT_MESSAGE_LIMIT,
+  RATE_SOURCE_SAVE_LIMIT,
+  RATE_SOURCE_TEST_LIMIT,
+  type UserRateLimit,
+} from '@services/common/user-rate-limits';
 import { getMaxSendInvitationsPerOwnerPer24h } from '@services/sharing/limits';
 import type { NextFunction, Request, Response } from 'express';
 
@@ -375,3 +382,12 @@ export const rateSourceTestRateLimit = createUserRateLimit({ limit: RATE_SOURCE_
 
 /** Rate-source save limit; the budget and its reason are on `RATE_SOURCE_SAVE_LIMIT`. */
 export const rateSourceSaveRateLimit = createUserRateLimit({ limit: RATE_SOURCE_SAVE_LIMIT });
+
+/** Chat attachment upload limit; uploads buffer and parse user supplied files. */
+export const chatAttachmentRateLimit = createUserRateLimit({ limit: CHAT_ATTACHMENT_LIMIT });
+
+/** Chat approval limit; approvals execute validated writes. */
+export const chatApprovalRateLimit = createUserRateLimit({ limit: CHAT_APPROVAL_LIMIT });
+
+/** Chat message limit; every message can start a model run. */
+export const chatMessageRateLimit = createUserRateLimit({ limit: CHAT_MESSAGE_LIMIT });

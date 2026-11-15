@@ -32,10 +32,22 @@ const READ_ONLY_PREFIXES = ['/billing/', '/auth/', '/tests/', '/admin/'];
 
 const NOTIFICATION_CLEAR = /^\/notifications\/[^/]+\/(read|dismiss)$/;
 
+const CHAT_READ_ONLY_ROUTE_PATTERNS: Array<{ method: string; pattern: RegExp }> = [
+  { method: 'POST', pattern: /^\/chat\/threads$/ },
+  { method: 'PATCH', pattern: /^\/chat\/threads\/[^/]+$/ },
+  { method: 'DELETE', pattern: /^\/chat\/threads\/[^/]+$/ },
+  { method: 'POST', pattern: /^\/chat\/threads\/[^/]+\/attachments$/ },
+  { method: 'POST', pattern: /^\/chat\/threads\/[^/]+\/messages$/ },
+  { method: 'POST', pattern: /^\/chat\/runs\/[^/]+\/cancel$/ },
+  { method: 'POST', pattern: /^\/chat\/proposals\/[^/]+\/(refresh|reject|comment)$/ },
+  { method: 'PUT', pattern: /^\/chat\/settings$/ },
+];
+
 const isReadOnlyAllowed = ({ method, path }: { method: string; path: string }): boolean =>
   READ_ONLY_ROUTES.has(`${method} ${path}`) ||
   READ_ONLY_PREFIXES.some((prefix) => path.startsWith(prefix)) ||
-  NOTIFICATION_CLEAR.test(path);
+  NOTIFICATION_CLEAR.test(path) ||
+  CHAT_READ_ONLY_ROUTE_PATTERNS.some((rule) => rule.method === method && rule.pattern.test(path));
 
 const planRequired = ({ res, message }: { res: Response; message: string }) =>
   res.status(ERROR_CODES.PaymentRequired).json({
