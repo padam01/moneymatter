@@ -39,9 +39,12 @@ export const updateLoanTool = defineTool({
       "true writes the loan's countPrincipalAsSpending onto every payment already made in the loan currency (sameCurrencyPaymentsCount of them)",
     ),
   },
-  run: async ({ userId, args }) => {
+  validate: ({ args }) => {
     const { loanId, ...body } = args;
-    const loanDetails = await updateLoan({ userId, accountId: loanId, ...updateLoanBodySchema.parse(body) });
+    return { loanId, ...updateLoanBodySchema.parse(body) };
+  },
+  run: async ({ userId, args: { loanId, ...body } }) => {
+    const loanDetails = await updateLoan({ userId, accountId: loanId, ...body });
 
     const loan = await toLoanView({ userId, loanDetails });
     return presentLoan({ loan });

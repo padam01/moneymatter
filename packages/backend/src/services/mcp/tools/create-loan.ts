@@ -34,8 +34,9 @@ export const createLoanTool = defineTool({
       'Default for payments in the loan currency: false counts only the interest and fees part of a payment as spending, true (the default) the whole payment',
     ),
   },
+  validate: ({ args }) => createLoanBodySchema.parse(args),
   run: async ({ userId, args }) => {
-    const loanDetails = await createLoan({ userId, ...createLoanBodySchema.parse(args) });
+    const loanDetails = await createLoan({ userId, ...args });
 
     // A just-created loan can't have payments yet.
     const loan = await toLoanView({ userId, loanDetails, isNew: true });

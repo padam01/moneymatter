@@ -1,5 +1,5 @@
 import { removeUserExchangeRates } from '@services/user-exchange-rate';
-import { removeExchangeRatePairSchema } from '@services/user-exchange-rate/exchange-rate-pair-rules';
+import { assertRemovePairRules, removeExchangeRatePairSchema } from '@services/user-exchange-rate/exchange-rate-pair-rules';
 import { z } from 'zod';
 
 import { defineTool } from '../define-tool';
@@ -17,6 +17,14 @@ export const deleteExchangeRatesTool = defineTool({
       .describe(
         'Pairs to remove: { baseCode, quoteCode, effectiveDate? }. Each pair needs its opposite in the same call; a pair with a custom currency needs effectiveDate.',
       ),
+  },
+  validate: ({ args }) => {
+    const pairs = z
+      .array(removeExchangeRatePairSchema.pick({ baseCode: true, quoteCode: true, effectiveDate: true }).strict())
+      .nonempty()
+      .parse(args.pairs);
+    assertRemovePairRules({ pairs });
+    return { pairs };
   },
   run: ({ userId, args }) => removeUserExchangeRates({ userId, pairs: args.pairs }),
 });

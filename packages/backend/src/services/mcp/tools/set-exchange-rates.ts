@@ -1,5 +1,5 @@
 import { editUserExchangeRates } from '@services/user-exchange-rate';
-import { editExchangeRatePairSchema } from '@services/user-exchange-rate/exchange-rate-pair-rules';
+import { assertEditPairRules, editExchangeRatePairSchema } from '@services/user-exchange-rate/exchange-rate-pair-rules';
 import { z } from 'zod';
 
 import { defineTool } from '../define-tool';
@@ -17,6 +17,11 @@ export const setExchangeRatesTool = defineTool({
       .describe(
         'Pairs to set: { baseCode, quoteCode, rate > 0, effectiveDate? }. Each pair needs its opposite in the same call.',
       ),
+  },
+  validate: ({ args }) => {
+    const pairs = z.array(editExchangeRatePairSchema).nonempty().parse(args.pairs);
+    assertEditPairRules({ pairs });
+    return { pairs };
   },
   run: ({ userId, args }) => editUserExchangeRates({ userId, pairs: args.pairs }),
 });
