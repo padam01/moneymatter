@@ -309,6 +309,13 @@ const TABLE_DEFS = [
     scope: { strategy: 'userColumn', column: 'userId' },
     restoreMode: 'insert',
   },
+  {
+    fileName: 'products',
+    model: models.Products,
+    tier: 3,
+    scope: { strategy: 'userColumn', column: 'userId' },
+    restoreMode: 'insert',
+  },
 
   // tier 4
   {
@@ -431,6 +438,13 @@ const TABLE_DEFS = [
     model: models.TrackerLines,
     tier: 4,
     scope: { strategy: 'viaParent', fk: 'trackerId', parent: 'trackers' },
+    restoreMode: 'insert',
+  },
+  {
+    fileName: 'product-aliases',
+    model: models.ProductAliases,
+    tier: 4,
+    scope: { strategy: 'userColumn', column: 'userId' },
     restoreMode: 'insert',
   },
 
@@ -591,6 +605,13 @@ const TABLE_DEFS = [
     model: models.BudgetLineNotes,
     tier: 6,
     scope: { strategy: 'viaParent', fk: 'lineId', parent: 'budgetLines' },
+    restoreMode: 'insert',
+  },
+  {
+    fileName: 'receipt-items',
+    model: models.ReceiptItems,
+    tier: 6,
+    scope: { strategy: 'userColumn', column: 'userId' },
     restoreMode: 'insert',
   },
 

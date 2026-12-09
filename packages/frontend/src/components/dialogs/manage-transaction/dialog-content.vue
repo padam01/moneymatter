@@ -81,6 +81,7 @@ import { useRoute } from 'vue-router';
 
 import AccountField from './components/account-field.vue';
 import AttachmentsSection from './components/attachments-section.vue';
+import ReceiptItemsSection from './components/receipt-items-section.vue';
 import FormRow from './components/form-row.vue';
 import DestinationPanel from './components/destination-panel.vue';
 import LinkTransactionSection from './components/link-transaction-section.vue';
@@ -1624,6 +1625,7 @@ onUnmounted(() => {
           :disabled="isFormFieldsDisabled"
         />
       </div>
+      <ReceiptItemsSection v-if="transaction?.id" :transaction-id="transaction.id" />
       <FormRow v-if="shownFields.externalUrl" data-optional-field="externalUrl">
         <InputField
           v-model="form.externalUrl"

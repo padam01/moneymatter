@@ -178,6 +178,11 @@ const routes: RouteRecordRaw[] = [
             component: () => import('@/pages/analytics/subpages/pivot-report/index.vue'),
           },
           {
+            path: 'receipt-items',
+            name: ROUTES_NAMES.analyticsReceiptItems,
+            component: () => import('@/pages/analytics/subpages/receipt-items/index.vue'),
+          },
+          {
             path: 'investment-calculator',
             name: ROUTES_NAMES.analyticsInvestmentCalculator,
             component: () => import('@/pages/analytics/subpages/investment-calculator/index.vue'),
@@ -398,6 +403,12 @@ const routes: RouteRecordRaw[] = [
             name: ROUTES_NAMES.settingsPayeeDetail,
             component: () => import('@/pages/settings/subpages/payees/detail.vue'),
             meta: { i18nChunks: ['pages/payees'] },
+          },
+          {
+            path: 'product-groups',
+            name: ROUTES_NAMES.settingsProductGroups,
+            component: () => import('@/pages/settings/subpages/product-groups/index.vue'),
+            meta: { i18nChunks: ['pages/analytics'] },
           },
           {
             path: 'currencies',

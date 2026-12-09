@@ -252,6 +252,34 @@
             "download": "Download"
           }
         },
+        "receiptItems": {
+        "label": "Receipt items",
+        "triggerCount": "Receipt items ({count})",
+        "triggerEmpty": "Extract or add receipt items",
+        "extractButton": "Extract items with AI",
+        "extracting": "Extracting...",
+        "totalMismatch": "Extracted items total ({itemsTotal}) differs from the transaction amount ({transactionTotal}). Review the lines before saving.",
+        "emptyState": "No line items yet. Extract them from a receipt attachment or add a row manually.",
+        "addRow": "Add item",
+        "total": "Total:",
+        "save": "Save",
+        "newGroupOption": "+ New group...",
+        "placeholders": {
+          "rawName": "Item text on receipt",
+          "newProduct": "New product group",
+          "brand": "Brand",
+          "quantity": "Qty",
+          "unit": "Unit",
+          "baseUnit": "Base unit",
+          "totalPrice": "Total"
+        },
+        "notifications": {
+          "extracted": "Extracted {count} items from the receipt.",
+          "extractFailed": "Failed to extract receipt items.",
+          "saved": "Receipt items saved.",
+          "saveFailed": "Failed to save receipt items."
+        }
+      },
         "paymentLegs": {
           "severalAccountsPill": "Several accounts",
           "paidFromLabel": "Paid from",

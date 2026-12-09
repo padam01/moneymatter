@@ -48,6 +48,8 @@ export const MONEY_COLUMNS: readonly MoneyColumnSpec[] = [
   { table: 'LoanDetails', column: 'refMinPayment' },
   { table: 'LoanDetails', column: 'plannedPayment' },
   { table: 'LoanDetails', column: 'refPlannedPayment' },
+  { table: 'ReceiptItems', column: 'unitPrice' },
+  { table: 'ReceiptItems', column: 'totalPrice' },
   { table: 'RefundTransactions', column: 'amount' },
   { table: 'SubscriptionCandidates', column: 'averageAmount' },
   { table: 'Subscriptions', column: 'expectedAmount' },

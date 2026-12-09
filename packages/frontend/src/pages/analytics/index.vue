@@ -163,6 +163,7 @@ import {
   PiggyBankIcon,
   TableIcon,
   TrendingUpIcon,
+  ReceiptTextIcon,
 } from '@lucide/vue';
 import { type Component, computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
@@ -256,6 +257,13 @@ const sections = computed<NavSection[]>(() => [
         docsPath: '/stats/analytics-reports/#cash-flow',
         to: { name: ROUTES_NAMES.analyticsCashFlow },
         icon: DollarSignIcon,
+      },
+      {
+        name: 'receipt-items',
+        label: t('analytics.navigation.receiptItems'),
+        description: t('analytics.receiptItems.subtitle'),
+        to: { name: ROUTES_NAMES.analyticsReceiptItems },
+        icon: ReceiptTextIcon,
       },
       {
         name: 'net-worth-history',

@@ -252,6 +252,34 @@
             "download": "Завантажити"
           }
         },
+        "receiptItems": {
+          "label": "Позиції чека",
+          "triggerCount": "Позиції чека ({count})",
+          "triggerEmpty": "Розпізнати або додати позиції",
+          "extractButton": "Розпізнати позиції за допомогою ШІ",
+          "extracting": "Розпізнавання...",
+          "totalMismatch": "Сума розпізнаних позицій ({itemsTotal}) відрізняється від суми транзакції ({transactionTotal}). Перевірте рядки перед збереженням.",
+          "emptyState": "Позицій ще немає. Розпізнайте їх із вкладеного чека або додайте рядок вручну.",
+          "addRow": "Додати позицію",
+          "total": "Разом:",
+          "save": "Зберегти",
+          "newGroupOption": "+ Нова група...",
+          "placeholders": {
+            "rawName": "Назва у чеку",
+            "newProduct": "Нова група товарів",
+            "brand": "Бренд",
+            "quantity": "К-сть",
+            "unit": "Од.",
+            "baseUnit": "Базова од.",
+            "totalPrice": "Сума"
+          },
+          "notifications": {
+            "extracted": "Розпізнано позицій із чека: {count}.",
+            "extractFailed": "Не вдалося розпізнати позиції чека.",
+            "saved": "Позиції чека збережено.",
+            "saveFailed": "Не вдалося зберегти позиції чека."
+          }
+        },
         "paymentLegs": {
           "severalAccountsPill": "Кілька рахунків",
           "paidFromLabel": "Оплачено з",

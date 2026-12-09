@@ -59,6 +59,7 @@ import userRoutes from './routes/user.route';
 import vehiclesRoutes from './routes/vehicles.route';
 import ventureRoutes from './routes/venture.route';
 import webhooksRoutes from './routes/webhooks.route';
+import receiptItemsRoutes from './routes/receipt-items.route';
 
 export function setupRoutes(app: Express) {
   app.get('/health', (_req: Request, res: Response) => {
@@ -200,6 +201,7 @@ export function setupRoutes(app: Express) {
   app.use(`${API_PREFIX}/transaction-templates`, transactionTemplatesRoutes);
   app.use(`${API_PREFIX}/notifications`, notificationsRoutes);
   app.use(`${API_PREFIX}/payees`, payeesRoutes);
+  app.use(`${API_PREFIX}/receipt-items`, receiptItemsRoutes);
   app.use(`${API_PREFIX}/brand-logos`, brandLogosRoutes);
   app.use(`${API_PREFIX}/vehicles`, vehiclesRoutes);
   app.use(`${API_PREFIX}/loans`, loansRoutes);

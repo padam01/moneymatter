@@ -9,6 +9,7 @@ import {
   LandmarkIcon,
   LanguagesIcon,
   LayersIcon,
+  PackageIcon,
   PaletteIcon,
   ShieldIcon,
   SparklesIcon,
@@ -116,6 +117,13 @@ export const SETTINGS_PAGES: SettingsPageDefinition[] = [
     routeName: ROUTES_NAMES.settingsPayees,
     labelKey: 'settings.navigation.payees',
     icon: StoreIcon,
+    group: 'money',
+  },
+  {
+    name: 'product-groups',
+    routeName: ROUTES_NAMES.settingsProductGroups,
+    labelKey: 'settings.navigation.productGroups',
+    icon: PackageIcon,
     group: 'money',
   },
   {

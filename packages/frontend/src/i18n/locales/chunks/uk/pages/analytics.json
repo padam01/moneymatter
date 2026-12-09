@@ -14,10 +14,110 @@
       "sections": {
         "investments": "Інвестиції"
       },
-      "fire": "FIRE"
+      "fire": "FIRE",
+      "receiptItems": "Позиції чеків"
     },
     "controls": {
       "options": "Параметри"
+    },
+    "receiptItems": {
+      "subtitle": "Відстежуйте зміни цін за одиницю та витрати за магазинами й брендами",
+      "tabs": {
+        "chart": "Графік і аналіз",
+        "products": "Групи товарів ({count})",
+        "unprocessed": "Необроблені чеки ({count})"
+      },
+      "filters": {
+        "product": "Група товарів",
+        "allProducts": "Усі товари",
+        "store": "Магазин",
+        "allStores": "Усі магазини",
+        "brand": "Бренд",
+        "allBrands": "Усі бренди",
+        "metric": "Показник",
+        "seriesBy": "Розбивка графіка",
+        "granularity": "Період",
+        "dateFrom": "Від дати",
+        "dateTo": "До дати"
+      },
+      "metrics": {
+        "unitPrice": "Ціна за одиницю",
+        "totalSpent": "Загальні витрати",
+        "quantity": "Кількість"
+      },
+      "seriesBy": {
+        "store": "За магазином",
+        "brand": "За брендом",
+        "storeBrand": "Магазин + Бренд",
+        "total": "Разом"
+      },
+      "granularity": {
+        "purchase": "По покупках",
+        "week": "Щотижня",
+        "month": "Щомісяця"
+      },
+      "summary": {
+        "latestUnitPrice": "Остання ціна за одиницю",
+        "change": "Зміна: {value}%",
+        "lowestUnitPrice": "Найнижча ціна",
+        "highestUnitPrice": "Найвища ціна",
+        "totalSpent": "Усього витрачено ({count} поз.)",
+        "totalQuantity": "Кількість: {value}",
+        "unknownStore": "Невідомо",
+        "productGroups": "Групи товарів",
+        "stores": "Магазини"
+      },
+      "chart": {
+        "loading": "Завантаження...",
+        "empty": "Немає позицій чеків за вибраними фільтрами. Розпізнайте чек у транзакції або на вкладці «Необроблені чеки».",
+        "selectProductForUnitPrice": "Оберіть конкретну групу товарів вище, щоб порівнювати ціни за одиницю в часі. Середня ціна по різних товарах змішує непов'язані позиції."
+      },
+      "products": {
+        "searchPlaceholder": "Пошук груп товарів...",
+        "mergeTarget": "Ціль: {name}",
+        "mergeButton": "Об'єднати ({count})",
+        "unitNone": "Од.: -",
+        "counts": "{items} поз. · {aliases} псевдонімів",
+        "save": "Зберегти",
+        "aliases": "Псевдоніми",
+        "items": "Позиції у чеках",
+        "noAliases": "Збережених псевдонімів ще немає.",
+        "noItems": "У цій групі ще немає позицій."
+      },
+      "brands": {
+        "tab": "Бренди",
+        "searchPlaceholder": "Пошук брендів...",
+        "mergeTarget": "Ціль: {name}",
+        "mergeButton": "Об'єднати ({count})",
+        "itemCount": "{count} поз.",
+        "save": "Зберегти",
+        "empty": "Брендів ще не знайдено.",
+        "noItems": "Для цього бренду ще немає позицій.",
+        "notifications": {
+          "updated": "Бренд оновлено.",
+          "updateFailed": "Не вдалося оновити бренд.",
+          "merged": "Бренди об'єднано.",
+          "mergeFailed": "Не вдалося об'єднати бренди."
+        }
+      },
+      "unprocessed": {
+        "description": "Раніше завантажені чеки, з яких ще не розпізнано позиції.",
+        "processAll": "Обробити всі ({count})",
+        "progress": "Обробка: {done} / {total}",
+        "extract": "Розпізнати",
+        "unknownStore": "Невідомий магазин",
+        "empty": "Усі вкладені чеки вже оброблено!"
+      },
+      "notifications": {
+        "productUpdated": "Групу товарів оновлено.",
+        "productUpdateFailed": "Не вдалося оновити групу товарів.",
+        "merged": "Групи товарів об'єднано.",
+        "mergeFailed": "Не вдалося об'єднати групи товарів.",
+        "extractedOne": "{filename}: розпізнано та збережено позицій — {count}.",
+        "extractFailed": "Помилка обробки {filename}",
+        "batchDone": "Усі {total} чеків оброблено.",
+        "batchPartial": "Готово ({succeeded}/{total} успішно, {failed} з помилкою)."
+      }
     },
     "cashFlow": {
       "subtitle": "Дохід проти витрат у часі та куди пішли гроші.",

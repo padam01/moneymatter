@@ -86,6 +86,9 @@ import VentureDealsModel from './venture/venture-deals.model';
 import VentureEventLinksModel from './venture/venture-event-links.model';
 import VentureEventsModel from './venture/venture-events.model';
 import VenturePlatformsModel from './venture/venture-platforms.model';
+import ProductAliasesModel from './product-aliases.model';
+import ProductsModel from './products.model';
+import ReceiptItemsModel from './receipt-items.model';
 
 // node-postgres returns BIGINT as string to preserve precision. The BIGINT values
 // we read are counts (`COUNT(*)`), ids and sizes, which stay far below JS Number's
@@ -188,6 +191,9 @@ const models = [
   GoalAccountsModel,
   DeviceTokensModel,
   GiftsModel,
+  ProductsModel,
+  ProductAliasesModel,
+  ReceiptItemsModel,
 ];
 
 const sequelize = new Sequelize({

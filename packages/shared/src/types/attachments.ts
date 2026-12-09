@@ -1,4 +1,5 @@
 import type { RecordId } from './record-id';
+import type { ItemsExtractionStatus } from './receipt-items';
 
 export const ATTACHMENT_MAX_FILE_BYTES = 10 * 1024 * 1024;
 export const ATTACHMENT_QUOTA_BYTES = 1024 * 1024 * 1024;
@@ -23,4 +24,6 @@ export interface TransactionAttachmentModel {
   mimeType: AttachmentMimeType;
   size: number;
   createdAt: string;
+  itemsExtractionStatus?: ItemsExtractionStatus | null;
+  itemsExtractedAt?: string | null;
 }

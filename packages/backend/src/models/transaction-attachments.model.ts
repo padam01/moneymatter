@@ -5,6 +5,9 @@ import { BelongsTo, Column, DataType, ForeignKey, Model, Table } from 'sequelize
 import Transactions from './transactions.model';
 import Users from './users.model';
 
+export type ItemsExtractionStatus = 'pending' | 'completed' | 'failed';
+
+
 @Table({
   tableName: 'TransactionAttachments',
   timestamps: true,
@@ -49,6 +52,18 @@ export default class TransactionAttachments extends Model {
     allowNull: false,
   })
   declare size: number;
+
+    @Column({
+    type: DataType.STRING(24),
+    allowNull: true,
+  })
+  declare itemsExtractionStatus: ItemsExtractionStatus | null;
+
+  @Column({
+    type: DataType.DATE,
+    allowNull: true,
+  })
+  declare itemsExtractedAt: Date | null;
 
   @BelongsTo(() => Transactions)
   declare transaction: Transactions;

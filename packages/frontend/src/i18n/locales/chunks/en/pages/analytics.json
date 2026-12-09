@@ -14,10 +14,110 @@
       "sections": {
         "investments": "Investments"
       },
-      "fire": "FIRE"
+      "fire": "FIRE",
+      "receiptItems": "Receipt Items"
     },
     "controls": {
       "options": "Options"
+    },
+    "receiptItems": {
+      "subtitle": "Track product unit price changes and spending by store and brand",
+      "tabs": {
+        "chart": "Chart & Analysis",
+        "products": "Product Groups ({count})",
+        "unprocessed": "Unprocessed Receipts ({count})"
+      },
+      "filters": {
+        "product": "Product group",
+        "allProducts": "All products",
+        "store": "Store",
+        "allStores": "All stores",
+        "brand": "Brand",
+        "allBrands": "All brands",
+        "metric": "Metric",
+        "seriesBy": "Group series by",
+        "granularity": "Interval",
+        "dateFrom": "From date",
+        "dateTo": "To date"
+      },
+      "metrics": {
+        "unitPrice": "Unit price",
+        "totalSpent": "Total spent",
+        "quantity": "Quantity"
+      },
+      "seriesBy": {
+        "store": "By store",
+        "brand": "By brand",
+        "storeBrand": "Store + Brand",
+        "total": "Combined"
+      },
+      "granularity": {
+        "purchase": "Per purchase",
+        "week": "Weekly",
+        "month": "Monthly"
+      },
+      "summary": {
+        "latestUnitPrice": "Latest unit price",
+        "change": "Change: {value}%",
+        "lowestUnitPrice": "Lowest unit price",
+        "highestUnitPrice": "Highest unit price",
+        "totalSpent": "Total spent ({count} items)",
+        "totalQuantity": "Quantity: {value}",
+        "unknownStore": "Unknown",
+        "productGroups": "Product groups",
+        "stores": "Stores"
+      },
+      "chart": {
+        "loading": "Loading...",
+        "empty": "No receipt items match your filters. Extract items from a transaction receipt or via the Unprocessed Receipts tab.",
+        "selectProductForUnitPrice": "Select a specific product group above to compare unit prices over time. Averaging unit prices across different products combines unrelated items."
+      },
+      "products": {
+        "searchPlaceholder": "Search product groups...",
+        "mergeTarget": "Target: {name}",
+        "mergeButton": "Merge ({count})",
+        "unitNone": "Unit: -",
+        "counts": "{items} items · {aliases} aliases",
+        "save": "Save",
+        "aliases": "Aliases",
+        "items": "Receipt items",
+        "noAliases": "No saved aliases yet.",
+        "noItems": "No receipt items in this group."
+      },
+      "brands": {
+        "tab": "Brands",
+        "searchPlaceholder": "Search brands...",
+        "mergeTarget": "Target: {name}",
+        "mergeButton": "Merge ({count})",
+        "itemCount": "{count} items",
+        "save": "Save",
+        "empty": "No brands found yet.",
+        "noItems": "No receipt items for this brand.",
+        "notifications": {
+          "updated": "Brand updated.",
+          "updateFailed": "Failed to update brand.",
+          "merged": "Brands merged.",
+          "mergeFailed": "Failed to merge brands."
+        }
+      },
+      "unprocessed": {
+        "description": "Previously uploaded receipt attachments whose line items have not been extracted yet.",
+        "processAll": "Process all ({count})",
+        "progress": "Processing: {done} / {total}",
+        "extract": "Extract",
+        "unknownStore": "Unknown store",
+        "empty": "All your receipt attachments have been processed!"
+      },
+      "notifications": {
+        "productUpdated": "Product group updated.",
+        "productUpdateFailed": "Failed to update product group.",
+        "merged": "Product groups merged.",
+        "mergeFailed": "Failed to merge product groups.",
+        "extractedOne": "{filename}: extracted and saved {count} items.",
+        "extractFailed": "Error processing {filename}",
+        "batchDone": "Processed all {total} receipts.",
+        "batchPartial": "Finished ({succeeded}/{total} succeeded, {failed} failed)."
+      }
     },
     "cashFlow": {
       "subtitle": "Income against expenses over time, and where the money went.",
