@@ -4,6 +4,7 @@ import {
   FEATURES,
   RECEIPT_ANALYTICS_GRANULARITIES,
   RECEIPT_ANALYTICS_METRICS,
+  RECEIPT_ANALYTICS_PRICE_BASES,
   RECEIPT_ANALYTICS_SERIES_BY,
 } from '@bt/shared/types';
 import { recordId } from '@common/lib/zod/custom-types';
@@ -11,6 +12,8 @@ import { createController } from '@controllers/helpers/controller-factory';
 import { ForbiddenError } from '@js/errors';
 import { getRequestFeatureAccess } from '@middlewares/entitlements';
 import {
+  deleteProduct,
+  deleteProductAlias,
   getProductDetails,
   listBrandItems,
   listBrands,
@@ -20,6 +23,7 @@ import {
   mergeProducts,
   renameBrand,
   updateProduct,
+  updateReceiptItem,
 } from '@services/receipt-items/products.service';
 import { getReceiptItemsAnalytics } from '@services/receipt-items/receipt-analytics.service';
 import {
@@ -27,6 +31,11 @@ import {
   listTransactionReceiptItems,
   saveTransactionReceiptItems,
 } from '@services/receipt-items/receipt-items.service';
+import { seedReceiptCategories } from '@services/receipt-items/seed-receipt-categories.service';
+import {
+  syncAllTransactionsFromReceiptItems,
+  syncTransactionFromReceiptItems,
+} from '@services/receipt-items/sync-transaction-from-items.service';
 import { z } from 'zod';
 
 const transactionParamsSchema = z.object({
@@ -42,12 +51,16 @@ const saveItemSchema = z.object({
   productId: recordId().nullable().optional(),
   newProductName: z.string().trim().min(1).max(200).nullable().optional(),
   defaultUnit: z.enum(BASE_PRODUCT_UNITS).nullable().optional(),
+  categoryId: recordId().nullable().optional(),
   brand: z.string().trim().max(120).nullable().optional(),
   quantity: z.number().positive(),
   unit: z.string().trim().max(32).nullable().optional(),
   normalizedQuantity: z.number().positive().nullable().optional(),
   unitPrice: z.number().nonnegative(),
   totalPrice: z.number().nonnegative(),
+  originalUnitPrice: z.number().nonnegative().nullable().optional(),
+  originalTotalPrice: z.number().nonnegative().nullable().optional(),
+  discountAmount: z.number().nonnegative().nullable().optional(),
   position: z.number().int().nonnegative(),
 });
 
@@ -55,6 +68,7 @@ const saveItemsSchema = z.object({
   params: z.object({ transactionId: recordId() }),
   body: z.object({
     attachmentId: recordId().nullable().optional(),
+    syncTransaction: z.boolean().optional(),
     items: z.array(saveItemSchema).max(500),
   }),
 });
@@ -75,6 +89,7 @@ export const saveTransactionReceiptItemsController = createController(
       transactionId: params.transactionId,
       attachmentId: body.attachmentId ?? null,
       items: body.items,
+      syncTransaction: body.syncTransaction,
     });
     return { data };
   },
@@ -133,6 +148,7 @@ const updateProductSchema = z.object({
     name: z.string().trim().min(1).max(200).optional(),
     defaultUnit: z.enum(BASE_PRODUCT_UNITS).nullable().optional(),
     categoryId: recordId().nullable().optional(),
+    tagIds: z.array(recordId()).max(50).optional(),
   }),
 });
 
@@ -148,6 +164,8 @@ const emptySchema = z.object({});
 const analyticsSchema = z.object({
   query: z.object({
     productIds: z.preprocess((value) => toStringArray({ value }), z.array(recordId()).optional()),
+    categoryIds: z.preprocess((value) => toStringArray({ value }), z.array(recordId()).optional()),
+    tagIds: z.preprocess((value) => toStringArray({ value }), z.array(recordId()).optional()),
     payeeIds: z.preprocess((value) => toStringArray({ value }), z.array(recordId()).optional()),
     brands: z.preprocess((value) => toStringArray({ value }), z.array(z.string().max(120)).optional()),
     dateFrom: z.string().optional(),
@@ -155,6 +173,7 @@ const analyticsSchema = z.object({
     metric: z.enum(RECEIPT_ANALYTICS_METRICS).default('unitPrice'),
     seriesBy: z.enum(RECEIPT_ANALYTICS_SERIES_BY).default('store'),
     granularity: z.enum(RECEIPT_ANALYTICS_GRANULARITIES).default('purchase'),
+    priceBasis: z.enum(RECEIPT_ANALYTICS_PRICE_BASES).default('paid'),
   }),
 });
 
@@ -170,6 +189,7 @@ export const updateProductController = createController(updateProductSchema, asy
     name: body.name,
     defaultUnit: body.defaultUnit,
     categoryId: body.categoryId,
+    tagIds: body.tagIds,
   });
   return { data };
 });
@@ -197,6 +217,8 @@ export const receiptItemsAnalyticsController = createController(analyticsSchema,
   const data = await getReceiptItemsAnalytics({
     userId: user.id,
     productIds: query.productIds,
+    categoryIds: query.categoryIds,
+    tagIds: query.tagIds,
     payeeIds: query.payeeIds,
     brands: query.brands,
     dateFrom: parseDateQuery({ value: query.dateFrom }),
@@ -204,6 +226,7 @@ export const receiptItemsAnalyticsController = createController(analyticsSchema,
     metric: query.metric,
     seriesBy: query.seriesBy,
     granularity: query.granularity,
+    priceBasis: query.priceBasis,
   });
   return { data };
 });
@@ -255,5 +278,56 @@ export const mergeBrandsController = createController(mergeBrandsSchema, async (
     targetBrand: body.targetBrand,
     sourceNormalizedBrands: body.sourceNormalizedBrands,
   });
+  return { data };
+});
+
+const aliasParamsSchema = z.object({
+  params: z.object({ aliasId: recordId() }),
+});
+
+const updateReceiptItemSchema = z.object({
+  params: z.object({ itemId: recordId() }),
+  body: z.object({
+    productId: recordId().nullable().optional(),
+    brand: z.string().trim().max(120).nullable().optional(),
+  }),
+});
+
+export const deleteProductController = createController(productParamsSchema, async ({ user, params }) => {
+  await deleteProduct({ userId: user.id, productId: params.productId });
+});
+
+export const deleteProductAliasController = createController(aliasParamsSchema, async ({ user, params }) => {
+  await deleteProductAlias({ userId: user.id, aliasId: params.aliasId });
+});
+
+export const updateReceiptItemController = createController(updateReceiptItemSchema, async ({ user, params, body }) => {
+  const data = await updateReceiptItem({
+    userId: user.id,
+    itemId: params.itemId,
+    productId: body.productId,
+    brand: body.brand,
+  });
+  return { data };
+});
+
+export const seedReceiptCategoriesController = createController(emptySchema, async ({ user }) => {
+  const data = await seedReceiptCategories({ userId: user.id });
+  return { data };
+});
+
+export const syncTransactionCategoriesController = createController(
+  transactionParamsSchema,
+  async ({ user, params }) => {
+    const data = await syncTransactionFromReceiptItems({
+      userId: user.id,
+      transactionId: params.transactionId,
+    });
+    return { data };
+  },
+);
+
+export const syncAllTransactionsCategoriesController = createController(emptySchema, async ({ user }) => {
+  const data = await syncAllTransactionsFromReceiptItems({ userId: user.id });
   return { data };
 });

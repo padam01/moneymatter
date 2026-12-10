@@ -263,6 +263,7 @@
         "addRow": "Add item",
         "total": "Total:",
         "save": "Save",
+        "syncCategoriesAndTags": "Sync transaction categories & tags",
         "newGroupOption": "+ New group...",
         "placeholders": {
           "rawName": "Item text on receipt",
@@ -271,7 +272,10 @@
           "quantity": "Qty",
           "unit": "Unit",
           "baseUnit": "Base unit",
-          "totalPrice": "Total"
+          "totalPrice": "Total",
+          "discountToggle": "Original price & discount",
+          "originalTotalPrice": "Original total",
+          "discountAmount": "Discount"
         },
         "notifications": {
           "extracted": "Extracted {count} items from the receipt.",

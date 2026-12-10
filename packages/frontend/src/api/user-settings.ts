@@ -14,6 +14,7 @@ import type {
   SavedTransactionView,
   CurrencyDisplayPreference,
   NotificationPreferences,
+  ReceiptItemsSettings,
   UnrealizedLossAlertsSettings,
 } from '@bt/shared/types';
 
@@ -197,6 +198,7 @@ export interface UserSettingsSchema {
   fire?: FireSettings;
   /** Server-written monthly FIRE settings snapshots, read by the pace comparison. */
   fireHistory?: FireSettingsSnapshot[];
+  receiptItems?: ReceiptItemsSettings;
 }
 
 export const getUserSettings = async (): Promise<UserSettingsSchema> => {

@@ -8,15 +8,19 @@ import {
   type RecordId,
   type UnprocessedReceiptAttachment,
 } from '@bt/shared/types';
+import { Money } from '@common/types/money';
 import { NotFoundError, ValidationError } from '@js/errors';
+import Categories from '@models/categories.model';
 import { connection } from '@models/index';
 import Payees from '@models/payees.model';
 import ProductAliases from '@models/product-aliases.model';
+import ProductTags from '@models/product-tags.model';
 import Products from '@models/products.model';
 import ReceiptItems from '@models/receipt-items.model';
+import Tags from '@models/tags.model';
 import TransactionAttachments from '@models/transaction-attachments.model';
 import Transactions from '@models/transactions.model';
-import { Op } from 'sequelize';
+import { Op, col, fn } from 'sequelize';
 
 import { normalizeOptionalBrand, normalizeProductText } from './normalize-text';
 
@@ -30,12 +34,50 @@ export async function listProducts({ userId, search }: { userId: number; search?
       userId,
       ...(normalizedSearch ? { normalizedName: { [Op.like]: `%${normalizedSearch}%` } } : {}),
     },
-    include: [
-      { model: ProductAliases, as: 'aliases', attributes: ['id'], required: false },
-      { model: ReceiptItems, as: 'receiptItems', attributes: ['id'], required: false },
-    ],
     order: [['name', 'ASC']],
   });
+
+  if (!products.length) return [];
+
+  const productIds = products.map((product) => product.id);
+
+  // Run separate GROUP BY / FK lookups instead of a 3-way multi-collection join, which causes a Cartesian explosion.
+  const [itemCountRows, aliasCountRows, tagRows] = await Promise.all([
+    ReceiptItems.findAll({
+      attributes: ['productId', [fn('COUNT', col('id')), 'count']],
+      where: { userId, productId: { [Op.in]: productIds } },
+      group: ['productId'],
+      raw: true,
+    }) as unknown as Promise<Array<{ productId: RecordId; count: string | number }>>,
+    ProductAliases.findAll({
+      attributes: ['productId', [fn('COUNT', col('id')), 'count']],
+      where: { userId, productId: { [Op.in]: productIds } },
+      group: ['productId'],
+      raw: true,
+    }) as unknown as Promise<Array<{ productId: RecordId; count: string | number }>>,
+    ProductTags.findAll({
+      attributes: ['productId', 'tagId'],
+      where: { productId: { [Op.in]: productIds } },
+      raw: true,
+    }) as unknown as Promise<Array<{ productId: RecordId; tagId: RecordId }>>,
+  ]);
+
+  const itemCountByProduct = new Map<RecordId, number>();
+  for (const row of itemCountRows) {
+    itemCountByProduct.set(row.productId, Number(row.count));
+  }
+
+  const aliasCountByProduct = new Map<RecordId, number>();
+  for (const row of aliasCountRows) {
+    aliasCountByProduct.set(row.productId, Number(row.count));
+  }
+
+  const tagsByProduct = new Map<RecordId, RecordId[]>();
+  for (const row of tagRows) {
+    const list = tagsByProduct.get(row.productId);
+    if (list) list.push(row.tagId);
+    else tagsByProduct.set(row.productId, [row.tagId]);
+  }
 
   return products.map((product) => ({
     id: product.id,
@@ -46,8 +88,9 @@ export async function listProducts({ userId, search }: { userId: number; search?
     categoryId: product.categoryId,
     createdAt: toIso({ value: product.createdAt }),
     updatedAt: toIso({ value: product.updatedAt }),
-    itemCount: product.receiptItems?.length ?? 0,
-    aliasCount: product.aliases?.length ?? 0,
+    itemCount: itemCountByProduct.get(product.id) ?? 0,
+    aliasCount: aliasCountByProduct.get(product.id) ?? 0,
+    tagIds: tagsByProduct.get(product.id) ?? [],
   }));
 }
 
@@ -57,12 +100,14 @@ export async function updateProduct({
   name,
   defaultUnit,
   categoryId,
+  tagIds,
 }: {
   userId: number;
   productId: RecordId;
   name?: string;
   defaultUnit?: BaseProductUnit | null;
   categoryId?: RecordId | null;
+  tagIds?: RecordId[];
 }): Promise<ProductSummary> {
   const product = await Products.findOne({ where: { id: productId, userId } });
   if (!product) {
@@ -95,13 +140,50 @@ export async function updateProduct({
   }
 
   if (defaultUnit !== undefined) updates.defaultUnit = defaultUnit;
-  if (categoryId !== undefined) updates.categoryId = categoryId;
+  if (categoryId !== undefined) {
+    if (categoryId !== null) {
+      const category = await Categories.findOne({ where: { id: categoryId, userId } });
+      if (!category) {
+        throw new NotFoundError({ message: 'Category not found.' });
+      }
+    }
+    updates.categoryId = categoryId;
+  }
 
-  await product.update(updates);
+  let validatedTagIds: RecordId[] | undefined;
+  if (tagIds !== undefined) {
+    const uniqueTagIds = [...new Set(tagIds)];
+    if (uniqueTagIds.length) {
+      const ownedTags = await Tags.findAll({
+        where: { id: { [Op.in]: uniqueTagIds }, userId },
+        attributes: ['id'],
+      });
+      if (ownedTags.length !== uniqueTagIds.length) {
+        throw new NotFoundError({ message: 'One or more tags were not found.' });
+      }
+    }
+    validatedTagIds = uniqueTagIds;
+  }
 
-  const [itemCount, aliasCount] = await Promise.all([
+  await connection.sequelize.transaction(async (transaction) => {
+    if (Object.keys(updates).length) {
+      await product.update(updates, { transaction });
+    }
+    if (validatedTagIds !== undefined) {
+      await ProductTags.destroy({ where: { productId }, transaction });
+      if (validatedTagIds.length) {
+        await ProductTags.bulkCreate(
+          validatedTagIds.map((tagId) => ({ productId, tagId })),
+          { transaction, ignoreDuplicates: true },
+        );
+      }
+    }
+  });
+
+  const [itemCount, aliasCount, currentProductTags] = await Promise.all([
     ReceiptItems.count({ where: { userId, productId } }),
     ProductAliases.count({ where: { userId, productId } }),
+    ProductTags.findAll({ where: { productId }, attributes: ['tagId'] }),
   ]);
 
   return {
@@ -115,6 +197,7 @@ export async function updateProduct({
     updatedAt: toIso({ value: product.updatedAt }),
     itemCount,
     aliasCount,
+    tagIds: currentProductTags.map((row) => row.tagId),
   };
 }
 
@@ -170,15 +253,31 @@ export async function mergeProducts({
       }
     }
 
+    const sourceTags = await ProductTags.findAll({
+      where: { productId: { [Op.in]: uniqueSources } },
+      attributes: ['tagId'],
+      transaction,
+    });
+    if (sourceTags.length) {
+      await ProductTags.bulkCreate(
+        [...new Set(sourceTags.map((row) => row.tagId))].map((tagId) => ({
+          productId: targetProductId,
+          tagId,
+        })),
+        { transaction, ignoreDuplicates: true },
+      );
+    }
+
     await Products.destroy({
       where: { userId, id: { [Op.in]: uniqueSources } },
       transaction,
     });
   });
 
-  const [itemCount, aliasCount] = await Promise.all([
+  const [itemCount, aliasCount, targetTags] = await Promise.all([
     ReceiptItems.count({ where: { userId, productId: targetProductId } }),
     ProductAliases.count({ where: { userId, productId: targetProductId } }),
+    ProductTags.findAll({ where: { productId: targetProductId }, attributes: ['tagId'] }),
   ]);
 
   return {
@@ -192,6 +291,7 @@ export async function mergeProducts({
     updatedAt: toIso({ value: target.updatedAt }),
     itemCount,
     aliasCount,
+    tagIds: targetTags.map((row) => row.tagId),
   };
 }
 
@@ -263,6 +363,7 @@ function serializeDetailItem({ item }: { item: ReceiptItems }): ProductDetailIte
   return {
     id: item.id,
     transactionId: item.transactionId,
+    productId: item.productId,
     date: txTime.toISOString().slice(0, 10),
     storeName: item.transaction.payee?.name ?? null,
     rawName: item.rawName,
@@ -270,8 +371,12 @@ function serializeDetailItem({ item }: { item: ReceiptItems }): ProductDetailIte
     productName: item.product?.name ?? null,
     quantity: item.quantity,
     unit: item.unit,
+    normalizedQuantity: item.normalizedQuantity,
     unitPrice: item.unitPrice.toNumber(),
     totalPrice: item.totalPrice.toNumber(),
+    originalUnitPrice: item.originalUnitPrice ? item.originalUnitPrice.toNumber() : null,
+    originalTotalPrice: item.originalTotalPrice ? item.originalTotalPrice.toNumber() : null,
+    discountAmount: item.discountAmount ? item.discountAmount.toNumber() : null,
     currencyCode: item.transaction.currencyCode,
   };
 }
@@ -283,7 +388,10 @@ export async function getProductDetails({
   userId: number;
   productId: RecordId;
 }): Promise<ProductDetailsResponse> {
-  const product = await Products.findOne({ where: { id: productId, userId } });
+  const product = await Products.findOne({
+    where: { id: productId, userId },
+    include: [{ model: Tags, as: 'tags', attributes: ['id'], through: { attributes: [] }, required: false }],
+  });
   if (!product) {
     throw new NotFoundError({ message: 'Product not found.' });
   }
@@ -333,6 +441,7 @@ export async function getProductDetails({
       updatedAt: toIso({ value: product.updatedAt }),
       itemCount: items.length,
       aliasCount: aliases.length,
+      tagIds: (product.tags ?? []).map((tag) => tag.id),
     },
     aliases,
     items,
@@ -433,4 +542,182 @@ export async function mergeBrands({
   });
 
   return { brand, normalizedBrand };
+}
+
+/**
+ * Deletes an empty product group (one with no receipt items) and clears its saved aliases.
+ */
+export async function deleteProduct({ userId, productId }: { userId: number; productId: RecordId }): Promise<void> {
+  const product = await Products.findOne({ where: { id: productId, userId } });
+  if (!product) {
+    throw new NotFoundError({ message: 'Product not found.' });
+  }
+
+  const itemCount = await ReceiptItems.count({ where: { userId, productId } });
+  if (itemCount > 0) {
+    throw new ValidationError({
+      message: 'Cannot delete a product group that still has receipt items. Reassign or merge them first.',
+    });
+  }
+
+  await connection.sequelize.transaction(async (transaction) => {
+    await ProductAliases.destroy({ where: { userId, productId }, transaction });
+    await product.destroy({ transaction });
+  });
+}
+
+/**
+ * Removes a single learned alias rule so future extractions no longer auto-map it to the product group.
+ */
+export async function deleteProductAlias({ userId, aliasId }: { userId: number; aliasId: RecordId }): Promise<void> {
+  const alias = await ProductAliases.findOne({ where: { id: aliasId, userId } });
+  if (!alias) {
+    throw new NotFoundError({ message: 'Product alias not found.' });
+  }
+
+  await alias.destroy();
+}
+
+/**
+ * Reassigns an individual receipt item to another product group and/or updates its brand,
+ * teaching `ProductAliases` when a product group reassignment occurs.
+ */
+export async function updateReceiptItem({
+  userId,
+  itemId,
+  productId,
+  brand,
+  quantity,
+  unit,
+  normalizedQuantity,
+  unitPrice,
+  totalPrice,
+  originalUnitPrice,
+  originalTotalPrice,
+  discountAmount,
+}: {
+  userId: number;
+  itemId: RecordId;
+  productId?: RecordId | null;
+  brand?: string | null;
+  quantity?: number;
+  unit?: string | null;
+  normalizedQuantity?: number | null;
+  unitPrice?: number;
+  totalPrice?: number;
+  originalUnitPrice?: number | null;
+  originalTotalPrice?: number | null;
+  discountAmount?: number | null;
+}): Promise<ProductDetailItem> {
+  const include = [
+    {
+      model: Transactions,
+      as: 'transaction',
+      required: true,
+      include: [{ model: Payees, as: 'payee', attributes: ['id', 'name'], required: false }],
+    },
+    { model: Products, as: 'product', attributes: ['id', 'name'], required: false },
+  ];
+
+  const item = await ReceiptItems.findOne({
+    where: { id: itemId, userId },
+    include,
+  });
+  if (!item) {
+    throw new NotFoundError({ message: 'Receipt item not found.' });
+  }
+
+  if (productId !== undefined && productId !== null) {
+    const targetProduct = await Products.findOne({ where: { id: productId, userId } });
+    if (!targetProduct) {
+      throw new NotFoundError({ message: 'Target product not found.' });
+    }
+  }
+
+  const previousProductId = item.productId;
+  const updates: Partial<{
+    productId: RecordId | null;
+    brand: string | null;
+    normalizedBrand: string | null;
+    quantity: number;
+    unit: string | null;
+    normalizedQuantity: number | null;
+    unitPrice: Money;
+    totalPrice: Money;
+    originalUnitPrice: Money | null;
+    originalTotalPrice: Money | null;
+    discountAmount: Money | null;
+  }> = {};
+
+  if (productId !== undefined) {
+    updates.productId = productId;
+  }
+
+  if (brand !== undefined) {
+    const cleaned = normalizeOptionalBrand({ brand });
+    updates.brand = cleaned.brand;
+    updates.normalizedBrand = cleaned.normalizedBrand;
+  }
+
+  if (quantity !== undefined) updates.quantity = quantity;
+  if (unit !== undefined) updates.unit = unit?.trim() || null;
+  if (normalizedQuantity !== undefined) updates.normalizedQuantity = normalizedQuantity;
+  if (unitPrice !== undefined) updates.unitPrice = Money.fromDecimal(unitPrice);
+  if (totalPrice !== undefined) updates.totalPrice = Money.fromDecimal(totalPrice);
+  if (originalUnitPrice !== undefined) {
+    updates.originalUnitPrice = originalUnitPrice === null ? null : Money.fromDecimal(originalUnitPrice);
+  }
+  if (originalTotalPrice !== undefined) {
+    updates.originalTotalPrice = originalTotalPrice === null ? null : Money.fromDecimal(originalTotalPrice);
+  }
+  if (discountAmount !== undefined) {
+    updates.discountAmount = discountAmount === null ? null : Money.fromDecimal(discountAmount);
+  }
+
+  await connection.sequelize.transaction(async (transaction) => {
+    await item.update(updates, { transaction });
+
+    if (productId !== undefined && productId !== null && productId !== previousProductId && item.rawName.trim()) {
+      const normalizedName = normalizeProductText({ raw: item.rawName });
+      if (normalizedName) {
+        const payeeId = item.transaction.payeeId ?? null;
+        const nextBrand = updates.brand !== undefined ? updates.brand : item.brand;
+        const nextNormalizedBrand =
+          updates.normalizedBrand !== undefined ? updates.normalizedBrand : item.normalizedBrand;
+
+        const existingAlias = await ProductAliases.findOne({
+          where: { userId, normalizedName, payeeId },
+          transaction,
+        });
+
+        if (existingAlias) {
+          await existingAlias.update(
+            {
+              productId,
+              rawName: item.rawName,
+              brand: nextBrand,
+              normalizedBrand: nextNormalizedBrand,
+            },
+            { transaction },
+          );
+        } else {
+          await ProductAliases.create(
+            {
+              userId,
+              productId,
+              payeeId,
+              rawName: item.rawName,
+              normalizedName,
+              brand: nextBrand,
+              normalizedBrand: nextNormalizedBrand,
+            },
+            { transaction },
+          );
+        }
+      }
+    }
+  });
+
+  await item.reload({ include });
+  return serializeDetailItem({ item });
 }

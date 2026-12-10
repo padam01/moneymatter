@@ -18,6 +18,10 @@ const props = defineProps<{
   unitLabel: string | null;
 }>();
 
+const emit = defineEmits<{
+  selectPoint: [point: ReceiptAnalyticsPoint];
+}>();
+
 interface TooltipState {
   x: number;
   y: number;
@@ -311,6 +315,11 @@ const renderChart = () => {
         .on('mouseleave', function () {
           d3.select(this).attr('r', 4.5).attr('stroke-width', 2);
           hideTooltip();
+        })
+        .on('click', (_event: MouseEvent, point: ReceiptAnalyticsPoint) => {
+          if (point.transactionId) {
+            emit('selectPoint', point);
+          }
         });
     }
   } else {
@@ -373,6 +382,11 @@ const renderChart = () => {
         .on('mouseleave', function () {
           d3.select(this).attr('opacity', 0.88);
           hideTooltip();
+        })
+        .on('click', (_event: MouseEvent, point: ReceiptAnalyticsPoint) => {
+          if (point.transactionId) {
+            emit('selectPoint', point);
+          }
         });
     }
   }
@@ -449,6 +463,9 @@ watch([() => props.series, () => props.metric, visibleSeries, containerWidth], r
           :label="$t('analytics.receiptItems.metrics.quantity')"
           :value="`${tooltip.point.quantity} ${tooltip.point.unit ?? ''}`.trim()"
         />
+        <div v-if="tooltip.point.transactionId" class="text-muted-foreground mt-1.5 text-[10px]">
+          {{ $t('analytics.receiptItems.chart.clickToOpenTransaction') }}
+        </div>
       </ChartTooltip>
     </div>
   </div>

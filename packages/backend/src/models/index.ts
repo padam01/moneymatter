@@ -48,6 +48,10 @@ import PayeeAliasesModel from './payee-aliases.model';
 import PayeeIgnoredNamesModel from './payee-ignored-names.model';
 import PayeeTagsModel from './payee-tags.model';
 import PayeesModel from './payees.model';
+import ProductAliasesModel from './product-aliases.model';
+import ProductTagsModel from './product-tags.model';
+import ProductsModel from './products.model';
+import ReceiptItemsModel from './receipt-items.model';
 import RefundTransactionsModel from './refund-transactions.model';
 import ResourceSharesModel from './resource-shares.model';
 import ShareInvitationsModel from './share-invitations.model';
@@ -86,9 +90,6 @@ import VentureDealsModel from './venture/venture-deals.model';
 import VentureEventLinksModel from './venture/venture-event-links.model';
 import VentureEventsModel from './venture/venture-events.model';
 import VenturePlatformsModel from './venture/venture-platforms.model';
-import ProductAliasesModel from './product-aliases.model';
-import ProductsModel from './products.model';
-import ReceiptItemsModel from './receipt-items.model';
 
 // node-postgres returns BIGINT as string to preserve precision. The BIGINT values
 // we read are counts (`COUNT(*)`), ids and sizes, which stay far below JS Number's
@@ -193,6 +194,7 @@ const models = [
   GiftsModel,
   ProductsModel,
   ProductAliasesModel,
+  ProductTagsModel,
   ReceiptItemsModel,
 ];
 

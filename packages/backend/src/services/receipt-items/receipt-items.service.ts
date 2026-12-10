@@ -1,4 +1,5 @@
 import {
+  AI_FEATURE,
   type ExtractReceiptItemsResult,
   type ReceiptItemModel,
   type RecordId,
@@ -9,19 +10,24 @@ import { roundMoneyValues } from '@common/lib/currency-precision';
 import { Money } from '@common/types/money';
 import { findOrThrowNotFound } from '@common/utils/find-or-throw-not-found';
 import { t } from '@i18n/index';
+import { logger } from '@js/utils/logger';
+import Categories from '@models/categories.model';
 import { connection } from '@models/index';
 import ProductAliases from '@models/product-aliases.model';
 import Products from '@models/products.model';
 import ReceiptItems from '@models/receipt-items.model';
 import TransactionAttachments from '@models/transaction-attachments.model';
+import { createAIClient } from '@services/ai';
 import { getAttachmentFile } from '@services/attachments/attachments.service';
 import { extractReceiptItems } from '@services/document-extraction/extract-receipt-items.service';
 import { getTransactionById } from '@services/transactions/get-by-id';
+import { getUserSettings } from '@services/user-settings/get-user-settings';
 import type { Readable } from 'node:stream';
 import type { Transaction } from 'sequelize';
 
 import { normalizeOptionalBrand, normalizeProductText } from './normalize-text';
 import { normalizeQuantityAndUnit } from './normalize-units';
+import { syncTransactionFromReceiptItems } from './sync-transaction-from-items.service';
 
 async function streamToBuffer({ stream }: { stream: Readable }): Promise<Buffer> {
   const chunks: Buffer[] = [];
@@ -49,6 +55,9 @@ function serializeReceiptItem({ item }: { item: ReceiptItems }): ReceiptItemMode
     normalizedQuantity: item.normalizedQuantity,
     unitPrice: item.unitPrice.toNumber(),
     totalPrice: item.totalPrice.toNumber(),
+    originalUnitPrice: item.originalUnitPrice ? item.originalUnitPrice.toNumber() : null,
+    originalTotalPrice: item.originalTotalPrice ? item.originalTotalPrice.toNumber() : null,
+    discountAmount: item.discountAmount ? item.discountAmount.toNumber() : null,
     position: item.position,
     createdAt,
     updatedAt,
@@ -124,9 +133,24 @@ async function resolveOrCreateProduct({
   item: SaveReceiptItemInput;
   transaction: Transaction;
 }): Promise<RecordId | null> {
+  let validCategoryId: RecordId | null = null;
+  if (item.categoryId) {
+    const ownedCategory = await Categories.findOne({
+      where: { id: item.categoryId, userId },
+      attributes: ['id'],
+      transaction,
+    });
+    if (ownedCategory) validCategoryId = ownedCategory.id;
+  }
+
   if (item.productId) {
     const existing = await Products.findOne({ where: { id: item.productId, userId }, transaction });
-    if (existing) return existing.id;
+    if (existing) {
+      if (!existing.categoryId && validCategoryId) {
+        await existing.update({ categoryId: validCategoryId }, { transaction });
+      }
+      return existing.id;
+    }
   }
 
   const candidateName = item.newProductName?.trim();
@@ -135,16 +159,21 @@ async function resolveOrCreateProduct({
   const normalizedName = normalizeProductText({ raw: candidateName });
   if (!normalizedName) return null;
 
-  const [product] = await Products.findOrCreate({
+  const [product, created] = await Products.findOrCreate({
     where: { userId, normalizedName },
     defaults: {
       userId,
       name: candidateName,
       normalizedName,
       defaultUnit: item.defaultUnit ?? null,
+      categoryId: validCategoryId,
     },
     transaction,
   });
+
+  if (!created && !product.categoryId && validCategoryId) {
+    await product.update({ categoryId: validCategoryId }, { transaction });
+  }
 
   return product.id;
 }
@@ -189,11 +218,13 @@ export async function saveTransactionReceiptItems({
   transactionId,
   attachmentId = null,
   items,
+  syncTransaction,
 }: {
   userId: number;
   transactionId: RecordId;
   attachmentId?: RecordId | null;
   items: SaveReceiptItemInput[];
+  syncTransaction?: boolean;
 }): Promise<ReceiptItemModel[]> {
   const { tx, access } = await findOrThrowNotFound({
     query: getTransactionById({ id: transactionId, userId, requiredPermission: SHARE_PERMISSIONS.write }),
@@ -212,10 +243,41 @@ export async function saveTransactionReceiptItems({
         item.normalizedQuantity ??
         normalizeQuantityAndUnit({ quantity: item.quantity, unit: item.unit }).normalizedQuantity;
 
+      const rawDiscount =
+        item.discountAmount !== undefined && item.discountAmount !== null && item.discountAmount > 0
+          ? item.discountAmount
+          : null;
+      const rawOrigTotal =
+        item.originalTotalPrice !== undefined &&
+        item.originalTotalPrice !== null &&
+        item.originalTotalPrice > item.totalPrice
+          ? item.originalTotalPrice
+          : null;
+      const effectiveOrigTotal = rawOrigTotal ?? (rawDiscount !== null ? item.totalPrice + rawDiscount : null);
+      const effectiveDiscount =
+        effectiveOrigTotal !== null ? (rawDiscount ?? Math.max(0, effectiveOrigTotal - item.totalPrice)) : null;
+      const effectiveOrigUnitPrice =
+        effectiveOrigTotal !== null
+          ? item.originalUnitPrice !== undefined && item.originalUnitPrice !== null && item.originalUnitPrice > 0
+            ? item.originalUnitPrice
+            : item.quantity > 0
+              ? effectiveOrigTotal / item.quantity
+              : effectiveOrigTotal
+          : null;
+
       const rounded = await roundMoneyValues({
         values: {
           unitPrice: Money.fromDecimal(item.unitPrice),
           totalPrice: Money.fromDecimal(item.totalPrice),
+          ...(effectiveOrigUnitPrice !== null && {
+            originalUnitPrice: Money.fromDecimal(effectiveOrigUnitPrice),
+          }),
+          ...(effectiveOrigTotal !== null && {
+            originalTotalPrice: Money.fromDecimal(effectiveOrigTotal),
+          }),
+          ...(effectiveDiscount !== null && {
+            discountAmount: Money.fromDecimal(effectiveDiscount),
+          }),
         },
         userId: access.ownerUserId,
         currencyCode: tx.currencyCode,
@@ -236,6 +298,9 @@ export async function saveTransactionReceiptItems({
           normalizedQuantity,
           unitPrice: rounded.unitPrice,
           totalPrice: rounded.totalPrice,
+          originalUnitPrice: rounded.originalUnitPrice ?? null,
+          originalTotalPrice: rounded.originalTotalPrice ?? null,
+          discountAmount: rounded.discountAmount ?? null,
           position: item.position ?? index,
         },
         { transaction: dbTransaction },
@@ -262,5 +327,80 @@ export async function saveTransactionReceiptItems({
     }
   });
 
+  const shouldSync =
+    syncTransaction !== undefined
+      ? syncTransaction
+      : Boolean((await getUserSettings({ userId })).receiptItems?.autoSyncTransactionCategories);
+
+  if (shouldSync) {
+    await syncTransactionFromReceiptItems({ userId, transactionId }).catch((error) => {
+      logger.warn('[Receipt Items] Transaction category/tag sync failed', {
+        userId,
+        transactionId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    });
+  }
+
   return listTransactionReceiptItems({ userId, transactionId });
+}
+
+/**
+ * Best-effort background hook invoked after an attachment upload: when the user opted into
+ * `autoExtractOnUpload`, extracts and saves receipt line items without blocking or failing the upload.
+ */
+export async function autoExtractReceiptItemsForAttachment({
+  userId,
+  attachmentId,
+  transactionId,
+  allowOperatorKey = false,
+}: {
+  userId: number;
+  attachmentId: RecordId;
+  transactionId: RecordId;
+  allowOperatorKey?: boolean;
+}): Promise<void> {
+  try {
+    const settings = await getUserSettings({ userId });
+    if (!settings.receiptItems?.autoExtractOnUpload) return;
+
+    const existingCount = await ReceiptItems.count({ where: { transactionId } });
+    if (existingCount > 0) return;
+
+    const aiClient = await createAIClient({ userId, feature: AI_FEATURE.receiptParsing, allowOperatorKey });
+    if (!aiClient) return;
+
+    const result = await extractItemsFromAttachment({ userId, attachmentId, allowOperatorKey });
+    if (!result.items.length) return;
+
+    await saveTransactionReceiptItems({
+      userId,
+      transactionId,
+      attachmentId,
+      items: result.items.map((item) => ({
+        rawName: item.rawName,
+        productId: item.suggestedProductId,
+        newProductName: item.suggestedProductId ? null : item.suggestedProductName,
+        defaultUnit: item.normalizedUnit,
+        categoryId: item.suggestedCategoryId,
+        brand: item.brand,
+        quantity: item.quantity,
+        unit: item.unit,
+        normalizedQuantity: item.normalizedQuantity,
+        unitPrice: item.unitPrice,
+        totalPrice: item.totalPrice,
+        originalUnitPrice: item.originalUnitPrice,
+        originalTotalPrice: item.originalTotalPrice,
+        discountAmount: item.discountAmount,
+        position: item.position,
+      })),
+    });
+  } catch (error) {
+    logger.warn('[Receipt Items] Auto-extract on upload failed', {
+      userId,
+      attachmentId,
+      transactionId,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
 }

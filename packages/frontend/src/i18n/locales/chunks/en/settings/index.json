@@ -39,6 +39,47 @@
         "openDocs": "Open help docs"
       }
     },
-    "backToSettings": "Back to settings"
+    "backToSettings": "Back to settings",
+    "productGroups": {
+      "aiPreferences": {
+        "title": "AI receipt extraction",
+        "description": "Control how attached receipts are processed and how new product groups are named.",
+        "autoExtractLabel": "Auto-extract items on upload",
+        "autoExtractDescription": "Automatically parse and save line items in the background when you attach a receipt to a transaction that does not have items yet.",
+        "languageLabel": "New product group language",
+        "languageDescription": "Language used when creating new product groups (existing matching groups are always reused first).",
+        "autoSyncLabel": "Auto-sync transaction categories & tags",
+        "autoSyncDescription": "Automatically update each transaction's category splits and product tags whenever its receipt items are saved.",
+        "tagSyncModeLabel": "Transaction tag sync mode",
+        "tagSyncModeDescription": "Choose whether to attach only the highest-spend product group's tags or tags from all receipt items.",
+        "tagSyncModes": {
+          "dominant": "Highest-spend group's tags only",
+          "all": "All product group tags on receipt"
+        },
+        "saved": "Receipt extraction preference saved.",
+        "languages": {
+          "auto": "Match receipt language",
+          "en": "English",
+          "hu": "Hungarian (Magyar)",
+          "de": "German (Deutsch)",
+          "uk": "Ukrainian (Українська)"
+        }
+      },
+      "maintenance": {
+        "title": "Categories & retroactive sync",
+        "description": "Add detailed shopping & grocery subcategories and sync existing receipt transactions in bulk.",
+        "seedLabel": "Receipt shopping subcategories",
+        "seedDescription": "Creates missing subcategories under Food › Groceries (Meat & Fish, Dairy & Eggs, Fruits & Vegetables, Bakery & Bread, Beverages & Soft Drinks, Snacks & Sweets, Pantry & Staples, Frozen & Ready Meals) and Shopping (Household & Cleaning, Personal Care & Hygiene, DIY & Hardware Tools).",
+        "seedButton": "Add receipt subcategories",
+        "seedSuccess": "Added {count} receipt subcategories.",
+        "seedAlreadyExists": "All receipt subcategories already exist.",
+        "seedFailed": "Failed to add receipt subcategories.",
+        "syncLabel": "Sync existing receipt transactions",
+        "syncDescription": "Updates category splits and product tags on all existing transactions that already have saved receipt items.",
+        "syncButton": "Sync all receipts",
+        "syncSuccess": "Updated {updated} of {scanned} receipt transactions.",
+        "syncFailed": "Failed to sync existing receipt transactions."
+      }
+    }
   }
 }

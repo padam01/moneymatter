@@ -102,6 +102,15 @@ export default class ReceiptItems extends Model {
   @MoneyField()
   declare totalPrice: Money;
 
+  @MoneyField({ allowNull: true })
+  declare originalUnitPrice: Money | null;
+
+  @MoneyField({ allowNull: true })
+  declare originalTotalPrice: Money | null;
+
+  @MoneyField({ allowNull: true })
+  declare discountAmount: Money | null;
+
   @Column({
     type: DataType.INTEGER,
     allowNull: false,

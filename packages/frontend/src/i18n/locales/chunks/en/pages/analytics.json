@@ -30,10 +30,21 @@
       "filters": {
         "product": "Product group",
         "allProducts": "All products",
+        "searchProducts": "Search product groups...",
+        "category": "Category",
+        "allCategories": "All categories",
+        "searchCategories": "Search categories...",
+        "tag": "Tag",
+        "allTags": "All tags",
+        "searchTags": "Search tags...",
         "store": "Store",
         "allStores": "All stores",
+        "searchStores": "Search stores...",
         "brand": "Brand",
         "allBrands": "All brands",
+        "searchBrands": "Search brands...",
+        "selectedMany": "{count} selected",
+        "noMatches": "No matches found",
         "metric": "Metric",
         "seriesBy": "Group series by",
         "granularity": "Interval",
@@ -44,6 +55,10 @@
         "unitPrice": "Unit price",
         "totalSpent": "Total spent",
         "quantity": "Quantity"
+      },
+      "priceBasis": {
+        "paid": "Paid price",
+        "original": "Shelf price"
       },
       "seriesBy": {
         "store": "By store",
@@ -63,22 +78,58 @@
         "highestUnitPrice": "Highest unit price",
         "totalSpent": "Total spent ({count} items)",
         "totalQuantity": "Quantity: {value}",
+        "discountSaved": "Saved {amount} via discounts",
         "unknownStore": "Unknown",
         "productGroups": "Product groups",
-        "stores": "Stores"
+        "stores": "Stores",
+        "personalInflation": "Personal inflation",
+        "trackedProducts": "{count} repeat products tracked",
+        "notEnoughRepeatPurchases": "Needs repeat purchases on 2+ dates"
       },
       "chart": {
         "loading": "Loading...",
         "empty": "No receipt items match your filters. Extract items from a transaction receipt or via the Unprocessed Receipts tab.",
-        "selectProductForUnitPrice": "Select a specific product group above to compare unit prices over time. Averaging unit prices across different products combines unrelated items."
+        "selectProductForUnitPrice": "Select a specific product group above to compare unit prices over time. Averaging unit prices across different products combines unrelated items.",
+        "clickToOpenTransaction": "Click to open transaction"
+      },
+      "storeComparison": {
+        "title": "Store price comparison",
+        "store": "Store",
+        "latestPrice": "Latest unit price",
+        "avgPrice": "Avg unit price",
+        "minPrice": "Lowest",
+        "purchases": "Purchases",
+        "diff": "vs Cheapest",
+        "cheapest": "Cheapest"
+      },
+      "categoryBreakdown": {
+        "title": "Spending by category",
+        "uncategorized": "Uncategorized"
+      },
+      "tagBreakdown": {
+        "title": "Spending by tag",
+        "untagged": "Untagged"
+      },
+      "inflation": {
+        "title": "Personal inflation basket",
+        "summaryLine": "{increased} up · {decreased} down · {unchanged} stable"
       },
       "products": {
         "searchPlaceholder": "Search product groups...",
         "mergeTarget": "Target: {name}",
         "mergeButton": "Merge ({count})",
         "unitNone": "Unit: -",
+        "categoryNone": "Category: -",
+        "tagsNone": "Tags: -",
         "counts": "{items} items · {aliases} aliases",
         "save": "Save",
+        "saveChanges": "Save changes ({count})",
+        "discardChanges": "Discard",
+        "deleteEmpty": "Delete empty product group",
+        "deleteAlias": "Delete alias",
+        "reassignPlaceholder": "Unassigned",
+        "openTransaction": "Open transaction",
+        "editItem": "Reassign product group or brand",
         "aliases": "Aliases",
         "items": "Receipt items",
         "noAliases": "No saved aliases yet.",
@@ -110,7 +161,15 @@
       },
       "notifications": {
         "productUpdated": "Product group updated.",
+        "productsUpdated": "Saved {count} product groups.",
         "productUpdateFailed": "Failed to update product group.",
+        "productDeleted": "Empty product group deleted.",
+        "productDeleteFailed": "Failed to delete product group.",
+        "aliasDeleted": "Alias deleted.",
+        "aliasDeleteFailed": "Failed to delete alias.",
+        "itemUpdated": "Receipt item updated.",
+        "itemUpdateFailed": "Failed to update receipt item.",
+        "transactionLoadFailed": "Failed to load transaction.",
         "merged": "Product groups merged.",
         "mergeFailed": "Failed to merge product groups.",
         "extractedOne": "{filename}: extracted and saved {count} items.",

@@ -8,6 +8,7 @@ import ImportBatches from '@models/import-batches.model';
 import Portfolios from '@models/investments/portfolios.model';
 import WatchlistItems from '@models/investments/watchlist-items.model';
 import Payees from '@models/payees.model';
+import Products from '@models/products.model';
 import SubscriptionPeriods from '@models/subscription-periods.model';
 import Subscriptions from '@models/subscriptions.model';
 import TrackerLines from '@models/tracker-lines.model';
@@ -77,6 +78,7 @@ export function createScopeResolver({ userId }: { userId: number }) {
       if (portfolioIds.length === 0) return [];
       return idsWhere({ model: WatchlistItems, where: { portfolioId: { [Op.in]: portfolioIds } } });
     },
+    products: () => idsWhere({ model: Products, where: { userId } }),
   };
 
   function getScope({ scope }: { scope: BackupParentScope }): Promise<RecordId[]> {

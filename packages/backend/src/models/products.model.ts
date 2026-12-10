@@ -1,10 +1,12 @@
 import { type RecordId } from '@bt/shared/types';
 import { IdColumn } from '@common/types/id-column';
-import { BelongsTo, Column, DataType, ForeignKey, HasMany, Model, Table } from 'sequelize-typescript';
+import { BelongsTo, BelongsToMany, Column, DataType, ForeignKey, HasMany, Model, Table } from 'sequelize-typescript';
 
 import Categories from './categories.model';
 import ProductAliases from './product-aliases.model';
+import ProductTags from './product-tags.model';
 import ReceiptItems from './receipt-items.model';
+import Tags from './tags.model';
 import Users from './users.model';
 
 @Table({
@@ -63,4 +65,12 @@ export default class Products extends Model {
 
   @HasMany(() => ReceiptItems)
   declare receiptItems: ReceiptItems[];
+
+  @BelongsToMany(() => Tags, {
+    through: () => ProductTags,
+    foreignKey: 'productId',
+    otherKey: 'tagId',
+    as: 'tags',
+  })
+  declare tags?: Tags[];
 }
