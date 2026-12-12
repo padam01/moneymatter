@@ -145,6 +145,9 @@ Used with `docker-compose.build.yml` (`--build`).
 | `SENTRY_AUTH_TOKEN`, `SENTRY_ORG`, `SENTRY_PROJECT` | Sentry source-map upload at build time                          |
 | `VITE_SENTRY_RELEASE`                               | Names the uploaded source maps; baked in as the release default |
 
+`SENTRY_AUTH_TOKEN` is passed to the frontend build as a BuildKit secret, not a
+Docker build argument. Leave it empty to skip the Sentry source-map upload.
+
 `VITE_SENTRY_RELEASE` is the one value that is both a build arg and runtime env.
 The build stamps it into the image as the release the SDK reports by default, so
 that events match the source maps uploaded alongside them. Setting it in `.env`

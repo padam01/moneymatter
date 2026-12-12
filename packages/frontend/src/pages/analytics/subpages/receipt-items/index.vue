@@ -1,5 +1,5 @@
 <script lang="ts" setup>
-import { loadPayees } from '@/api/payees';
+import { loadPayeeLookup, loadPayees } from '@/api/payees';
 import {
   extractAttachmentReceiptItems,
   loadBrands,
@@ -80,6 +80,11 @@ const { data: allProducts } = useQuery({
 const { data: payees } = useQuery({
   queryKey: ['receipt-analytics-payees'],
   queryFn: () => loadPayees({ limit: 500 }),
+});
+
+const { data: payeeLookup } = useQuery({
+  queryKey: ['receipt-analytics-payee-logos'],
+  queryFn: () => loadPayeeLookup(),
 });
 
 const { data: brands } = useQuery({
@@ -510,6 +515,7 @@ const handleProcessAll = async () => {
           <ReceiptItemsChart
             v-else-if="analytics && analytics.series.length"
             :series="analytics.series"
+            :payees="payeeLookup ?? []"
             :metric="analytics.metric"
             :currency-code="analytics.summary.currencyCode"
             :unit-label="analytics.summary.unitLabel"

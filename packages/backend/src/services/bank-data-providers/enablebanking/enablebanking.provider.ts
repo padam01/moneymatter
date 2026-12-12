@@ -12,7 +12,7 @@ import {
 import { getCurrencyDecimals } from '@common/lib/currency-precision';
 import { Money } from '@common/types/money';
 import { toMoneyColumnValue } from '@common/types/money-column';
-import { parseProviderDate } from '@common/utils/date';
+import { parseProviderDate, toZonedDateString } from '@common/utils/date';
 import { t } from '@i18n/index';
 import { BadRequestError, ForbiddenError, NotFoundError, ValidationError } from '@js/errors';
 import { logger } from '@js/utils';
@@ -70,6 +70,7 @@ import { type ClosingBalanceRow, findClosingRowId } from './utils/daily-closing-
 import { hasDependentRows } from './utils/has-dependent-rows';
 import { generateState, validatePrivateKey, validateState } from './utils/jwt-utils';
 import { generateTransactionHash, getTransactionDateString } from './utils/transaction-hash';
+import { getOtpEntryReferenceTime } from './utils/otp-entry-reference-time';
 import {
   cleanMerchantName,
   deriveNoteFromRaw,
@@ -660,7 +661,11 @@ export class EnableBankingProvider extends BaseBankDataProvider {
     }
 
     const apiClient = new EnableBankingApiClient(credentials);
-    const timezone = await getUserTimezone({ userId: (await this.getConnection(connectionId)).userId });
+    const connection = await this.getConnection(connectionId);
+    const timezone = await getUserTimezone({ userId: connection.userId });
+    const connectionMetadata = connection.metadata as unknown as EnableBankingMetadata;
+    const isOtpHungary =
+      connectionMetadata.bankCountry?.toUpperCase() === 'HU' && connectionMetadata.bankName.toLowerCase().includes('otp');
 
     // Get all transactions for the date range
     const transactions = await apiClient.getAllTransactions(accountApiUid, {
@@ -693,10 +698,21 @@ export class EnableBankingProvider extends BaseBankDataProvider {
       const uniqueId = generateTransactionHash({ tx, accountExternalId: accountExternalIdForHash });
 
       // Get the transaction date using priority-based selection
+      const description = deriveNoteFromRaw({ rawTransaction: tx });
+      const inferredEntryReferenceTime = isOtpHungary
+        ? getOtpEntryReferenceTime({ entryReference: tx.entry_reference, note: description, timezone })
+        : null;
       const transactionDateString = getTransactionDateString({ tx });
-      const transactionDate = transactionDateString
-        ? parseProviderDate({ value: transactionDateString, timezone })
-        : new Date();
+      const inferredDateMatchesProviderDate =
+        !tx.transaction_date ||
+        (inferredEntryReferenceTime &&
+          toZonedDateString({ date: inferredEntryReferenceTime, timezone }) === tx.transaction_date);
+      const transactionDate =
+        inferredEntryReferenceTime && inferredDateMatchesProviderDate
+          ? inferredEntryReferenceTime
+          : transactionDateString
+            ? parseProviderDate({ value: transactionDateString, timezone })
+            : new Date();
 
       let amount: Money;
       try {
@@ -713,11 +729,15 @@ export class EnableBankingProvider extends BaseBankDataProvider {
         amount,
         currency: tx.transaction_amount.currency,
         date: transactionDate,
-        description: deriveNoteFromRaw({ rawTransaction: tx }),
+        description,
         merchantName,
         metadata: {
           // Parsed/extracted fields for easy access
           transactionDate: tx.transaction_date,
+          inferredTransactionDateTime:
+            inferredEntryReferenceTime && inferredDateMatchesProviderDate
+              ? inferredEntryReferenceTime.toISOString()
+              : null,
           valueDate: tx.value_date,
           bookingDate: tx.booking_date,
           debtorName: tx.debtor?.name || null,
@@ -761,6 +781,11 @@ export class EnableBankingProvider extends BaseBankDataProvider {
           const account = await this.getSystemAccount(systemAccountId);
           const connection = await this.getConnection(connectionId);
           this.validateProviderType(connection);
+          const connectionMetadata = connection.metadata as unknown as EnableBankingMetadata;
+          const isOtpHungary =
+            connectionMetadata.bankCountry?.toUpperCase() === 'HU' &&
+            connectionMetadata.bankName.toLowerCase().includes('otp');
+          const timezone = isOtpHungary ? await getUserTimezone({ userId }) : 'UTC';
 
           if (!account.externalId) {
             throw new BadRequestError({ message: t({ key: 'accounts.accountNoExternalIdEnableBanking' }) });
@@ -1016,6 +1041,8 @@ export class EnableBankingProvider extends BaseBankDataProvider {
               // Backfill bookingDate / refresh metadata when the bank populates
               // fields after the initial sync.
               const bookingDateAppeared = !existingMeta?.bookingDate && Boolean(tx.metadata?.bookingDate);
+              const inferredTransactionDateTimeAppeared =
+                !existingMeta?.inferredTransactionDateTime && Boolean(tx.metadata?.inferredTransactionDateTime);
               // A stored pre-booking row must leave the pending pool the moment its
               // booked copy arrives, whichever tier matched it. While it still reads
               // PDNG or HOLD, findExistingTransactionForSync can merge an unrelated
@@ -1031,10 +1058,13 @@ export class EnableBankingProvider extends BaseBankDataProvider {
               }
               // Read before the merge below overwrites the stored payload.
               const storedSyncNote = syncGeneratedNote({ tx: existingTx });
-              if ((bookingDateAppeared || pendingBecameBooked) && existingTx.time.getTime() !== tx.date.getTime()) {
+              if (
+                (bookingDateAppeared || inferredTransactionDateTimeAppeared || pendingBecameBooked) &&
+                existingTx.time.getTime() !== tx.date.getTime()
+              ) {
                 updates.time = tx.date;
               }
-              if (bookingDateAppeared || updates.originalId || pendingBecameBooked) {
+              if (bookingDateAppeared || inferredTransactionDateTimeAppeared || updates.originalId || pendingBecameBooked) {
                 // Merge, never replace: create-time keys the incoming payload omits
                 // (merchantName, which payee extraction reads) must survive.
                 const mergedExternalData = {
@@ -1133,6 +1163,11 @@ export class EnableBankingProvider extends BaseBankDataProvider {
             }
           }
 
+          if (isOtpHungary) {
+            const backfilledCount = await this.backfillOtpEntryReferenceTimes({ account, timezone });
+            updatedCount += backfilledCount;
+          }
+
           // Log sync stats
           if (
             createdTransactionIds.length > 0 ||
@@ -1186,6 +1221,59 @@ export class EnableBankingProvider extends BaseBankDataProvider {
    *
    * Days whose ladder does not resolve keep the value already stored.
    */
+  /** Backfill purchase timestamps on historical OTP rows already in the ledger. */
+  private async backfillOtpEntryReferenceTimes({
+    account,
+    timezone,
+  }: {
+    account: Accounts;
+    timezone: string;
+  }): Promise<number> {
+    const candidates = await Transactions.findAll({
+      where: {
+        accountId: account.id,
+        [Op.and]: [
+          Sequelize.literal(`"externalData"->>'entryReference' IS NOT NULL`),
+          Sequelize.literal(`"externalData"->>'inferredTransactionDateTime' IS NULL`),
+        ],
+      },
+    });
+
+    let updatedCount = 0;
+    for (const transaction of candidates) {
+      const externalData = transaction.externalData as Record<string, unknown> | null;
+      const rawTransaction = getRawTransaction({ externalData });
+      if (!rawTransaction) continue;
+
+      const inferredDate = getOtpEntryReferenceTime({
+        entryReference: String(externalData?.entryReference ?? ''),
+        note: deriveNoteFromRaw({ rawTransaction }),
+        timezone,
+      });
+      if (!inferredDate) continue;
+
+      const providerDate = rawTransaction.transaction_date;
+      if (providerDate && toZonedDateString({ date: inferredDate, timezone }) !== providerDate) continue;
+
+      await transaction.update({
+        time: inferredDate,
+        externalData: {
+          ...externalData,
+          inferredTransactionDateTime: inferredDate.toISOString(),
+        },
+      });
+      await syncLegsOfMains({ mainIds: [transaction.id] });
+      updatedCount += 1;
+    }
+
+    if (updatedCount > 0) {
+      logger.info(`Enable Banking sync: backfilled ${updatedCount} historical OTP transaction times`, {
+        accountId: account.id,
+      });
+    }
+    return updatedCount;
+  }
+
   private async reconcileDailyClosingBalances({
     account,
     providerTransactions,

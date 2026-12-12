@@ -21,9 +21,14 @@ services:
     build:
       context: ..
       dockerfile: self-hosting/frontend/Dockerfile
+      secrets:
+        - sentry_auth_token
       args:
-        SENTRY_AUTH_TOKEN: ${SENTRY_AUTH_TOKEN:-}
         SENTRY_ORG: ${SENTRY_ORG:-}
         SENTRY_PROJECT: ${SENTRY_PROJECT:-}
         VITE_SENTRY_RELEASE: ${VITE_SENTRY_RELEASE:-}
         NODE_BUILD_HEAP_MB: ${NODE_BUILD_HEAP_MB:-6144}
+
+secrets:
+  sentry_auth_token:
+    environment: SENTRY_AUTH_TOKEN

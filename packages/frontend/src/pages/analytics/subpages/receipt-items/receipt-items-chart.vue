@@ -7,12 +7,15 @@ import {
   ChartTooltipRow,
 } from '@/components/common/charts/chart-tooltip';
 import { cn } from '@/lib/utils';
-import type { ReceiptAnalyticsMetric, ReceiptAnalyticsPoint, ReceiptAnalyticsSeries } from '@bt/shared/types';
+import BrandLogo from '@/components/common/brand-logo.vue';
+import { toEntityLogoDisplayProps } from '@/components/common/logo-selection';
+import type { PayeeLookupItem, ReceiptAnalyticsMetric, ReceiptAnalyticsPoint, ReceiptAnalyticsSeries } from '@bt/shared/types';
 import * as d3 from 'd3';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 
 const props = defineProps<{
   series: ReceiptAnalyticsSeries[];
+  payees: PayeeLookupItem[];
   metric: ReceiptAnalyticsMetric;
   currencyCode: string;
   unitLabel: string | null;
@@ -37,8 +40,25 @@ const tooltip = ref<TooltipState | null>(null);
 
 const colorForIndex = ({ index }: { index: number }): string => COLORS[index % COLORS.length] ?? '#3b82f6';
 
+// Keep comparisons readable when a category has many brands or stores. Rank
+// by spend, or by sample count for unit-price comparisons, and avoid implying
+// that unrelated products in a synthetic "Other" series are comparable.
+const displayedSeries = computed(() => {
+  const ranked = [...props.series].sort((a, b) => {
+    const score = (series: ReceiptAnalyticsSeries) =>
+      props.metric === 'unitPrice'
+        ? series.points.reduce((sum, point) => sum + point.itemCount, 0)
+        : series.points.reduce((sum, point) => sum + point.value, 0);
+    return score(b) - score(a);
+  });
+  return ranked.slice(0, 6);
+});
+
+const payeeById = computed(() => new Map<string, PayeeLookupItem>(props.payees.map((payee) => [payee.id, payee])));
+const logoForSeries = (key: string) => payeeById.value.get(key.split('::')[0] ?? key);
+
 const visibleSeries = computed(() =>
-  props.series
+  displayedSeries.value
     .map((entry, index) => ({ ...entry, color: colorForIndex({ index }) }))
     .filter((entry) => !hiddenKeys.value.has(entry.key)),
 );
@@ -211,9 +231,9 @@ const renderChart = () => {
   if (props.metric === 'unitPrice') {
     const parsedDates = allPoints.map((d) => new Date(`${d.date}T00:00:00`));
     const extent = d3.extent(parsedDates) as [Date, Date];
-    const minDate = extent[0];
-    const maxDate =
-      extent[0].getTime() === extent[1].getTime() ? new Date(extent[1].getTime() + 86_400_000) : extent[1];
+    const singleDate = extent[0].getTime() === extent[1].getTime();
+    const minDate = singleDate ? new Date(extent[0].getTime() - 86_400_000) : extent[0];
+    const maxDate = singleDate ? new Date(extent[1].getTime() + 86_400_000) : extent[1];
 
     const xScale = d3.scaleTime().domain([minDate, maxDate]).range([0, innerWidth]);
 
@@ -313,6 +333,42 @@ const renderChart = () => {
           hideTooltip();
         });
     }
+
+    // Let users find points by moving across the plot area, even when markers
+    // are small or multiple receipts overlap on the same day.
+    g.append('rect')
+      .attr('width', innerWidth)
+      .attr('height', innerHeight)
+      .attr('fill', 'transparent')
+      .style('pointer-events', 'all')
+      .on('pointermove', (event: PointerEvent) => {
+        const [pointerX, pointerY] = d3.pointer(event, g.node());
+        let nearest: { series: (typeof visibleSeries.value)[number]; point: ReceiptAnalyticsPoint; x: number; score: number } | null = null;
+        for (const series of visibleSeries.value) {
+          for (const point of series.points) {
+            const x = xScale(new Date(`${point.date}T00:00:00`));
+            const y = yScale(point.value);
+            const score = (pointerX - x) ** 2 + (pointerY - y) ** 2 * 0.35;
+            if (!nearest || score < nearest.score) nearest = { series, point, x, score };
+          }
+        }
+        if (nearest) {
+          showTooltip({ event, seriesLabel: nearest.series.label, color: nearest.series.color, point: nearest.point, crosshairX: nearest.x });
+        }
+      })
+      .on('pointerleave', hideTooltip)
+      .on('click', (event: PointerEvent) => {
+        const [pointerX, pointerY] = d3.pointer(event, g.node());
+        let nearest: { point: ReceiptAnalyticsPoint; score: number } | null = null;
+        for (const series of visibleSeries.value) {
+          for (const point of series.points) {
+            const score = (pointerX - xScale(new Date(`${point.date}T00:00:00`))) ** 2 +
+              (pointerY - yScale(point.value)) ** 2 * 0.35;
+            if (!nearest || score < nearest.score) nearest = { point, score };
+          }
+        }
+        if (nearest?.point.transactionId) emit('selectPoint', nearest.point);
+      });
   } else {
     // Grouped bar chart for totalSpent / quantity
     const uniqueDates = [...new Set(allPoints.map((d) => d.date))].toSorted((a, b) => a.localeCompare(b));
@@ -375,6 +431,40 @@ const renderChart = () => {
           hideTooltip();
         });
     }
+
+    g.append('rect')
+      .attr('width', innerWidth)
+      .attr('height', innerHeight)
+      .attr('fill', 'transparent')
+      .style('pointer-events', 'all')
+      .on('pointermove', (event: PointerEvent) => {
+        const [pointerX, pointerY] = d3.pointer(event, g.node());
+        let nearest: { series: (typeof renderedSeries)[number]; point: ReceiptAnalyticsPoint; x: number; score: number } | null = null;
+        for (const series of renderedSeries) {
+          for (const point of series.points) {
+            const x = (x0(point.date) ?? 0) + (x1(series.key) ?? 0) + x1.bandwidth() / 2;
+            const y = yScale(point.value);
+            const score = (pointerX - x) ** 2 + (pointerY - y) ** 2 * 0.35;
+            if (!nearest || score < nearest.score) nearest = { series, point, x, score };
+          }
+        }
+        if (nearest) {
+          showTooltip({ event, seriesLabel: nearest.series.label, color: nearest.series.color, point: nearest.point, crosshairX: nearest.x });
+        }
+      })
+      .on('pointerleave', hideTooltip)
+      .on('click', (event: PointerEvent) => {
+        const [pointerX, pointerY] = d3.pointer(event, g.node());
+        let nearest: { point: ReceiptAnalyticsPoint; score: number } | null = null;
+        for (const series of renderedSeries) {
+          for (const point of series.points) {
+            const x = (x0(point.date) ?? 0) + (x1(series.key) ?? 0) + x1.bandwidth() / 2;
+            const score = (pointerX - x) ** 2 + (pointerY - yScale(point.value)) ** 2 * 0.35;
+            if (!nearest || score < nearest.score) nearest = { point, score };
+          }
+        }
+        if (nearest?.point.transactionId) emit('selectPoint', nearest.point);
+      });
   }
 };
 
@@ -403,9 +493,13 @@ watch([() => props.series, () => props.metric, visibleSeries, containerWidth], r
 <template>
   <div class="grid gap-4">
     <!-- Interactive legend -->
-    <div v-if="series.length" class="flex flex-wrap items-center gap-2">
+    <div v-if="series.length" class="grid gap-2">
+      <p v-if="series.length > displayedSeries.length" class="text-muted-foreground text-xs">
+        {{ $t('analytics.receiptItems.chart.topSeries', { shown: displayedSeries.length, total: series.length }) }}
+      </p>
+      <div class="flex flex-wrap items-center gap-2">
       <button
-        v-for="(entry, index) in series"
+        v-for="(entry, index) in displayedSeries"
         :key="entry.key"
         type="button"
         :class="
@@ -416,10 +510,21 @@ watch([() => props.series, () => props.metric, visibleSeries, containerWidth], r
         "
         @click="toggleSeries({ key: entry.key })"
       >
-        <span class="size-2.5 shrink-0 rounded-full" :style="{ backgroundColor: colorForIndex({ index }) }" />
+        <BrandLogo
+          v-if="logoForSeries(entry.key)"
+          v-bind="toEntityLogoDisplayProps(logoForSeries(entry.key)!)"
+          :name="entry.label"
+          class="size-4 rounded-full"
+        />
+        <span
+          v-else
+          class="size-2.5 shrink-0 rounded-full"
+          :style="{ backgroundColor: colorForIndex({ index }) }"
+        />
         <span>{{ entry.label }}</span>
         <span class="text-muted-foreground tabular-nums">({{ entry.points.length }})</span>
       </button>
+      </div>
     </div>
 
     <!-- Chart canvas + native MoneyMatter tooltip -->

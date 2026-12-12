@@ -198,6 +198,8 @@ const models = [
   ProductsModel,
   ProductAliasesModel,
   ReceiptItemsModel,
+  UserActiveDaysModel,
+  UserFeedbackEmailsModel,
 ];
 
 const sequelize = new Sequelize({
