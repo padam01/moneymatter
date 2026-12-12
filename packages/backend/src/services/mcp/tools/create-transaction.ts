@@ -37,13 +37,13 @@ export const createTransactionTool = defineTool({
     note: shape.note.describe('Optional note or description for the transaction'),
     destinationAccountId: shape.destinationAccountId.describe('For transfers: destination account ID'),
     destinationAmount: shape.destinationAmount.describe(
-      'For transfers: amount received in destination account (decimal, > 0). On a same-currency loan payment: the principal, at most amount',
+      'For transfers: amount received in destination account (decimal, > 0, except 0 for an interest-only same-currency loan payment). On a same-currency loan payment: the principal, at most amount',
     ),
     destinationTransactionId: shape.destinationTransactionId.describe(
       'For transfers: link to an existing destination transaction instead of creating one',
     ),
     splits: shape.splits.describe(
-      'Split the transaction across multiple categories. Each item: { categoryId, amount (decimal, greater than 0), note (optional) }',
+      'Split the transaction across multiple categories. Each item: { categoryId, amount (decimal, greater than 0), note, tagIds (all optional) }',
     ),
     tagIds: shape.tagIds.describe('Tag IDs to assign to this transaction'),
     isPlanned: shape.isPlanned.describe('Mark the transaction as planned rather than an already-happened record'),

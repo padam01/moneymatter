@@ -128,9 +128,15 @@ export function slimTransactionsForMcp({
       interestAmount: tx.interestAmount,
       payeeId: tx.payeeId,
       payee: tx.payeeId && payeeName !== undefined ? { id: tx.payeeId, name: payeeName } : null,
+      ...(tx.matchedAmount != null && { matchedAmount: tx.matchedAmount, matchedRefAmount: tx.matchedRefAmount }),
       ...(tx.tags && { tags: tx.tags.map((t) => ({ id: t.id, name: t.name })) }),
       ...(tx.splits && {
-        splits: tx.splits.map((s) => ({ categoryId: s.categoryId, amount: s.amount, note: s.note })),
+        splits: tx.splits.map((s) => ({
+          categoryId: s.categoryId,
+          amount: s.amount,
+          note: s.note,
+          ...(s.tags && { tags: s.tags.map((t) => ({ id: t.id, name: t.name })) }),
+        })),
       }),
       ...(tx.transactionGroups && { transactionGroups: tx.transactionGroups }),
       ...(tx.paymentParts && { paymentParts: tx.paymentParts }),
@@ -156,6 +162,9 @@ export type SubscriptionDetailForMcp = Pick<
   | 'frequency'
   | 'intervalUnit'
   | 'intervalCount'
+  | 'anchorDay'
+  | 'secondAnchorDay'
+  | 'weekendShift'
   | 'startDate'
   | 'endDate'
   | 'isActive'
@@ -190,6 +199,9 @@ export function slimSubscriptionDetailForMcp(sub: SubscriptionDetailForMcp) {
     frequency: sub.frequency,
     intervalUnit: sub.intervalUnit,
     intervalCount: sub.intervalCount,
+    anchorDay: sub.anchorDay,
+    secondAnchorDay: sub.secondAnchorDay,
+    weekendShift: sub.weekendShift,
     startDate: sub.startDate,
     endDate: sub.endDate,
     isActive: sub.isActive,

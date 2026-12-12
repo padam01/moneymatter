@@ -20,6 +20,7 @@ export type BackupParentScope =
   | 'payees'
   | 'portfolios'
   | 'transactions'
+  | 'transactionSplits'
   | 'transactionGroups'
   | 'transactionTemplates'
   | 'trackers'
@@ -572,6 +573,13 @@ const TABLE_DEFS = [
   },
 
   // tier 6
+  {
+    fileName: 'transaction-split-tags',
+    model: models.TransactionSplitTags,
+    tier: 6,
+    scope: { strategy: 'viaParent', fk: 'splitId', parent: 'transactionSplits' },
+    restoreMode: 'insert',
+  },
   {
     fileName: 'subscription-period-notifications',
     model: models.SubscriptionPeriodNotifications,

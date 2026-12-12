@@ -230,6 +230,28 @@ describe('MCP serializers', () => {
       expect(slim.splits).toEqual([{ categoryId: 'cat-2', amount: 12.34, note: 'half' }]);
     });
 
+    it('slims split tags to id+name and carries the matched share only when there is one', () => {
+      const [matched, unmatched] = slimTransactionsForMcp({
+        transactions: [
+          {
+            ...fullTransaction,
+            splits: [
+              { ...fullTransaction.splits![0]!, tags: [{ id: 'tag-2', name: 'sh', color: '#000', icon: null }] },
+            ],
+            matchedAmount: 6,
+            matchedRefAmount: 5.5,
+          },
+          { ...fullTransaction, matchedAmount: null, matchedRefAmount: null },
+        ],
+        payeeNames: noPayees,
+      });
+      expect(matched!.splits).toEqual([
+        { categoryId: 'cat-2', amount: 12.34, note: 'half', tags: [{ id: 'tag-2', name: 'sh' }] },
+      ]);
+      expect(matched).toMatchObject({ matchedAmount: 6, matchedRefAmount: 5.5 });
+      expect(unmatched).not.toHaveProperty('matchedAmount');
+    });
+
     it('carries the set value and its date on a valuation row only', () => {
       const [valuation, plain] = slimTransactionsForMcp({
         transactions: [{ ...fullTransaction, valueSetTo: 250_000, valueDate: '2026-03-01' }, fullTransaction],
@@ -329,6 +351,9 @@ describe('MCP serializers', () => {
       frequency: 'custom',
       intervalUnit: 'day',
       intervalCount: 30,
+      anchorDay: null,
+      secondAnchorDay: null,
+      weekendShift: 'before',
       startDate: '2026-01-01',
       endDate: null,
       accountId: 'acc-1',
@@ -375,6 +400,7 @@ describe('MCP serializers', () => {
     it('keeps the frequency and its custom step', () => {
       const slim = slimSubscriptionDetailForMcp(fullSubscription);
       expect(slim).toMatchObject({ frequency: 'custom', intervalUnit: 'day', intervalCount: 30 });
+      expect(slim).toMatchObject({ anchorDay: null, secondAnchorDay: null, weekendShift: 'before' });
     });
 
     it('slims each linked transaction and surfaces junction match metadata', () => {
