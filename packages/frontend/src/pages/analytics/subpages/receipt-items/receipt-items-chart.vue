@@ -356,19 +356,7 @@ const renderChart = () => {
           showTooltip({ event, seriesLabel: nearest.series.label, color: nearest.series.color, point: nearest.point, crosshairX: nearest.x });
         }
       })
-      .on('pointerleave', hideTooltip)
-      .on('click', (event: PointerEvent) => {
-        const [pointerX, pointerY] = d3.pointer(event, g.node());
-        let nearest: { point: ReceiptAnalyticsPoint; score: number } | null = null;
-        for (const series of visibleSeries.value) {
-          for (const point of series.points) {
-            const score = (pointerX - xScale(new Date(`${point.date}T00:00:00`))) ** 2 +
-              (pointerY - yScale(point.value)) ** 2 * 0.35;
-            if (!nearest || score < nearest.score) nearest = { point, score };
-          }
-        }
-        if (nearest?.point.transactionId) emit('selectPoint', nearest.point);
-      });
+      .on('pointerleave', hideTooltip);
   } else {
     // Grouped bar chart for totalSpent / quantity
     const uniqueDates = [...new Set(allPoints.map((d) => d.date))].toSorted((a, b) => a.localeCompare(b));
@@ -452,19 +440,7 @@ const renderChart = () => {
           showTooltip({ event, seriesLabel: nearest.series.label, color: nearest.series.color, point: nearest.point, crosshairX: nearest.x });
         }
       })
-      .on('pointerleave', hideTooltip)
-      .on('click', (event: PointerEvent) => {
-        const [pointerX, pointerY] = d3.pointer(event, g.node());
-        let nearest: { point: ReceiptAnalyticsPoint; score: number } | null = null;
-        for (const series of renderedSeries) {
-          for (const point of series.points) {
-            const x = (x0(point.date) ?? 0) + (x1(series.key) ?? 0) + x1.bandwidth() / 2;
-            const score = (pointerX - x) ** 2 + (pointerY - yScale(point.value)) ** 2 * 0.35;
-            if (!nearest || score < nearest.score) nearest = { point, score };
-          }
-        }
-        if (nearest?.point.transactionId) emit('selectPoint', nearest.point);
-      });
+      .on('pointerleave', hideTooltip);
   }
 };
 
