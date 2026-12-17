@@ -1,4 +1,5 @@
 import { getAIFeatureDisplayInfo } from '@/common/const';
+import type { ConfigurableAIFeature } from '@/common/const';
 import { ROUTES_NAMES } from '@/routes/constants';
 import { AI_FEATURE } from '@bt/shared/types';
 
@@ -6,7 +7,7 @@ import type { SettingsSearchEntry } from '../types';
 
 const page = 'ai';
 
-export const AI_FEATURE_SETTING_IDS: Record<AI_FEATURE, string> = {
+export const AI_FEATURE_SETTING_IDS: Record<ConfigurableAIFeature, string> = {
   [AI_FEATURE.categorization]: 'ai-feature-categorization',
   [AI_FEATURE.statementParsing]: 'ai-feature-statement-parsing',
   [AI_FEATURE.investmentTransactionsParsing]: 'ai-feature-investment-transactions-parsing',
@@ -15,6 +16,7 @@ export const AI_FEATURE_SETTING_IDS: Record<AI_FEATURE, string> = {
   [AI_FEATURE.transferMatching]: 'ai-feature-transfer-matching',
 };
 
+export const AI_CHAT_SETTINGS_ID = 'ai-chat-settings';
 export const AI_CUSTOM_INSTRUCTIONS_SETTING_ID = 'ai-custom-instructions';
 
 const featuresTab = {
@@ -30,10 +32,21 @@ const connectedAppsTab = {
 };
 
 export const AI_ENTRIES: SettingsSearchEntry[] = [
-  ...Object.values(AI_FEATURE).map((feature) => {
+  ...Object.values(AI_FEATURE).filter((feature) => feature !== AI_FEATURE.chat).map((feature) => {
     const { nameKey, descriptionKey } = getAIFeatureDisplayInfo({ feature });
-    return { ...featuresTab, id: AI_FEATURE_SETTING_IDS[feature], labelKey: nameKey, descriptionKey };
+    return {
+      ...featuresTab,
+      id: AI_FEATURE_SETTING_IDS[feature as ConfigurableAIFeature],
+      labelKey: nameKey,
+      descriptionKey,
+    };
   }),
+  {
+    ...featuresTab,
+    id: AI_CHAT_SETTINGS_ID,
+    labelKey: 'settings.ai.chat.title',
+    descriptionKey: 'settings.ai.chat.description',
+  },
   {
     ...featuresTab,
     id: AI_CUSTOM_INSTRUCTIONS_SETTING_ID,

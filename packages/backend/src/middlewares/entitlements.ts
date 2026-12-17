@@ -43,7 +43,7 @@ const CHAT_READ_ONLY_ROUTE_PATTERNS: Array<{ method: string; pattern: RegExp }> 
   { method: 'PUT', pattern: /^\/chat\/settings$/ },
 ];
 
-const isReadOnlyAllowed = ({ method, path }: { method: string; path: string }): boolean =>
+export const isReadOnlyAllowed = ({ method, path }: { method: string; path: string }): boolean =>
   READ_ONLY_ROUTES.has(`${method} ${path}`) ||
   READ_ONLY_PREFIXES.some((prefix) => path.startsWith(prefix)) ||
   NOTIFICATION_CLEAR.test(path) ||

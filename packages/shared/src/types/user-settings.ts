@@ -135,3 +135,16 @@ export const assignDashboardWidgetIds = <T extends { widgetId: string; id?: stri
     return { ...widget, id };
   });
 };
+
+export const RECEIPT_PRODUCT_NAME_LANGUAGES = ['auto', 'en', 'hu', 'de', 'uk'] as const;
+export type ReceiptProductNameLanguage = (typeof RECEIPT_PRODUCT_NAME_LANGUAGES)[number];
+
+export const RECEIPT_TRANSACTION_TAG_SYNC_MODES = ['dominant', 'all'] as const;
+export type ReceiptTransactionTagSyncMode = (typeof RECEIPT_TRANSACTION_TAG_SYNC_MODES)[number];
+
+export interface ReceiptItemsSettings {
+  autoExtractOnUpload?: boolean;
+  productNameLanguage?: ReceiptProductNameLanguage;
+  autoSyncTransactionCategories?: boolean;
+  transactionTagSyncMode?: ReceiptTransactionTagSyncMode;
+}

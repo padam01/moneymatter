@@ -173,7 +173,7 @@ interface TooltipContent {
   description?: string;
 }
 
-const bindTooltip = <T extends d3.BaseType>({
+const bindTooltip = <T extends Element>({
   selection,
   content,
 }: {
@@ -181,19 +181,19 @@ const bindTooltip = <T extends d3.BaseType>({
   content: TooltipContent;
 }) =>
   selection
-    .on('mouseenter', (event: MouseEvent) => {
+    .on('mouseenter', (event) => {
       tooltip.title = content.title;
       tooltip.rows = content.rows;
       tooltip.description = content.description ?? '';
       tooltip.visible = true;
-      updateTooltipPosition(event);
+      updateTooltipPosition(event as MouseEvent);
     })
-    .on('mousemove', (event: MouseEvent) => updateTooltipPosition(event))
+    .on('mousemove', (event) => updateTooltipPosition(event as MouseEvent))
     .on('mouseleave', () => {
       tooltip.visible = false;
     });
 
-const bindLink = <T extends d3.BaseType>({
+const bindLink = <T extends Element>({
   selection,
   link,
   name,
@@ -210,8 +210,8 @@ const bindLink = <T extends d3.BaseType>({
     .attr('role', 'link')
     .attr('aria-label', name ?? null)
     .on('click', open)
-    .on('keydown', (event: KeyboardEvent) => {
-      if (event.key === 'Enter') open();
+    .on('keydown', (event) => {
+      if ((event as KeyboardEvent).key === 'Enter') open();
     });
 };
 

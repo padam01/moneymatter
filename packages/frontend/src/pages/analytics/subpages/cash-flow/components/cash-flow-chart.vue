@@ -95,15 +95,15 @@ function handleClick(_event: MouseEvent, d: (typeof chartData.value)[0]) {
   emit('selectPeriod', { from: parseISO(d.periodStart), to: parseISO(d.periodEnd) });
 }
 
-const bindBarInteractions = <T extends d3.BaseType>(
+const bindBarInteractions = <T extends Element>(
   selection: d3.Selection<T, (typeof chartData.value)[0], d3.BaseType, unknown>,
   colors: { text: string },
 ) =>
   selection
-    .on('mouseenter', handleMouseEnter)
-    .on('mousemove', handleMouseMove)
+    .on('mouseenter', (event, d) => handleMouseEnter(event as MouseEvent, d))
+    .on('mousemove', (event) => handleMouseMove(event as MouseEvent))
     .on('mouseleave', handleMouseLeave)
-    .on('click', handleClick)
+    .on('click', (event, d) => handleClick(event as MouseEvent, d))
     .attr('cursor', 'pointer')
     .attr('stroke', (d) => (`${d.periodStart}|${d.periodEnd}` === highlightedKey.value ? colors.text : 'none'))
     .attr('stroke-width', 1.5)

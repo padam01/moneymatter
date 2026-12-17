@@ -24,7 +24,7 @@
 
       <template v-else>
         <ModelSelectorCard
-          v-for="status in featuresStatus"
+          v-for="status in configurableFeaturesStatus"
           :key="status.feature"
           :feature-status="status"
           :data-setting-id="AI_FEATURE_SETTING_IDS[status.feature]"
@@ -37,19 +37,24 @@
         </ModelSelectorCard>
       </template>
     </SettingsSection>
-    <ChatSettings />
+    <ChatSettings :data-setting-id="AI_CHAT_SETTINGS_ID" />
   </div>
 </template>
 
 <script setup lang="ts">
 import { Button } from '@/components/lib/ui/button';
+import { pickConfigurableFeatureStatuses, type ConfigurableAIFeature } from '@/common/const';
 import { useAiSettings } from '@/composable/data-queries/ai-settings';
 import SettingsSection from '@/pages/settings/components/settings-section.vue';
-import { AI_CUSTOM_INSTRUCTIONS_SETTING_ID, AI_FEATURE_SETTING_IDS } from '@/pages/settings/search/entries/ai';
+import {
+  AI_CHAT_SETTINGS_ID,
+  AI_CUSTOM_INSTRUCTIONS_SETTING_ID,
+  AI_FEATURE_SETTING_IDS,
+} from '@/pages/settings/search/entries/ai';
 import { SETTING_QUERY_PARAM } from '@/pages/settings/search/use-settings-search';
 import { AI_FEATURE } from '@bt/shared/types';
 import { RotateCwIcon, TriangleAlertIcon } from '@lucide/vue';
-import { type Component, ref, watch } from 'vue';
+import { computed, type Component, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 
 import AiUsageMeterCard from './ai-usage-meter-card.vue';
@@ -63,6 +68,7 @@ const FEATURE_EXTRAS: Partial<Record<AI_FEATURE, Component>> = {
 
 const route = useRoute();
 const { featuresStatus, isLoadingFeatures, featuresUnknown, isRefetchingFeatures, refetchFeatures } = useAiSettings();
+const configurableFeaturesStatus = computed(() => pickConfigurableFeatureStatuses({ statuses: featuresStatus.value }));
 
 const openFeatures = ref(new Set<AI_FEATURE>());
 const setFeatureOpen = ({ feature, open }: { feature: AI_FEATURE; open: boolean }) => {
@@ -77,7 +83,9 @@ watch(
     const feature =
       target === AI_CUSTOM_INSTRUCTIONS_SETTING_ID
         ? AI_FEATURE.categorization
-        : Object.values(AI_FEATURE).find((value) => AI_FEATURE_SETTING_IDS[value] === target);
+        : (Object.entries(AI_FEATURE_SETTING_IDS).find(([, settingId]) => settingId === target)?.[0] as
+            | ConfigurableAIFeature
+            | undefined);
     if (feature) setFeatureOpen({ feature, open: true });
   },
   { immediate: true },

@@ -60,7 +60,10 @@ async function extractTextFromPDF({
 }): Promise<TextExtractionResult> {
   try {
     // Disable eval explicitly: hardens against malicious PDFs (CVE-2024-4367-class).
-    const pdf = await getDocumentProxy(new Uint8Array(buffer), { isEvalSupported: false, password });
+    const pdf = await getDocumentProxy(new Uint8Array(buffer), {
+      isEvalSupported: false,
+      password,
+    } as Parameters<typeof getDocumentProxy>[1]);
     const { text, totalPages } = await extractText(pdf, { mergePages: true });
 
     const trimmed = text.trim();

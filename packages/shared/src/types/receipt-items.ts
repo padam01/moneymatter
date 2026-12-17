@@ -44,6 +44,9 @@ export interface ReceiptItemModel {
   normalizedQuantity: number | null;
   unitPrice: number;
   totalPrice: number;
+  originalUnitPrice: number | null;
+  originalTotalPrice: number | null;
+  discountAmount: number | null;
   position: number;
   createdAt: string;
   updatedAt: string;
@@ -54,6 +57,7 @@ export interface ExtractedReceiptItem {
   rawName: string;
   suggestedProductId: RecordId | null;
   suggestedProductName: string;
+  suggestedCategoryId: RecordId | null;
   brand: string | null;
   quantity: number;
   unit: string | null;
@@ -61,6 +65,9 @@ export interface ExtractedReceiptItem {
   normalizedUnit: BaseProductUnit | null;
   unitPrice: number;
   totalPrice: number;
+  originalUnitPrice: number | null;
+  originalTotalPrice: number | null;
+  discountAmount: number | null;
   position: number;
   /** Where the product match came from: saved alias, existing product name, or brand-new suggestion. */
   matchSource: 'alias' | 'product' | 'new';
@@ -79,18 +86,23 @@ export interface SaveReceiptItemInput {
   productId?: string | null;
   newProductName?: string | null;
   defaultUnit?: BaseProductUnit | null;
+  categoryId?: string | null;
   brand?: string | null;
   quantity: number;
   unit?: string | null;
   normalizedQuantity?: number | null;
   unitPrice: number;
   totalPrice: number;
+  originalUnitPrice?: number | null;
+  originalTotalPrice?: number | null;
+  discountAmount?: number | null;
   position: number;
 }
 
 export interface ProductSummary extends ProductModel {
   itemCount: number;
   aliasCount: number;
+  tagIds: RecordId[];
 }
 
 export interface BrandSummary {
@@ -120,6 +132,9 @@ export type ReceiptAnalyticsSeriesBy = (typeof RECEIPT_ANALYTICS_SERIES_BY)[numb
 
 export const RECEIPT_ANALYTICS_GRANULARITIES = ['purchase', 'week', 'month'] as const;
 export type ReceiptAnalyticsGranularity = (typeof RECEIPT_ANALYTICS_GRANULARITIES)[number];
+
+export const RECEIPT_ANALYTICS_PRICE_BASES = ['paid', 'original'] as const;
+export type ReceiptAnalyticsPriceBasis = (typeof RECEIPT_ANALYTICS_PRICE_BASES)[number];
 
 export interface ReceiptAnalyticsPoint {
   /** ISO date string (`YYYY-MM-DD`) for the x-axis. */
@@ -152,14 +167,73 @@ export interface ReceiptAnalyticsSummary {
   minUnitPrice: { value: number; date: string; storeName: string | null; brand: string | null } | null;
   maxUnitPrice: { value: number; date: string; storeName: string | null; brand: string | null } | null;
   priceChangePercent: number | null;
+  totalDiscountSaved: number;
+}
+
+export interface ReceiptStoreComparisonRow {
+  payeeId: RecordId | null;
+  storeName: string;
+  purchaseCount: number;
+  totalQuantity: number;
+  totalSpent: number;
+  latestUnitPrice: number;
+  latestDate: string;
+  avgUnitPrice: number;
+  minUnitPrice: number;
+  diffFromCheapestPercent: number;
+}
+
+export interface ReceiptCategoryBreakdownRow {
+  categoryId: RecordId | null;
+  categoryName: string | null;
+  categoryColor: string | null;
+  totalSpent: number;
+  itemCount: number;
+  sharePercent: number;
+}
+
+export interface ReceiptTagBreakdownRow {
+  tagId: RecordId | null;
+  tagName: string | null;
+  tagColor: string | null;
+  totalSpent: number;
+  itemCount: number;
+  sharePercent: number;
+}
+
+export interface ReceiptInflationItem {
+  productId: RecordId;
+  productName: string;
+  unitLabel: BaseProductUnit | null;
+  firstPrice: number;
+  firstDate: string;
+  latestPrice: number;
+  latestDate: string;
+  changePercent: number;
+  totalSpent: number;
+  purchaseCount: number;
+}
+
+export interface ReceiptInflationSummary {
+  basketChangePercent: number;
+  trackedProductCount: number;
+  increasedCount: number;
+  decreasedCount: number;
+  unchangedCount: number;
+  items: ReceiptInflationItem[];
 }
 
 export interface ReceiptAnalyticsResponse {
   metric: ReceiptAnalyticsMetric;
   seriesBy: ReceiptAnalyticsSeriesBy;
   granularity: ReceiptAnalyticsGranularity;
+  priceBasis: ReceiptAnalyticsPriceBasis;
   series: ReceiptAnalyticsSeries[];
   summary: ReceiptAnalyticsSummary;
+  storeComparison: ReceiptStoreComparisonRow[];
+  categoryBreakdown: ReceiptCategoryBreakdownRow[];
+  tagBreakdown: ReceiptTagBreakdownRow[];
+  inflation: ReceiptInflationSummary | null;
 }
 
 export interface ProductDetailAlias {
@@ -172,6 +246,7 @@ export interface ProductDetailAlias {
 export interface ProductDetailItem {
   id: RecordId;
   transactionId: RecordId;
+  productId: RecordId | null;
   date: string;
   storeName: string | null;
   rawName: string;
@@ -179,8 +254,12 @@ export interface ProductDetailItem {
   productName: string | null;
   quantity: number;
   unit: string | null;
+  normalizedQuantity: number | null;
   unitPrice: number;
   totalPrice: number;
+  originalUnitPrice: number | null;
+  originalTotalPrice: number | null;
+  discountAmount: number | null;
   currencyCode: string;
 }
 
@@ -188,4 +267,25 @@ export interface ProductDetailsResponse {
   product: ProductSummary;
   aliases: ProductDetailAlias[];
   items: ProductDetailItem[];
+}
+
+export interface SyncReceiptTransactionResult {
+  transactionId: RecordId;
+  updated: boolean;
+  skippedReason?: string;
+  primaryCategoryId: RecordId | null;
+  splitCount: number;
+  appliedTagIds: RecordId[];
+}
+
+export interface BatchSyncReceiptsResult {
+  scannedCount: number;
+  updatedCount: number;
+  skippedCount: number;
+}
+
+export interface SeedReceiptCategoriesResult {
+  createdCount: number;
+  existingCount: number;
+  createdNames: string[];
 }

@@ -7,16 +7,26 @@ import {
   loadTransactionReceiptItems,
   saveTransactionReceiptItems,
 } from '@/api/receipt-items';
-import { VUE_QUERY_CACHE_KEYS } from '@/common/const';
+import { VUE_QUERY_CACHE_KEYS, VUE_QUERY_GLOBAL_PREFIXES } from '@/common/const';
 import ResponsiveDialog from '@/components/common/responsive-dialog.vue';
 import FieldLabel from '@/components/fields/components/field-label.vue';
 import { Button } from '@/components/lib/ui/button';
 import { Callout } from '@/components/lib/ui/callout';
+import { Checkbox } from '@/components/lib/ui/checkbox';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/lib/ui/select';
 import { StatusBadge } from '@/components/lib/ui/status-badge';
 import { useNotificationCenter } from '@/components/notification-center';
+import { useUserSettings } from '@/composable/data-queries/user-settings';
 import { type BaseProductUnit, BASE_PRODUCT_UNITS, type SaveReceiptItemInput } from '@bt/shared/types';
-import { ChevronRightIcon, LoaderCircleIcon, PlusIcon, ReceiptTextIcon, SparklesIcon, Trash2Icon } from '@lucide/vue';
+import {
+  ChevronRightIcon,
+  LoaderCircleIcon,
+  PercentIcon,
+  PlusIcon,
+  ReceiptTextIcon,
+  SparklesIcon,
+  Trash2Icon,
+} from '@lucide/vue';
 import { useQuery, useQueryClient } from '@tanstack/vue-query';
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
@@ -37,24 +47,30 @@ interface EditableItem {
   productId: string;
   newProductName: string;
   defaultUnit: BaseProductUnit | typeof NONE_SENTINEL;
+  categoryId: string | null;
   brand: string;
   quantity: number;
   unit: string;
   normalizedQuantity: number | null;
   unitPrice: number;
   totalPrice: number;
+  originalTotalPrice: number | null;
+  discountAmount: number | null;
+  showDiscount: boolean;
   matchSource?: 'alias' | 'product' | 'new';
 }
 
 const { t } = useI18n();
 const { addErrorNotification, addSuccessNotification } = useNotificationCenter();
 const queryClient = useQueryClient();
+const { data: userSettings } = useUserSettings();
 
 const isDialogOpen = ref(false);
 const selectedAttachmentId = ref<string>('');
 const draftItems = ref<EditableItem[]>([]);
 const isExtracting = ref(false);
 const isSaving = ref(false);
+const syncTransaction = ref(true);
 const mismatchWarning = ref<{ itemsTotal: number; transactionTotal: number } | null>(null);
 
 const itemsQueryKey = computed(() => ['receipt-items', props.transactionId]);
@@ -106,18 +122,23 @@ watch(
 watch(isDialogOpen, (open) => {
   if (!open) return;
   mismatchWarning.value = null;
+  syncTransaction.value = userSettings.value?.receiptItems?.autoSyncTransactionCategories ?? true;
   draftItems.value = (savedItems.value ?? []).map((item) => ({
     key: item.id,
     rawName: item.rawName,
     productId: item.productId ?? NEW_GROUP_SENTINEL,
     newProductName: '',
     defaultUnit: NONE_SENTINEL,
+    categoryId: null,
     brand: item.brand ?? '',
     quantity: item.quantity,
     unit: item.unit ?? '',
     normalizedQuantity: item.normalizedQuantity,
     unitPrice: item.unitPrice,
     totalPrice: item.totalPrice,
+    originalTotalPrice: item.originalTotalPrice,
+    discountAmount: item.discountAmount,
+    showDiscount: Boolean(item.discountAmount || item.originalTotalPrice),
   }));
 });
 
@@ -128,12 +149,16 @@ const addEmptyRow = () => {
     productId: NEW_GROUP_SENTINEL,
     newProductName: '',
     defaultUnit: NONE_SENTINEL,
+    categoryId: null,
     brand: '',
     quantity: 1,
     unit: 'pcs',
     normalizedQuantity: null,
     unitPrice: 0,
     totalPrice: 0,
+    originalTotalPrice: null,
+    discountAmount: null,
+    showDiscount: false,
   });
 };
 
@@ -153,12 +178,16 @@ const handleExtract = async () => {
       productId: item.suggestedProductId ?? NEW_GROUP_SENTINEL,
       newProductName: item.suggestedProductId ? '' : item.suggestedProductName,
       defaultUnit: item.normalizedUnit ?? NONE_SENTINEL,
+      categoryId: item.suggestedCategoryId ?? null,
       brand: item.brand ?? '',
       quantity: item.quantity,
       unit: item.unit ?? '',
       normalizedQuantity: item.normalizedQuantity,
       unitPrice: item.unitPrice,
       totalPrice: item.totalPrice,
+      originalTotalPrice: item.originalTotalPrice,
+      discountAmount: item.discountAmount,
+      showDiscount: Boolean(item.discountAmount || item.originalTotalPrice),
       matchSource: item.matchSource,
     }));
 
@@ -186,18 +215,37 @@ const handleSave = async () => {
       const resolvedProductId = item.productId && item.productId !== NEW_GROUP_SENTINEL ? item.productId : null;
       const resolvedDefaultUnit =
         item.defaultUnit && item.defaultUnit !== NONE_SENTINEL ? (item.defaultUnit as BaseProductUnit) : null;
+      const qty = Number(item.quantity) || 1;
+      const paidTotal = Number(item.totalPrice) || 0;
+      const discount =
+        item.discountAmount !== null && Number.isFinite(Number(item.discountAmount)) && Number(item.discountAmount) > 0
+          ? Number(item.discountAmount)
+          : null;
+      const origTotal =
+        item.originalTotalPrice !== null &&
+        Number.isFinite(Number(item.originalTotalPrice)) &&
+        Number(item.originalTotalPrice) > paidTotal
+          ? Number(item.originalTotalPrice)
+          : discount !== null
+            ? Number((paidTotal + discount).toFixed(4))
+            : null;
+      const origUnit = origTotal !== null ? Number((origTotal / qty).toFixed(4)) : null;
 
       return {
         rawName: item.rawName.trim(),
         productId: resolvedProductId,
         newProductName: resolvedProductId ? null : item.newProductName.trim() || item.rawName.trim(),
         defaultUnit: resolvedDefaultUnit,
+        categoryId: item.categoryId,
         brand: item.brand.trim() || null,
-        quantity: Number(item.quantity) || 1,
+        quantity: qty,
         unit: item.unit.trim() || null,
         normalizedQuantity: item.normalizedQuantity,
-        unitPrice: Number(item.unitPrice) || 0,
-        totalPrice: Number(item.totalPrice) || 0,
+        unitPrice: Number(item.unitPrice) || (qty > 0 ? paidTotal / qty : paidTotal),
+        totalPrice: paidTotal,
+        originalUnitPrice: origUnit,
+        originalTotalPrice: origTotal,
+        discountAmount: discount,
         position: index,
       };
     });
@@ -207,6 +255,7 @@ const handleSave = async () => {
     await saveTransactionReceiptItems({
       transactionId: props.transactionId,
       attachmentId: selectedAttachmentId.value || null,
+      syncTransaction: syncTransaction.value,
       items: payload,
     });
     await Promise.all([
@@ -216,6 +265,9 @@ const handleSave = async () => {
       queryClient.invalidateQueries({ queryKey: ['receipt-analytics'] }),
       queryClient.invalidateQueries({ queryKey: ['receipt-unprocessed-attachments'] }),
       queryClient.invalidateQueries({ queryKey: VUE_QUERY_CACHE_KEYS.transactionAttachments }),
+      ...(syncTransaction.value
+        ? [queryClient.invalidateQueries({ queryKey: [VUE_QUERY_GLOBAL_PREFIXES.transactionChange] })]
+        : []),
     ]);
     addSuccessNotification(t('dialogs.manageTransaction.form.receiptItems.notifications.saved'));
     isDialogOpen.value = false;
@@ -301,7 +353,7 @@ const handleSave = async () => {
           :key="item.key"
           class="border-border bg-card/60 space-y-2.5 rounded-xl border p-3 shadow-xs dark:shadow-none"
         >
-          <!-- Row 1: Primary item name + total price + delete -->
+          <!-- Row 1: Primary item name + total price + discount toggle + delete -->
           <div class="flex items-center gap-2">
             <span
               v-if="item.matchSource"
@@ -328,9 +380,49 @@ const handleSave = async () => {
               :placeholder="$t('dialogs.manageTransaction.form.receiptItems.placeholders.totalPrice')"
               class="border-input bg-input-background focus:border-ring focus:ring-ring/25 h-9 w-28 shrink-0 [appearance:textfield] rounded-md border px-2.5 text-right text-sm font-semibold tabular-nums focus:ring-[3px] focus:outline-hidden [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
             />
+            <Button
+              type="button"
+              :variant="item.showDiscount ? 'secondary' : 'ghost'"
+              size="icon-sm"
+              class="shrink-0"
+              :title="$t('dialogs.manageTransaction.form.receiptItems.placeholders.discountToggle')"
+              @click="item.showDiscount = !item.showDiscount"
+            >
+              <PercentIcon class="size-3.5" />
+            </Button>
             <Button type="button" variant="ghost" size="icon-sm" class="shrink-0" @click="removeRow({ index })">
               <Trash2Icon class="text-muted-foreground size-4" />
             </Button>
+          </div>
+
+          <!-- Optional discount & original shelf price row -->
+          <div v-if="item.showDiscount" class="grid grid-cols-2 gap-2.5 @sm:grid-cols-4">
+            <div class="grid gap-1">
+              <span class="text-muted-foreground text-[11px] font-medium">
+                {{ $t('dialogs.manageTransaction.form.receiptItems.placeholders.originalTotalPrice') }}
+              </span>
+              <input
+                v-model.number="item.originalTotalPrice"
+                type="number"
+                step="any"
+                min="0"
+                :placeholder="$t('dialogs.manageTransaction.form.receiptItems.placeholders.originalTotalPrice')"
+                class="border-input bg-input-background focus:border-ring focus:ring-ring/25 h-8 w-full [appearance:textfield] rounded-md border px-2 text-right text-xs tabular-nums focus:ring-[3px] focus:outline-hidden [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+              />
+            </div>
+            <div class="grid gap-1">
+              <span class="text-muted-foreground text-[11px] font-medium">
+                {{ $t('dialogs.manageTransaction.form.receiptItems.placeholders.discountAmount') }}
+              </span>
+              <input
+                v-model.number="item.discountAmount"
+                type="number"
+                step="any"
+                min="0"
+                :placeholder="$t('dialogs.manageTransaction.form.receiptItems.placeholders.discountAmount')"
+                class="border-input bg-input-background focus:border-ring focus:ring-ring/25 h-8 w-full [appearance:textfield] rounded-md border px-2 text-right text-xs tabular-nums focus:ring-[3px] focus:outline-hidden [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+              />
+            </div>
           </div>
 
           <!-- Row 2: Product group, brand, qty / unit / base unit -->
@@ -436,10 +528,16 @@ const handleSave = async () => {
       </datalist>
 
       <div class="border-border flex flex-wrap items-center justify-between gap-3 border-t pt-3">
-        <Button type="button" variant="outline" size="sm" @click="addEmptyRow">
-          <PlusIcon class="mr-1.5 size-4" />
-          {{ $t('dialogs.manageTransaction.form.receiptItems.addRow') }}
-        </Button>
+        <div class="flex flex-wrap items-center gap-3">
+          <Button type="button" variant="outline" size="sm" @click="addEmptyRow">
+            <PlusIcon class="mr-1.5 size-4" />
+            {{ $t('dialogs.manageTransaction.form.receiptItems.addRow') }}
+          </Button>
+          <label class="flex cursor-pointer items-center gap-2 text-xs">
+            <Checkbox :model-value="syncTransaction" @update:model-value="syncTransaction = Boolean($event)" />
+            <span>{{ $t('dialogs.manageTransaction.form.receiptItems.syncCategoriesAndTags') }}</span>
+          </label>
+        </div>
         <div class="flex items-center gap-3">
           <span class="text-muted-foreground text-sm tabular-nums">
             {{ $t('dialogs.manageTransaction.form.receiptItems.total') }}

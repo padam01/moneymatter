@@ -30,10 +30,21 @@
       "filters": {
         "product": "Група товарів",
         "allProducts": "Усі товари",
+        "searchProducts": "Пошук груп товарів...",
+        "category": "Категорія",
+        "allCategories": "Усі категорії",
+        "searchCategories": "Пошук категорій...",
+        "tag": "Тег",
+        "allTags": "Усі теги",
+        "searchTags": "Пошук тегів...",
         "store": "Магазин",
         "allStores": "Усі магазини",
+        "searchStores": "Пошук магазинів...",
         "brand": "Бренд",
         "allBrands": "Усі бренди",
+        "searchBrands": "Пошук брендів...",
+        "selectedMany": "Обрано: {count}",
+        "noMatches": "Збігів не знайдено",
         "metric": "Показник",
         "seriesBy": "Розбивка графіка",
         "granularity": "Період",
@@ -44,6 +55,10 @@
         "unitPrice": "Ціна за одиницю",
         "totalSpent": "Загальні витрати",
         "quantity": "Кількість"
+      },
+      "priceBasis": {
+        "paid": "Сплачена ціна",
+        "original": "Ціна на полиці"
       },
       "seriesBy": {
         "store": "За магазином",
@@ -63,22 +78,59 @@
         "highestUnitPrice": "Найвища ціна",
         "totalSpent": "Усього витрачено ({count} поз.)",
         "totalQuantity": "Кількість: {value}",
+        "discountSaved": "Заощаджено {amount} за знижками",
         "unknownStore": "Невідомо",
         "productGroups": "Групи товарів",
-        "stores": "Магазини"
+        "stores": "Магазини",
+        "personalInflation": "Особиста інфляція",
+        "trackedProducts": "Відстежено товарів: {count}",
+        "notEnoughRepeatPurchases": "Потрібні повторні покупки на 2+ датах"
       },
       "chart": {
         "loading": "Завантаження...",
         "empty": "Немає позицій чеків за вибраними фільтрами. Розпізнайте чек у транзакції або на вкладці «Необроблені чеки».",
-        "selectProductForUnitPrice": "Оберіть конкретну групу товарів вище, щоб порівнювати ціни за одиницю в часі. Середня ціна по різних товарах змішує непов'язані позиції."
+        "selectProductForUnitPrice": "Оберіть конкретну групу товарів вище, щоб порівнювати ціни за одиницю в часі. Середня ціна по різних товарах змішує непов'язані позиції.",
+        "topSeries": "Показано топ {shown} із {total} серій",
+        "clickToOpenTransaction": "Натисніть, щоб відкрити транзакцію"
+      },
+      "storeComparison": {
+        "title": "Порівняння цін у магазинах",
+        "store": "Магазин",
+        "latestPrice": "Остання ціна за од.",
+        "avgPrice": "Середня ціна за од.",
+        "minPrice": "Найнижча",
+        "purchases": "Покупки",
+        "diff": "До найдешевшої",
+        "cheapest": "Найдешевше"
+      },
+      "categoryBreakdown": {
+        "title": "Витрати за категоріями",
+        "uncategorized": "Без категорії"
+      },
+      "tagBreakdown": {
+        "title": "Витрати за тегами",
+        "untagged": "Без тегу"
+      },
+      "inflation": {
+        "title": "Кошик особистої інфляції",
+        "summaryLine": "{increased} зросло · {decreased} знизилось · {unchanged} стабільно"
       },
       "products": {
         "searchPlaceholder": "Пошук груп товарів...",
         "mergeTarget": "Ціль: {name}",
         "mergeButton": "Об'єднати ({count})",
         "unitNone": "Од.: -",
+        "categoryNone": "Категорія: -",
+        "tagsNone": "Теги: -",
         "counts": "{items} поз. · {aliases} псевдонімів",
         "save": "Зберегти",
+        "saveChanges": "Зберегти зміни ({count})",
+        "discardChanges": "Скасувати",
+        "deleteEmpty": "Видалити порожню групу товарів",
+        "deleteAlias": "Видалити псевдонім",
+        "reassignPlaceholder": "Без групи",
+        "openTransaction": "Відкрити транзакцію",
+        "editItem": "Змінити групу товарів або бренд",
         "aliases": "Псевдоніми",
         "items": "Позиції у чеках",
         "noAliases": "Збережених псевдонімів ще немає.",
@@ -110,7 +162,15 @@
       },
       "notifications": {
         "productUpdated": "Групу товарів оновлено.",
+        "productsUpdated": "Збережено груп товарів: {count}.",
         "productUpdateFailed": "Не вдалося оновити групу товарів.",
+        "productDeleted": "Порожню групу товарів видалено.",
+        "productDeleteFailed": "Не вдалося видалити групу товарів.",
+        "aliasDeleted": "Псевдонім видалено.",
+        "aliasDeleteFailed": "Не вдалося видалити псевдонім.",
+        "itemUpdated": "Позицію чека оновлено.",
+        "itemUpdateFailed": "Не вдалося оновити позицію чека.",
+        "transactionLoadFailed": "Не вдалося завантажити транзакцію.",
         "merged": "Групи товарів об'єднано.",
         "mergeFailed": "Не вдалося об'єднати групи товарів.",
         "extractedOne": "{filename}: розпізнано та збережено позицій — {count}.",

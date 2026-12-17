@@ -673,6 +673,10 @@
     "imports": {
       "label": "Imports and sharing",
       "description": "Import batches (list, undo) and bank connections (status, unlink an account); sharing is read only."
+    },
+    "receiptItems": {
+      "label": "Receipt items & product groups",
+      "description": "Receipt line items, product groups, brands, price analytics, category presets and transaction split/tag sync."
     }
   }
 }

@@ -3,6 +3,7 @@ import {
   AI_PROVIDER,
   type ExtractedReceiptItem,
   type ExtractReceiptItemsResult,
+  type ReceiptProductNameLanguage,
   type RecordId,
 } from '@bt/shared/types';
 import { t } from '@i18n/index';
@@ -25,40 +26,67 @@ import { resolveAiExtractionFailure } from '@services/import-export/core/ai-extr
 import { extractTextFromFile } from '@services/import-export/statement-parser';
 import { normalizeOptionalBrand, normalizeProductText } from '@services/receipt-items/normalize-text';
 import { normalizeQuantityAndUnit } from '@services/receipt-items/normalize-units';
+import { getUserSettings } from '@services/user-settings/get-user-settings';
 import { type FilePart, Output, type TextPart, generateText } from 'ai';
 import { Op } from 'sequelize';
 import { getDocumentProxy, renderPageAsImage } from 'unpdf';
 import { z } from 'zod';
 
-import { knownListParts } from './utils/payee-category-hints';
+import { knownListParts, loadPayeeAndCategoryMatcher } from './utils/payee-category-hints';
 
 const MAX_SCANNED_PDF_PAGES = 4;
 const TOTAL_MISMATCH_TOLERANCE = 0.05;
 
-const SYSTEM_PROMPT = [
-  'You extract individual purchased line items from a receipt or invoice in ANY language or country.',
-  'For each purchased product line, report:',
-  '- rawName: the exact item text printed on the receipt (keep original language and abbreviations).',
-  '- productName: a clean, generic product group name without store codes, brand, or package size (e.g. "Milk 2.8%", "Chicken breast", "Bananas"). If an entry in the Known products list represents the same generic product (even in a different language), copy that exact entry from Known products.',
-  '- brand: the manufacturer or store brand if visible on the line (e.g. "Mizo", "Pilos", "Coca-Cola", "Barilla"), copied from Known brands when it matches; null if unbranded or unclear.',
-  '- quantity: numeric quantity purchased (e.g. 2 for 2 items, 0.645 for 0.645 kg). Default to 1 if omitted.',
-  '- unit: the unit of quantity printed on the line (e.g. "pcs", "db", "kg", "g", "lb", "oz", "l", "ml"), or null if none.',
-  '- packageSize and packageUnit: if the product name includes a per-item package weight or volume (e.g. "500g", "1L", "16 oz", "250 ml"), extract the numeric size and unit separately so unit prices can be normalized; otherwise null.',
-  '- unitPrice: price for 1 unit (positive number). If an item-level discount line directly below applies to this item (e.g. Rabatt, Discount, Kedvezmény, Coupon), subtract it from totalPrice and adjust unitPrice accordingly.',
-  '- totalPrice: final amount paid for this line item after item-level discounts (positive number).',
-  'Use standard JSON numbers regardless of whether the receipt prints commas or dots as decimal separators.',
-  'Do NOT include non-product lines as items: bottle/container deposits (Pfand, Pant, DRS, Deposit), subtotals, grand totals, VAT/MwSt/Sales Tax summary lines, tips, rounding, loyalty points, or payment lines.',
-  'Set isReceipt to false only when the document has no purchasable line items at all (unrelated photo, blank page, contract), and return an empty items array.',
-].join(' ');
+const LANGUAGE_DIRECTIVES: Record<ReceiptProductNameLanguage, string> = {
+  auto: 'For NEW productName values (when nothing in Known products matches), write them in the same language as the receipt.',
+  en: 'For NEW productName values (when nothing in Known products matches), always write them in English.',
+  hu: 'For NEW productName values (when nothing in Known products matches), always write them in Hungarian.',
+  de: 'For NEW productName values (when nothing in Known products matches), always write them in German.',
+  uk: 'For NEW productName values (when nothing in Known products matches), always write them in Ukrainian.',
+};
+
+/**
+ * Builds the receipt line-item extraction system prompt with stronger product-group
+ * reuse rules and the user's preferred naming language for new product groups.
+ */
+export function buildReceiptItemsSystemPrompt({
+  productNameLanguage = 'auto',
+}: {
+  productNameLanguage?: ReceiptProductNameLanguage;
+} = {}): string {
+  return [
+    'You extract individual purchased line items from a receipt or invoice in ANY language or country.',
+    'For each purchased product line, report:',
+    '- rawName: the exact item text printed on the receipt (keep original language and abbreviations).',
+    '- productName: a clean, generic product group name without store codes, brand, or package size (e.g. "Milk 2.8%", "Chicken breast", "Bananas"). ALWAYS inspect the Known products list before creating a new productName. If an existing entry in Known products covers the same generic product category or type (even with a different brand, flavor, package size, or language — for example a new brand of flavored water when "Flavored water" already exists), copy that exact entry from Known products verbatim instead of creating a near-duplicate.',
+    '- categoryName: if an entry in Known categories fits this product (for example "Food › Meat & Fish" or "Shopping › DIY & Hardware Tools"), copy that exact string from Known categories verbatim; otherwise null.',
+    '- brand: the manufacturer or store brand if visible on the line (e.g. "Mizo", "Pilos", "Coca-Cola", "Barilla"), copied from Known brands when it matches; null if unbranded or unclear.',
+    '- quantity: numeric quantity purchased (e.g. 2 for 2 items, 0.645 for 0.645 kg). Default to 1 if omitted.',
+    '- unit: the unit of quantity printed on the line (e.g. "pcs", "db", "kg", "g", "lb", "oz", "l", "ml"), or null if none.',
+    '- packageSize and packageUnit: if the product name includes a per-item package weight or volume (e.g. "500g", "1L", "16 oz", "250 ml"), extract the numeric size and unit separately so unit prices can be normalized; otherwise null.',
+    '- originalUnitPrice and originalTotalPrice: if an item-level discount, coupon, or promo line directly below applies to this item (e.g. Rabatt, Discount, Kedvezmény, Kupon, -100 Ft), report the shelf price BEFORE the discount here; otherwise null.',
+    '- discountAmount: the positive item-level discount/coupon amount subtracted for this item (e.g. 100 for "-100 Ft"), or null if no discount applies.',
+    '- unitPrice: final price paid for 1 unit AFTER subtracting any item-level discount (positive number).',
+    '- totalPrice: final amount actually paid for this line item AFTER subtracting any item-level discount (positive number).',
+    LANGUAGE_DIRECTIVES[productNameLanguage] ?? LANGUAGE_DIRECTIVES.auto,
+    'Use standard JSON numbers regardless of whether the receipt prints commas or dots as decimal separators.',
+    'Do NOT include non-product lines as items: bottle/container deposits (Pfand, Pant, DRS, Deposit), subtotals, grand totals, VAT/MwSt/Sales Tax summary lines, tips, rounding, loyalty points, or payment lines.',
+    'Set isReceipt to false only when the document has no purchasable line items at all (unrelated photo, blank page, contract), and return an empty items array.',
+  ].join(' ');
+}
 
 const aiItemSchema = z.object({
   rawName: z.string(),
   productName: z.string(),
+  categoryName: z.string().nullable(),
   brand: z.string().nullable(),
   quantity: z.number(),
   unit: z.string().nullable(),
   packageSize: z.number().nullable(),
   packageUnit: z.string().nullable(),
+  originalUnitPrice: z.number().nullable(),
+  originalTotalPrice: z.number().nullable(),
+  discountAmount: z.number().nullable(),
   unitPrice: z.number(),
   totalPrice: z.number(),
 });
@@ -69,7 +97,9 @@ const aiAnswerSchema = z.object({
 });
 
 async function renderPdfPages({ bytes }: { bytes: Buffer }): Promise<FilePart[]> {
-  const pdf = await getDocumentProxy(new Uint8Array(bytes), { isEvalSupported: false });
+  const pdf = await getDocumentProxy(new Uint8Array(bytes), {
+    isEvalSupported: false,
+  } as Parameters<typeof getDocumentProxy>[1]);
   try {
     const pages: FilePart[] = [];
     for (let pageNumber = 1; pageNumber <= Math.min(pdf.numPages, MAX_SCANNED_PDF_PAGES); pageNumber++) {
@@ -78,20 +108,35 @@ async function renderPdfPages({ bytes }: { bytes: Buffer }): Promise<FilePart[]>
     }
     return pages;
   } finally {
-    await pdf.destroy();
+    await (pdf as { destroy?: () => Promise<void> }).destroy?.();
   }
 }
 
 async function loadKnownCatalog({ userId }: { userId: number }) {
-  const [products, aliases, brandRows] = await Promise.all([
+  const [products, aliases, itemProductRows, brandRows] = await Promise.all([
     Products.findAll({ where: { userId }, order: [['name', 'ASC']] }),
     ProductAliases.findAll({ where: { userId } }),
+    ReceiptItems.findAll({
+      where: { userId, productId: { [Op.ne]: null } },
+      attributes: ['productId'],
+    }),
     ReceiptItems.findAll({
       where: { userId, brand: { [Op.ne]: null } },
       attributes: ['brand', 'normalizedBrand'],
       group: ['brand', 'normalizedBrand'],
     }),
   ]);
+
+  const productUsageCount = new Map<RecordId, number>();
+  for (const row of itemProductRows) {
+    if (!row.productId) continue;
+    productUsageCount.set(row.productId, (productUsageCount.get(row.productId) ?? 0) + 1);
+  }
+
+  const sortedProducts = [...products].toSorted((a, b) => {
+    const countDiff = (productUsageCount.get(b.id) ?? 0) - (productUsageCount.get(a.id) ?? 0);
+    return countDiff !== 0 ? countDiff : a.name.localeCompare(b.name);
+  });
 
   const productById = new Map(products.map((product) => [product.id, product]));
   const productByNormalizedName = new Map(products.map((product) => [product.normalizedName, product]));
@@ -116,7 +161,7 @@ async function loadKnownCatalog({ userId }: { userId: number }) {
   }
 
   return {
-    knownProductNames: products.map((product) => product.name),
+    knownProductNames: sortedProducts.map((product) => product.name),
     knownBrandNames: [...brandDisplayByNormalized.values()],
     productById,
     productByNormalizedName,
@@ -168,7 +213,13 @@ export async function extractReceiptItems({
     throw new ValidationError({ message: await describeMissingAiConfiguration({ userId }) });
   }
 
-  const catalog = await loadKnownCatalog({ userId });
+  const [catalog, userSettings, categoryMatcher] = await Promise.all([
+    loadKnownCatalog({ userId }),
+    getUserSettings({ userId }),
+    loadPayeeAndCategoryMatcher({ userId }),
+  ]);
+  const productNameLanguage = userSettings.receiptItems?.productNameLanguage ?? 'auto';
+  const systemPrompt = buildReceiptItemsSystemPrompt({ productNameLanguage });
 
   let documentParts: Array<TextPart | FilePart> = [{ type: 'file', data: bytes, mediaType: mimeType }];
   if (aiClient.provider === AI_PROVIDER.custom && mimeType === 'application/pdf') {
@@ -189,12 +240,13 @@ export async function extractReceiptItems({
     const { output, usage, finishReason } = await generateText({
       model: aiClient.model,
       output: Output.object({ schema: aiAnswerSchema, name: 'receipt_items' }),
-      system: SYSTEM_PROMPT,
+      system: systemPrompt,
       messages: [
         {
           role: 'user',
           content: [
             { type: 'text', text: 'Extract all purchased line items from the attached receipt.' },
+            ...knownListParts({ label: 'Known categories', names: categoryMatcher.knownCategoryNames }),
             ...knownListParts({ label: 'Known products', names: catalog.knownProductNames }),
             ...knownListParts({ label: 'Known brands', names: catalog.knownBrandNames }),
             ...documentParts,
@@ -249,16 +301,26 @@ export async function extractReceiptItems({
       });
       const aliasProduct = alias ? catalog.productById.get(alias.productId) : undefined;
 
-      // Step 2: match AI's suggested product name against existing Products
+      // Step 2: match AI's suggested product name against existing Products or aliases
       const normalizedSuggestedName = normalizeProductText({ raw: item.productName });
       const existingProduct = !aliasProduct ? catalog.productByNormalizedName.get(normalizedSuggestedName) : undefined;
+      const suggestedAlias =
+        !aliasProduct && !existingProduct
+          ? resolveMatchedAlias({
+              aliases: catalog.aliasesByNormalizedName.get(normalizedSuggestedName),
+              payeeId,
+            })
+          : null;
+      const aliasSuggestedProduct = suggestedAlias ? catalog.productById.get(suggestedAlias.productId) : undefined;
 
-      const matchedProduct = aliasProduct ?? existingProduct ?? null;
+      const matchedProduct = aliasProduct ?? existingProduct ?? aliasSuggestedProduct ?? null;
       const matchSource: ExtractedReceiptItem['matchSource'] = aliasProduct
         ? 'alias'
         : existingProduct
           ? 'product'
-          : 'new';
+          : aliasSuggestedProduct
+            ? 'alias'
+            : 'new';
 
       const { brand: cleanedBrand, normalizedBrand } = normalizeOptionalBrand({
         brand: alias?.brand ?? item.brand,
@@ -273,10 +335,39 @@ export async function extractReceiptItems({
         packageUnit: item.packageUnit,
       });
 
+      const rawDiscount =
+        item.discountAmount !== null && Number.isFinite(item.discountAmount) && item.discountAmount > 0
+          ? Number(item.discountAmount.toFixed(4))
+          : null;
+      const rawOriginalTotal =
+        item.originalTotalPrice !== null &&
+        Number.isFinite(item.originalTotalPrice) &&
+        item.originalTotalPrice > totalPrice
+          ? Number(item.originalTotalPrice.toFixed(4))
+          : null;
+      const originalTotalPrice =
+        rawOriginalTotal ?? (rawDiscount !== null ? Number((totalPrice + rawDiscount).toFixed(4)) : null);
+      const discountAmount =
+        originalTotalPrice !== null
+          ? (rawDiscount ?? Number(Math.max(0, originalTotalPrice - totalPrice).toFixed(4)))
+          : null;
+      const originalUnitPrice =
+        originalTotalPrice !== null
+          ? item.originalUnitPrice !== null && Number.isFinite(item.originalUnitPrice) && item.originalUnitPrice > 0
+            ? Number(item.originalUnitPrice.toFixed(4))
+            : Number((originalTotalPrice / quantity).toFixed(4))
+          : null;
+
+      const suggestedCategoryId =
+        matchedProduct?.categoryId ??
+        categoryMatcher.suggest({ payeeName: null, categoryName: item.categoryName }).suggestedCategoryId ??
+        null;
+
       return {
         rawName,
         suggestedProductId: matchedProduct?.id ?? null,
         suggestedProductName: matchedProduct?.name ?? (item.productName.trim() || rawName),
+        suggestedCategoryId,
         brand: resolvedBrand,
         quantity,
         unit: item.unit?.trim() || null,
@@ -284,6 +375,9 @@ export async function extractReceiptItems({
         normalizedUnit,
         unitPrice,
         totalPrice,
+        originalUnitPrice,
+        originalTotalPrice,
+        discountAmount,
         position: index,
         matchSource,
       };

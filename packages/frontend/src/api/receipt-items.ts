@@ -1,6 +1,7 @@
 import { api } from '@/api/_api';
 import type {
   BaseProductUnit,
+  BatchSyncReceiptsResult,
   BrandSummary,
   ExtractReceiptItemsResult,
   ProductDetailItem,
@@ -8,10 +9,13 @@ import type {
   ProductSummary,
   ReceiptAnalyticsGranularity,
   ReceiptAnalyticsMetric,
+  ReceiptAnalyticsPriceBasis,
   ReceiptAnalyticsResponse,
   ReceiptAnalyticsSeriesBy,
   ReceiptItemModel,
   SaveReceiptItemInput,
+  SeedReceiptCategoriesResult,
+  SyncReceiptTransactionResult,
   UnprocessedReceiptAttachment,
 } from '@bt/shared/types';
 
@@ -25,14 +29,17 @@ export const saveTransactionReceiptItems = async ({
   transactionId,
   attachmentId = null,
   items,
+  syncTransaction,
 }: {
   transactionId: string;
   attachmentId?: string | null;
   items: SaveReceiptItemInput[];
+  syncTransaction?: boolean;
 }): Promise<ReceiptItemModel[]> =>
   api.put(`/receipt-items/transactions/${transactionId}/items`, {
     attachmentId,
     items,
+    syncTransaction,
   });
 
 export const extractAttachmentReceiptItems = async ({
@@ -54,16 +61,19 @@ export const updateProduct = async ({
   name,
   defaultUnit,
   categoryId,
+  tagIds,
 }: {
   productId: string;
   name?: string;
   defaultUnit?: BaseProductUnit | null;
   categoryId?: string | null;
+  tagIds?: string[];
 }): Promise<ProductSummary> =>
   api.patch(`/receipt-items/products/${productId}`, {
     name,
     defaultUnit,
     categoryId,
+    tagIds,
   });
 
 export const mergeProducts = async ({
@@ -104,8 +114,26 @@ export const mergeBrands = async ({
 }): Promise<{ brand: string; normalizedBrand: string }> =>
   api.post('/receipt-items/brands/merge', { targetBrand, sourceNormalizedBrands });
 
+export const deleteProduct = async ({ productId }: { productId: string }): Promise<void> =>
+  api.delete(`/receipt-items/products/${productId}`);
+
+export const deleteProductAlias = async ({ aliasId }: { aliasId: string }): Promise<void> =>
+  api.delete(`/receipt-items/aliases/${aliasId}`);
+
+export const updateReceiptItem = async ({
+  itemId,
+  productId,
+  brand,
+}: {
+  itemId: string;
+  productId?: string | null;
+  brand?: string | null;
+}): Promise<ProductDetailItem> => api.patch(`/receipt-items/items/${itemId}`, { productId, brand });
+
 export interface LoadReceiptAnalyticsParams {
   productIds?: string[];
+  categoryIds?: string[];
+  tagIds?: string[];
   payeeIds?: string[];
   brands?: string[];
   dateFrom?: string;
@@ -113,10 +141,13 @@ export interface LoadReceiptAnalyticsParams {
   metric?: ReceiptAnalyticsMetric;
   seriesBy?: ReceiptAnalyticsSeriesBy;
   granularity?: ReceiptAnalyticsGranularity;
+  priceBasis?: ReceiptAnalyticsPriceBasis;
 }
 
 export const loadReceiptItemsAnalytics = async ({
   productIds,
+  categoryIds,
+  tagIds,
   payeeIds,
   brands,
   dateFrom,
@@ -124,9 +155,12 @@ export const loadReceiptItemsAnalytics = async ({
   metric = 'unitPrice',
   seriesBy = 'store',
   granularity = 'purchase',
+  priceBasis = 'paid',
 }: LoadReceiptAnalyticsParams = {}): Promise<ReceiptAnalyticsResponse> =>
   api.get('/receipt-items/analytics', {
     productIds: productIds?.length ? productIds.join(',') : undefined,
+    categoryIds: categoryIds?.length ? categoryIds.join(',') : undefined,
+    tagIds: tagIds?.length ? tagIds.join(',') : undefined,
     payeeIds: payeeIds?.length ? payeeIds.join(',') : undefined,
     brands: brands?.length ? brands.join(',') : undefined,
     dateFrom,
@@ -134,4 +168,17 @@ export const loadReceiptItemsAnalytics = async ({
     metric,
     seriesBy,
     granularity,
+    priceBasis,
   });
+
+export const seedReceiptCategories = async (): Promise<SeedReceiptCategoriesResult> =>
+  api.post('/receipt-items/categories/seed-receipt-presets');
+
+export const syncReceiptTransaction = async ({
+  transactionId,
+}: {
+  transactionId: string;
+}): Promise<SyncReceiptTransactionResult> => api.post(`/receipt-items/transactions/${transactionId}/sync-categories`);
+
+export const syncAllReceiptTransactions = async (): Promise<BatchSyncReceiptsResult> =>
+  api.post('/receipt-items/transactions/sync-all-categories');

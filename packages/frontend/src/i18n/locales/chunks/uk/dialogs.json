@@ -259,6 +259,7 @@
           "addRow": "Додати позицію",
           "total": "Разом:",
           "save": "Зберегти",
+          "syncCategoriesAndTags": "Синхронізувати категорії й теги транзакції",
           "newGroupOption": "+ Нова група...",
           "placeholders": {
             "rawName": "Назва у чеку",
@@ -267,7 +268,10 @@
             "quantity": "К-сть",
             "unit": "Од.",
             "baseUnit": "Базова од.",
-            "totalPrice": "Сума"
+            "totalPrice": "Сума",
+            "discountToggle": "Початкова ціна та знижка",
+            "originalTotalPrice": "Початкова сума",
+            "discountAmount": "Знижка"
           },
           "notifications": {
             "extracted": "Розпізнано позицій із чека: {count}.",

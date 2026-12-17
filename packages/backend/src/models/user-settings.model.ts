@@ -35,6 +35,9 @@ import {
   PIVOT_GRANULARITIES,
   PIVOT_MEASURES,
   PIVOT_ROW_DIMENSIONS,
+  RECEIPT_PRODUCT_NAME_LANGUAGES,
+  RECEIPT_TRANSACTION_TAG_SYNC_MODES,
+  type ReceiptItemsSettings,
   RecordId,
   SAVED_PIVOT_VIEW_NAME_MAX_LENGTH,
   SAVED_TRANSACTION_VIEW_NAME_MAX_LENGTH,
@@ -82,6 +85,7 @@ import Users from './users.model';
 const ZodAiFeatureConfigSchema = z.object({
   feature: z.enum(AI_FEATURE),
   connectionId: z.string().nullable(),
+  modelId: z.string().optional(),
 });
 
 // Field constraints are shared with the create/update routes so a restored row can't be
@@ -475,6 +479,13 @@ const ZodUnrealizedLossAlertsSchema = z.object({
     .optional(),
 });
 
+const ZodReceiptItemsSettingsSchema = z.object({
+  autoExtractOnUpload: z.boolean().optional(),
+  productNameLanguage: z.enum(RECEIPT_PRODUCT_NAME_LANGUAGES).optional(),
+  autoSyncTransactionCategories: z.boolean().optional(),
+  transactionTagSyncMode: z.enum(RECEIPT_TRANSACTION_TAG_SYNC_MODES).optional(),
+});
+
 export const ZodSettingsSchema = z.object({
   locale: z.enum(SUPPORTED_LOCALES).default(SUPPORTED_LOCALES.ENGLISH),
   ai: ZodAiSettingsSchema.optional(),
@@ -532,6 +543,7 @@ export const ZodSettingsSchema = z.object({
   // Stored only: the frontend sorts by it, falling back to alphabetical for unlisted categories.
   categoryOrder: z.record(ZodCategoryOrderKeySchema, z.array(z.uuid())).optional(),
   currencyDisplay: z.enum(CURRENCY_DISPLAY_PREFERENCES).optional(),
+  receiptItems: ZodReceiptItemsSettingsSchema.optional(),
   colorTheme: ZodColorThemeSchema.refine(
     (theme) => !!theme.custom || (theme.light !== 'custom' && theme.dark !== 'custom'),
     { message: 'A custom color theme needs its custom colors' },
@@ -636,6 +648,7 @@ export const ZodSettingsPatchSchema = z.object({
   incomeCategoryIds: z.array(z.uuid()).optional(),
   categoryOrder: z.record(ZodCategoryOrderKeySchema, z.array(z.uuid()).optional()).optional(),
   currencyDisplay: z.enum(CURRENCY_DISPLAY_PREFERENCES).optional(),
+  receiptItems: ZodReceiptItemsSettingsSchema.optional(),
   colorTheme: ZodColorThemeSchema.extend({ custom: ZodCustomColorThemeSchema.partial().optional() }).optional(),
   fire: ZodFireSettingsSchema.optional(),
   payday: ZodPaydaySchema.optional(),
@@ -655,7 +668,7 @@ type DeepPartial<T> = {
 };
 
 type PatchableSettings = Omit<SettingsSchema, 'onboarding' | 'ai' | 'fireHistory'> & {
-  ai?: Omit<NonNullable<SettingsSchema['ai']>, 'connections' | 'featureConfigs'>;
+  ai?: Omit<NonNullable<SettingsSchema['ai']>, 'connections' | 'featureConfigs' | 'chat'>;
 };
 
 /**
@@ -724,6 +737,11 @@ export type SidebarSectionsSchemaIsInSync = Expect<
 
 /** @public exported only so the assertion isn't flagged as unused. */
 export type ColorThemeSchemaIsInSync = Expect<Equals<z.infer<typeof ZodColorThemeSchema>, ColorThemeSettings>>;
+
+/** @public exported only so the assertion isn't flagged as unused. */
+export type ReceiptItemsSettingsSchemaIsInSync = Expect<
+  Equals<z.infer<typeof ZodReceiptItemsSettingsSchema>, ReceiptItemsSettings>
+>;
 
 /** @public exported only so the assertion isn't flagged as unused. */
 export type SetupAnswersSchemaIsInSync = Expect<Equals<z.infer<typeof ZodSetupAnswersSchema>, SetupAnswers>>;

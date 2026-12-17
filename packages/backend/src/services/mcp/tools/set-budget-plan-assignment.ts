@@ -41,7 +41,7 @@ export const setBudgetPlanAssignmentTool = defineTool({
       planId,
       periodId,
       lineId,
-      ...setAssignmentBodySchema.parse(body),
+      ...body,
       timezone: await getUserTimezone({ userId }),
     });
   },

@@ -14,6 +14,7 @@ export const MCP_OPTIONAL_TOOLSETS = [
   'loans-vehicles',
   'currencies',
   'imports',
+  'receipt-items',
 ] as const;
 
 export type McpOptionalToolset = (typeof MCP_OPTIONAL_TOOLSETS)[number];

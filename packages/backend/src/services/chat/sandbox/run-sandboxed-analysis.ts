@@ -12,9 +12,10 @@ import { getDefaultSandboxPool, type SandboxPool } from './sandbox-pool';
 import type { SandboxError } from './sandbox-protocol';
 
 /**
- * What an analysis returns. `values` is free-form JSON for the model to read; `tables`, `charts` and
- * `kpis` are visual specs a `render_*` tool can show by their key. Keys start with a letter, so none
- * of them can be `__proto__` or another name that means something to an object.
+ * What an analysis returns. `values` is free-form JSON for the model to read (accepting any
+ * non-empty string key except reserved object-prototype names); `tables`, `charts` and `kpis` are
+ * visual specs a `render_*` tool can show by their key, so their keys start with a letter and use
+ * letters, digits and `_`.
  */
 export interface AnalysisOutput {
   values?: Record<string, unknown>;
@@ -32,6 +33,13 @@ const MAX_ISSUES_SHOWN = 4;
 
 const OUTPUT_KEY_PATTERN = /^[A-Za-z][A-Za-z0-9_]{0,39}$/;
 
+const FORBIDDEN_RECORD_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+const valueKey = z
+  .string()
+  .min(1, 'Value keys cannot be empty')
+  .refine((key) => !FORBIDDEN_RECORD_KEYS.has(key), 'Key is reserved');
+
 const outputKey = z.string().regex(OUTPUT_KEY_PATTERN, 'Output keys start with a letter and use letters, digits and _');
 
 const withinVisualSize = <T extends z.ZodType>(schema: T) =>
@@ -43,7 +51,7 @@ const withinVisualSize = <T extends z.ZodType>(schema: T) =>
 
 const analysisOutputSchema = z
   .object({
-    values: z.record(outputKey, z.unknown()).optional(),
+    values: z.record(valueKey, z.unknown()).optional(),
     tables: z.record(outputKey, withinVisualSize(chatTableSpecSchema)).optional(),
     charts: z.record(outputKey, withinVisualSize(chatChartSpecSchema)).optional(),
     kpis: z.record(outputKey, withinVisualSize(chatKpisSpecSchema)).optional(),
@@ -51,9 +59,12 @@ const analysisOutputSchema = z
   .strict();
 
 const describeIssues = (error: z.ZodError) => {
-  const shown = error.issues
-    .slice(0, MAX_ISSUES_SHOWN)
-    .map((issue) => (issue.path.length > 0 ? `${issue.path.join('.')}: ${issue.message}` : issue.message));
+  const shown = error.issues.slice(0, MAX_ISSUES_SHOWN).map((issue) => {
+    // Zod v4 puts the key schema's custom message inside `issue.issues`, while `issue.message` is
+    // the generic "Invalid key in record" — surface the inner reason so the model knows what to fix.
+    const message = issue.code === 'invalid_key' && issue.issues[0]?.message ? issue.issues[0].message : issue.message;
+    return issue.path.length > 0 ? `${issue.path.join('.')}: ${message}` : message;
+  });
   const more = error.issues.length - shown.length;
   const text = `The output is not valid. ${shown.join('; ')}${more > 0 ? `; and ${more} more` : ''}`;
   return text.length > ERROR_MESSAGE_MAX_CHARS ? `${text.slice(0, ERROR_MESSAGE_MAX_CHARS)}...` : text;

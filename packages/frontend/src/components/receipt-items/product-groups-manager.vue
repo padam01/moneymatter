@@ -1,38 +1,96 @@
 <script lang="ts" setup>
-import { loadProductDetails, loadProducts, mergeProducts, updateProduct } from '@/api/receipt-items';
+import {
+  deleteProduct,
+  deleteProductAlias,
+  loadProductDetails,
+  loadProducts,
+  mergeProducts,
+  updateProduct,
+  updateReceiptItem,
+} from '@/api/receipt-items';
+import type { FormattedCategory } from '@/common/types';
+import CategoryCircle from '@/components/common/category-circle.vue';
+import CategorySelectField from '@/components/fields/category-select-field.vue';
 import { Button } from '@/components/lib/ui/button';
 import { Checkbox } from '@/components/lib/ui/checkbox';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/lib/ui/select';
 import { StatusBadge } from '@/components/lib/ui/status-badge';
 import { useNotificationCenter } from '@/components/notification-center';
-import { type BaseProductUnit, BASE_PRODUCT_UNITS } from '@bt/shared/types';
-import { ChevronDownIcon, ChevronRightIcon, GitMergeIcon, LoaderCircleIcon, SaveIcon, SearchIcon } from '@lucide/vue';
+import { useCategoriesStore, useTagsStore } from '@/stores';
+import {
+  type BaseProductUnit,
+  BASE_PRODUCT_UNITS,
+  type ProductDetailItem,
+  type ProductSummary,
+} from '@bt/shared/types';
+import {
+  CheckIcon,
+  ChevronDownIcon,
+  ChevronRightIcon,
+  ExternalLinkIcon,
+  GitMergeIcon,
+  LoaderCircleIcon,
+  PencilIcon,
+  SaveIcon,
+  SearchIcon,
+  Trash2Icon,
+  XIcon,
+} from '@lucide/vue';
 import { useQuery, useQueryClient } from '@tanstack/vue-query';
-import { computed, ref } from 'vue';
+import { computed, nextTick, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
+
+import OpenTransactionModal from './open-transaction-modal.vue';
+import ReceiptMultiSelect, { type ReceiptMultiSelectOption } from './receipt-multi-select.vue';
 
 const NONE_SENTINEL = '__none__';
 
 const { t } = useI18n();
 const { addErrorNotification, addSuccessNotification } = useNotificationCenter();
 const queryClient = useQueryClient();
+const categoriesStore = useCategoriesStore();
+const tagsStore = useTagsStore();
 
+onMounted(() => {
+  if (!categoriesStore.isFetched) {
+    void categoriesStore.loadCategories();
+  }
+  if (!tagsStore.isFetched) {
+    void tagsStore.loadTags();
+  }
+});
+
+const openTransactionModalRef = ref<InstanceType<typeof OpenTransactionModal> | null>(null);
 const productSearch = ref('');
 const selectedForMerge = ref<string[]>([]);
 const mergeTargetId = ref<string>('');
 const editingName = ref<Record<string, string>>({});
-const editingUnit = ref<Record<string, BaseProductUnit | typeof NONE_SENTINEL>>({});
+const editingUnit = ref<Record<string, BaseProductUnit | null>>({});
+const editingCategory = ref<Record<string, string | null>>({});
+const editingTags = ref<Record<string, string[]>>({});
+const activeCategoryProductId = ref<string | null>(null);
+const activeCategoryFieldRef = ref<InstanceType<typeof CategorySelectField> | null>(null);
+const activeTagsProductId = ref<string | null>(null);
+const isSavingAll = ref(false);
 const isMerging = ref(false);
 const expandedProductId = ref<string | null>(null);
 
-const { data: products } = useQuery({
-  queryKey: ['receipt-products', productSearch],
-  queryFn: () => loadProducts({ search: productSearch.value || undefined }),
-});
+// Inline item reassignment state
+const editingItemId = ref<string | null>(null);
+const editingItemProductId = ref<string>(NONE_SENTINEL);
+const editingItemBrand = ref<string>('');
+const isSavingItem = ref(false);
 
-const { data: allProducts } = useQuery({
+const { data: allProducts, isLoading: isProductsLoading } = useQuery({
   queryKey: ['receipt-products'],
   queryFn: () => loadProducts(),
+});
+
+const filteredProducts = computed(() => {
+  const list = allProducts.value ?? [];
+  const q = productSearch.value.trim().toLowerCase();
+  if (!q) return list;
+  return list.filter((product) => product.name.toLowerCase().includes(q));
 });
 
 const { data: expandedDetails, isLoading: isDetailsLoading } = useQuery({
@@ -40,6 +98,28 @@ const { data: expandedDetails, isLoading: isDetailsLoading } = useQuery({
   queryFn: () => loadProductDetails({ productId: expandedProductId.value! }),
   enabled: computed(() => Boolean(expandedProductId.value)),
 });
+
+const formattedCategoryMap = computed(() => {
+  const map = new Map<string, FormattedCategory>();
+  const walk = (nodes: FormattedCategory[]) => {
+    for (const node of nodes) {
+      map.set(node.id, node);
+      if (node.subCategories?.length) {
+        walk(node.subCategories);
+      }
+    }
+  };
+  walk(categoriesStore.formattedCategories);
+  return map;
+});
+
+const tagOptions = computed<ReceiptMultiSelectOption[]>(() =>
+  tagsStore.tags.map((tag) => ({
+    value: tag.id,
+    label: tag.name,
+    color: tag.color,
+  })),
+);
 
 const formatMoney = ({ value, currencyCode }: { value: number; currencyCode: string }): string =>
   `${new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(value)} ${currencyCode}`;
@@ -56,6 +136,7 @@ const invalidateAll = async () => {
 };
 
 const toggleExpand = ({ productId }: { productId: string }) => {
+  editingItemId.value = null;
   expandedProductId.value = expandedProductId.value === productId ? null : productId;
 };
 
@@ -73,26 +154,160 @@ const toggleMergeSelection = ({ productId }: { productId: string }) => {
   }
 };
 
-const handleUpdateProduct = async ({ productId }: { productId: string }) => {
-  const existing = (products.value ?? []).find((p) => p.id === productId);
-  if (!existing) return;
+const getEffectiveUnit = ({ product }: { product: ProductSummary }): BaseProductUnit | null =>
+  product.id in editingUnit.value ? editingUnit.value[product.id]! : (product.defaultUnit as BaseProductUnit | null);
 
-  const nextName = (editingName.value[productId] ?? existing.name).trim();
-  const rawUnit = editingUnit.value[productId] ?? existing.defaultUnit ?? NONE_SENTINEL;
-  const nextUnit = rawUnit === NONE_SENTINEL ? null : (rawUnit as BaseProductUnit);
+const getEffectiveCategoryId = ({ product }: { product: ProductSummary }): string | null =>
+  product.id in editingCategory.value ? editingCategory.value[product.id]! : product.categoryId;
+
+const getEffectiveCategory = ({ product }: { product: ProductSummary }): FormattedCategory | null => {
+  const categoryId = getEffectiveCategoryId({ product });
+  return categoryId ? (formattedCategoryMap.value.get(categoryId) ?? null) : null;
+};
+
+const getEffectiveTags = ({ product }: { product: ProductSummary }): string[] =>
+  product.id in editingTags.value ? editingTags.value[product.id]! : product.tagIds;
+
+const areStringArraysEqual = ({ a, b }: { a: string[]; b: string[] }): boolean => {
+  if (a.length !== b.length) return false;
+  const sortedA = [...a].sort();
+  const sortedB = [...b].sort();
+  return sortedA.every((value, idx) => value === sortedB[idx]);
+};
+
+const isProductDirty = ({ product }: { product: ProductSummary }): boolean => {
+  const nextName = (editingName.value[product.id] ?? product.name).trim();
+  if (nextName !== product.name) return true;
+  if (getEffectiveUnit({ product }) !== product.defaultUnit) return true;
+  if (getEffectiveCategoryId({ product }) !== product.categoryId) return true;
+  if (!areStringArraysEqual({ a: getEffectiveTags({ product }), b: product.tagIds })) return true;
+  return false;
+};
+
+const dirtyProducts = computed(() => (allProducts.value ?? []).filter((product) => isProductDirty({ product })));
+
+const activateCategoryPicker = async ({ productId }: { productId: string }) => {
+  activeCategoryProductId.value = productId;
+  await nextTick();
+  activeCategoryFieldRef.value?.open();
+};
+
+const setEditingCategory = ({ productId, category }: { productId: string; category: FormattedCategory | null }) => {
+  editingCategory.value = { ...editingCategory.value, [productId]: category?.id ?? null };
+};
+
+const clearEditingCategory = ({ productId }: { productId: string }) => {
+  editingCategory.value = { ...editingCategory.value, [productId]: null };
+};
+
+const clearEditingTags = ({ productId }: { productId: string }) => {
+  editingTags.value = { ...editingTags.value, [productId]: [] };
+};
+
+const discardAllChanges = () => {
+  editingName.value = {};
+  editingUnit.value = {};
+  editingCategory.value = {};
+  editingTags.value = {};
+};
+
+const handleSaveAllChanges = async () => {
+  const toSave = dirtyProducts.value;
+  if (!toSave.length || isSavingAll.value) return;
+
+  isSavingAll.value = true;
+  let savedCount = 0;
+  const BATCH_SIZE = 5;
 
   try {
-    await updateProduct({
-      productId,
-      name: nextName,
-      defaultUnit: nextUnit,
-    });
+    for (let i = 0; i < toSave.length; i += BATCH_SIZE) {
+      const batch = toSave.slice(i, i + BATCH_SIZE);
+      await Promise.all(
+        batch.map(async (product) => {
+          await updateProduct({
+            productId: product.id,
+            name: (editingName.value[product.id] ?? product.name).trim(),
+            defaultUnit: getEffectiveUnit({ product }),
+            categoryId: getEffectiveCategoryId({ product }),
+            tagIds: getEffectiveTags({ product }),
+          });
+          delete editingName.value[product.id];
+          delete editingUnit.value[product.id];
+          delete editingCategory.value[product.id];
+          delete editingTags.value[product.id];
+          savedCount += 1;
+        }),
+      );
+    }
     await invalidateAll();
-    addSuccessNotification(t('analytics.receiptItems.notifications.productUpdated'));
+    addSuccessNotification(t('analytics.receiptItems.notifications.productsUpdated', { count: savedCount }));
   } catch (error) {
+    if (savedCount > 0) {
+      await invalidateAll();
+    }
     addErrorNotification(
       error instanceof Error ? error.message : t('analytics.receiptItems.notifications.productUpdateFailed'),
     );
+  } finally {
+    isSavingAll.value = false;
+  }
+};
+
+const handleDeleteProduct = async ({ productId }: { productId: string }) => {
+  try {
+    await deleteProduct({ productId });
+    if (expandedProductId.value === productId) {
+      expandedProductId.value = null;
+    }
+    selectedForMerge.value = selectedForMerge.value.filter((id) => id !== productId);
+    await invalidateAll();
+    addSuccessNotification(t('analytics.receiptItems.notifications.productDeleted'));
+  } catch (error) {
+    addErrorNotification(
+      error instanceof Error ? error.message : t('analytics.receiptItems.notifications.productDeleteFailed'),
+    );
+  }
+};
+
+const handleDeleteAlias = async ({ aliasId }: { aliasId: string }) => {
+  try {
+    await deleteProductAlias({ aliasId });
+    await invalidateAll();
+    addSuccessNotification(t('analytics.receiptItems.notifications.aliasDeleted'));
+  } catch (error) {
+    addErrorNotification(
+      error instanceof Error ? error.message : t('analytics.receiptItems.notifications.aliasDeleteFailed'),
+    );
+  }
+};
+
+const startEditItem = ({ item }: { item: ProductDetailItem }) => {
+  editingItemId.value = item.id;
+  editingItemProductId.value = item.productId ?? NONE_SENTINEL;
+  editingItemBrand.value = item.brand ?? '';
+};
+
+const cancelEditItem = () => {
+  editingItemId.value = null;
+};
+
+const handleSaveItem = async ({ item }: { item: ProductDetailItem }) => {
+  isSavingItem.value = true;
+  try {
+    await updateReceiptItem({
+      itemId: item.id,
+      productId: editingItemProductId.value === NONE_SENTINEL ? null : editingItemProductId.value,
+      brand: editingItemBrand.value.trim() || null,
+    });
+    editingItemId.value = null;
+    await invalidateAll();
+    addSuccessNotification(t('analytics.receiptItems.notifications.itemUpdated'));
+  } catch (error) {
+    addErrorNotification(
+      error instanceof Error ? error.message : t('analytics.receiptItems.notifications.itemUpdateFailed'),
+    );
+  } finally {
+    isSavingItem.value = false;
   }
 };
 
@@ -121,7 +336,7 @@ const handleMerge = async () => {
 
 <template>
   <div class="@container grid gap-4">
-    <div class="flex flex-wrap items-center justify-between gap-3">
+    <div class="bg-card/95 sticky top-0 z-10 flex flex-wrap items-center justify-between gap-3 py-1 backdrop-blur-xs">
       <div class="relative min-w-[220px] flex-1 @md:max-w-xs">
         <SearchIcon
           class="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2"
@@ -134,37 +349,75 @@ const handleMerge = async () => {
         />
       </div>
 
-      <div
-        v-if="selectedForMerge.length >= 2"
-        class="border-primary/25 bg-primary/5 flex flex-wrap items-center gap-2 rounded-lg border px-3 py-1.5"
-      >
-        <Select v-model="mergeTargetId">
-          <SelectTrigger size="sm" class="w-auto min-w-[180px]">
-            <SelectValue>
-              {{
-                $t('analytics.receiptItems.products.mergeTarget', {
-                  name: (allProducts ?? []).find((p) => p.id === mergeTargetId)?.name ?? '',
-                })
-              }}
-            </SelectValue>
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem v-for="id in selectedForMerge" :key="id" :value="id">
-              {{ (allProducts ?? []).find((p) => p.id === id)?.name }}
-            </SelectItem>
-          </SelectContent>
-        </Select>
+      <div class="flex flex-wrap items-center gap-2">
+        <div
+          v-if="selectedForMerge.length >= 2"
+          class="border-primary/25 bg-primary/5 flex flex-wrap items-center gap-2 rounded-lg border px-3 py-1.5"
+        >
+          <Select v-model="mergeTargetId">
+            <SelectTrigger size="sm" class="w-auto min-w-[180px]">
+              <SelectValue>
+                {{
+                  $t('analytics.receiptItems.products.mergeTarget', {
+                    name: (allProducts ?? []).find((p) => p.id === mergeTargetId)?.name ?? '',
+                  })
+                }}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem v-for="id in selectedForMerge" :key="id" :value="id">
+                {{ (allProducts ?? []).find((p) => p.id === id)?.name }}
+              </SelectItem>
+            </SelectContent>
+          </Select>
 
-        <Button type="button" size="sm" :disabled="isMerging" @click="handleMerge">
-          <LoaderCircleIcon v-if="isMerging" class="mr-1.5 size-4 animate-spin" />
-          <GitMergeIcon v-else class="mr-1.5 size-4" />
-          {{ $t('analytics.receiptItems.products.mergeButton', { count: selectedForMerge.length }) }}
+          <Button type="button" size="sm" :disabled="isMerging" @click="handleMerge">
+            <LoaderCircleIcon v-if="isMerging" class="mr-1.5 size-4 animate-spin" />
+            <GitMergeIcon v-else class="mr-1.5 size-4" />
+            {{ $t('analytics.receiptItems.products.mergeButton', { count: selectedForMerge.length }) }}
+          </Button>
+        </div>
+
+        <Button
+          v-if="dirtyProducts.length > 0"
+          type="button"
+          variant="ghost"
+          size="sm"
+          :disabled="isSavingAll"
+          @click="discardAllChanges"
+        >
+          {{ $t('analytics.receiptItems.products.discardChanges') }}
+        </Button>
+
+        <Button
+          type="button"
+          :variant="dirtyProducts.length > 0 ? 'default' : 'outline'"
+          size="sm"
+          :disabled="dirtyProducts.length === 0 || isSavingAll"
+          @click="handleSaveAllChanges"
+        >
+          <LoaderCircleIcon v-if="isSavingAll" class="mr-1.5 size-3.5 animate-spin" />
+          <SaveIcon v-else class="mr-1.5 size-3.5" />
+          {{
+            dirtyProducts.length > 0
+              ? $t('analytics.receiptItems.products.saveChanges', { count: dirtyProducts.length })
+              : $t('analytics.receiptItems.products.save')
+          }}
         </Button>
       </div>
     </div>
 
-    <div v-if="products?.length" class="divide-border divide-y">
-      <div v-for="product in products" :key="product.id" class="py-3">
+    <div v-if="isProductsLoading" class="text-muted-foreground flex items-center gap-2 py-8 text-sm">
+      <LoaderCircleIcon class="size-4 animate-spin" />
+      {{ $t('analytics.receiptItems.chart.loading') }}
+    </div>
+
+    <div v-else-if="filteredProducts.length" class="divide-border divide-y">
+      <div
+        v-for="product in filteredProducts"
+        :key="product.id"
+        :class="['py-3 transition-colors', isProductDirty({ product }) ? 'bg-primary/5 -mx-2 rounded-lg px-2' : '']"
+      >
         <div class="flex flex-wrap items-center gap-2.5">
           <Checkbox
             :model-value="selectedForMerge.includes(product.id)"
@@ -183,21 +436,116 @@ const handleMerge = async () => {
           <input
             :value="editingName[product.id] ?? product.name"
             type="text"
-            class="border-input bg-input-background focus:border-ring focus:ring-ring/25 h-9 min-w-[180px] flex-1 rounded-md border px-2.5 text-sm focus:ring-[3px] focus:outline-hidden"
+            class="border-input bg-input-background focus:border-ring focus:ring-ring/25 h-9 min-w-[160px] flex-1 rounded-md border px-2.5 text-sm focus:ring-[3px] focus:outline-hidden"
             @input="editingName[product.id] = ($event.target as HTMLInputElement).value"
           />
-          <Select
-            :model-value="editingUnit[product.id] ?? product.defaultUnit ?? NONE_SENTINEL"
-            @update:model-value="editingUnit[product.id] = $event as BaseProductUnit | typeof NONE_SENTINEL"
+          <select
+            :value="getEffectiveUnit({ product }) ?? ''"
+            class="border-input bg-input-background focus:border-ring focus:ring-ring/25 h-9 w-22 shrink-0 rounded-md border px-2 text-sm focus:ring-[3px] focus:outline-hidden"
+            @change="
+              editingUnit[product.id] = (($event.target as HTMLSelectElement).value || null) as BaseProductUnit | null
+            "
           >
-            <SelectTrigger size="sm" class="w-28">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem :value="NONE_SENTINEL">{{ $t('analytics.receiptItems.products.unitNone') }}</SelectItem>
-              <SelectItem v-for="u in BASE_PRODUCT_UNITS" :key="u" :value="u">{{ u }}</SelectItem>
-            </SelectContent>
-          </Select>
+            <option value="" class="bg-popover text-popover-foreground">
+              {{ $t('analytics.receiptItems.products.unitNone') }}
+            </option>
+            <option v-for="u in BASE_PRODUCT_UNITS" :key="u" :value="u" class="bg-popover text-popover-foreground">
+              {{ u }}
+            </option>
+          </select>
+          <div class="w-52 shrink-0">
+            <CategorySelectField
+              v-if="activeCategoryProductId === product.id"
+              ref="activeCategoryFieldRef"
+              size="sm"
+              popover-class-name="min-w-72"
+              :model-value="getEffectiveCategory({ product })"
+              :values="categoriesStore.formattedCategories"
+              :categories-map="categoriesStore.categoriesMap"
+              :placeholder="$t('analytics.receiptItems.products.categoryNone')"
+              @update:model-value="setEditingCategory({ productId: product.id, category: $event })"
+            />
+            <button
+              v-else
+              type="button"
+              class="border-input bg-input-background focus-visible:ring-ring/25 flex h-9 w-full cursor-pointer items-center gap-2 rounded-md border px-3 text-left text-sm focus-visible:ring-[3px] focus-visible:outline-hidden"
+              @click="activateCategoryPicker({ productId: product.id })"
+            >
+              <template v-if="getEffectiveCategory({ product })">
+                <CategoryCircle
+                  :category="getEffectiveCategory({ product })!"
+                  :categories-map="categoriesStore.categoriesMap"
+                  class="shrink-0"
+                />
+                <span class="min-w-0 flex-1 truncate">
+                  {{ getEffectiveCategory({ product })!.name }}
+                </span>
+                <span
+                  role="button"
+                  tabindex="-1"
+                  class="text-muted-foreground hover:text-foreground shrink-0 cursor-pointer"
+                  @click.stop="clearEditingCategory({ productId: product.id })"
+                >
+                  <XIcon class="size-4" />
+                </span>
+              </template>
+              <span v-else class="text-muted-foreground min-w-0 flex-1 truncate">
+                {{ $t('analytics.receiptItems.products.categoryNone') }}
+              </span>
+              <ChevronDownIcon class="text-popover-foreground size-5 shrink-0 opacity-70" />
+            </button>
+          </div>
+          <div class="w-40 shrink-0">
+            <ReceiptMultiSelect
+              v-if="activeTagsProductId === product.id"
+              :default-open="true"
+              :model-value="getEffectiveTags({ product })"
+              :all-label="$t('analytics.receiptItems.products.tagsNone')"
+              :search-placeholder="$t('analytics.receiptItems.filters.searchTags')"
+              :empty-label="$t('analytics.receiptItems.filters.noMatches')"
+              :options="tagOptions"
+              @update:model-value="editingTags[product.id] = $event"
+            />
+            <button
+              v-else
+              type="button"
+              class="border-input bg-input-background focus-visible:ring-ring/25 flex h-9 w-full cursor-pointer items-center gap-2 overflow-hidden rounded-md border px-3 text-left text-sm focus-visible:ring-[3px] focus-visible:outline-hidden"
+              @click="activeTagsProductId = product.id"
+            >
+              <template v-if="getEffectiveTags({ product }).length">
+                <span class="flex shrink-0 items-center -space-x-1">
+                  <span
+                    v-for="tagId in getEffectiveTags({ product }).slice(0, 3)"
+                    :key="tagId"
+                    class="border-background size-2.5 rounded-full border"
+                    :style="{ backgroundColor: tagsStore.tagsMap[tagId]?.color ?? '#94a3b8' }"
+                  />
+                </span>
+                <span class="min-w-0 flex-1 truncate">
+                  {{
+                    getEffectiveTags({ product }).length === 1
+                      ? (tagsStore.tagsMap[getEffectiveTags({ product })[0]!]?.name ??
+                        $t('analytics.receiptItems.filters.selectedMany', { count: 1 }))
+                      : $t('analytics.receiptItems.filters.selectedMany', {
+                          count: getEffectiveTags({ product }).length,
+                        })
+                  }}
+                </span>
+                <span
+                  role="button"
+                  tabindex="-1"
+                  class="text-muted-foreground hover:text-foreground shrink-0 cursor-pointer"
+                  @click.stop="clearEditingTags({ productId: product.id })"
+                >
+                  <XIcon class="size-3.5" />
+                </span>
+              </template>
+              <span v-else class="text-muted-foreground min-w-0 flex-1 truncate">
+                {{ $t('analytics.receiptItems.products.tagsNone') }}
+              </span>
+              <ChevronDownIcon class="text-muted-foreground size-4 shrink-0 opacity-60" />
+            </button>
+          </div>
           <button type="button" class="cursor-pointer" @click="toggleExpand({ productId: product.id })">
             <StatusBadge variant="neutral">
               {{
@@ -208,9 +556,16 @@ const handleMerge = async () => {
               }}
             </StatusBadge>
           </button>
-          <Button type="button" variant="outline" size="sm" @click="handleUpdateProduct({ productId: product.id })">
-            <SaveIcon class="mr-1.5 size-3.5" />
-            {{ $t('analytics.receiptItems.products.save') }}
+          <Button
+            v-if="product.itemCount === 0"
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            class="text-muted-foreground hover:text-destructive shrink-0"
+            :title="$t('analytics.receiptItems.products.deleteEmpty')"
+            @click="handleDeleteProduct({ productId: product.id })"
+          >
+            <Trash2Icon class="size-4" />
           </Button>
         </div>
 
@@ -230,9 +585,19 @@ const handleMerge = async () => {
                 {{ $t('analytics.receiptItems.products.aliases') }}
               </div>
               <div v-if="expandedDetails.aliases.length" class="flex flex-wrap gap-1.5">
-                <StatusBadge v-for="alias in expandedDetails.aliases" :key="alias.id" variant="info">
-                  {{ alias.rawName }}
-                  <span v-if="alias.payeeName" class="opacity-70">· {{ alias.payeeName }}</span>
+                <StatusBadge v-for="alias in expandedDetails.aliases" :key="alias.id" variant="info" class="gap-1.5">
+                  <span>
+                    {{ alias.rawName }}
+                    <span v-if="alias.payeeName" class="opacity-70">· {{ alias.payeeName }}</span>
+                  </span>
+                  <button
+                    type="button"
+                    class="hover:text-destructive inline-flex cursor-pointer items-center rounded-full p-0.5 transition-colors"
+                    :title="$t('analytics.receiptItems.products.deleteAlias')"
+                    @click.stop="handleDeleteAlias({ aliasId: alias.id })"
+                  >
+                    <XIcon class="size-3" />
+                  </button>
                 </StatusBadge>
               </div>
               <p v-else class="text-muted-foreground text-xs">
@@ -246,24 +611,78 @@ const handleMerge = async () => {
                 {{ $t('analytics.receiptItems.products.items') }}
               </div>
               <div v-if="expandedDetails.items.length" class="divide-border/60 divide-y text-xs">
-                <div
-                  v-for="item in expandedDetails.items"
-                  :key="item.id"
-                  class="flex flex-wrap items-center justify-between gap-2 py-1.5"
-                >
-                  <div class="min-w-0 flex-1">
-                    <div class="truncate font-medium">{{ item.rawName }}</div>
-                    <div class="text-muted-foreground">
-                      {{ item.date }}
-                      <span v-if="item.storeName"> · {{ item.storeName }}</span>
-                      <span v-if="item.brand"> · {{ item.brand }}</span>
-                    </div>
+                <div v-for="item in expandedDetails.items" :key="item.id" class="py-2">
+                  <div v-if="editingItemId === item.id" class="flex flex-wrap items-center gap-2">
+                    <div class="min-w-0 flex-1 font-medium">{{ item.rawName }}</div>
+                    <Select v-model="editingItemProductId">
+                      <SelectTrigger size="sm" class="w-48">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem :value="NONE_SENTINEL">{{
+                          $t('analytics.receiptItems.products.reassignPlaceholder')
+                        }}</SelectItem>
+                        <SelectItem v-for="p in allProducts ?? []" :key="p.id" :value="p.id">
+                          {{ p.name }}
+                        </SelectItem>
+                      </SelectContent>
+                    </Select>
+                    <input
+                      v-model="editingItemBrand"
+                      type="text"
+                      :placeholder="$t('analytics.receiptItems.filters.brand')"
+                      class="border-input bg-input-background h-8 w-36 rounded-md border px-2 text-xs"
+                    />
+                    <Button
+                      type="button"
+                      size="icon-sm"
+                      variant="default"
+                      :disabled="isSavingItem"
+                      @click="handleSaveItem({ item })"
+                    >
+                      <LoaderCircleIcon v-if="isSavingItem" class="size-3.5 animate-spin" />
+                      <CheckIcon v-else class="size-3.5" />
+                    </Button>
+                    <Button type="button" size="icon-sm" variant="ghost" @click="cancelEditItem">
+                      <XIcon class="size-3.5" />
+                    </Button>
                   </div>
-                  <div class="shrink-0 text-right tabular-nums">
-                    <div class="font-semibold">
-                      {{ formatMoney({ value: item.totalPrice, currencyCode: item.currencyCode }) }}
+
+                  <div v-else class="flex flex-wrap items-center justify-between gap-2">
+                    <div class="min-w-0 flex-1">
+                      <button
+                        type="button"
+                        class="hover:text-primary inline-flex max-w-full cursor-pointer items-center gap-1 text-left font-medium transition-colors"
+                        :title="$t('analytics.receiptItems.products.openTransaction')"
+                        @click="openTransactionModalRef?.openTransaction({ transactionId: item.transactionId })"
+                      >
+                        <span class="truncate">{{ item.rawName }}</span>
+                        <ExternalLinkIcon class="size-3 shrink-0 opacity-60" />
+                      </button>
+                      <div class="text-muted-foreground">
+                        {{ item.date }}
+                        <span v-if="item.storeName"> · {{ item.storeName }}</span>
+                        <span v-if="item.brand"> · {{ item.brand }}</span>
+                      </div>
                     </div>
-                    <div class="text-muted-foreground">{{ item.quantity }} {{ item.unit ?? '' }}</div>
+                    <div class="flex items-center gap-2">
+                      <div class="shrink-0 text-right tabular-nums">
+                        <div class="font-semibold">
+                          {{ formatMoney({ value: item.totalPrice, currencyCode: item.currencyCode }) }}
+                        </div>
+                        <div class="text-muted-foreground">{{ item.quantity }} {{ item.unit ?? '' }}</div>
+                      </div>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        class="text-muted-foreground hover:text-foreground shrink-0"
+                        :title="$t('analytics.receiptItems.products.editItem')"
+                        @click="startEditItem({ item })"
+                      >
+                        <PencilIcon class="size-3.5" />
+                      </Button>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -279,5 +698,7 @@ const handleMerge = async () => {
     <p v-else class="text-muted-foreground py-8 text-center text-sm">
       {{ $t('analytics.receiptItems.chart.empty') }}
     </p>
+
+    <OpenTransactionModal ref="openTransactionModalRef" />
   </div>
 </template>

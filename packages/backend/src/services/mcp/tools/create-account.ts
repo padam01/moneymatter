@@ -32,7 +32,7 @@ export const createAccountTool = defineTool({
       otherPurchaseCosts,
       purchaseDate,
       ...logo
-    } = createAccountBodySchema.parse(args);
+    } = args;
 
     const account = await createAccount({
       userId,

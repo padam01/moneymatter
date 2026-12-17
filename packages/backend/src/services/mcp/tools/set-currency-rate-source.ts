@@ -1,4 +1,8 @@
-import { CURRENCY_RATE_SOURCES, type CoingeckoRateSourceConfig } from '@bt/shared/types';
+import {
+  CURRENCY_RATE_SOURCES,
+  type CoingeckoRateSourceConfig,
+  DEFAULT_RATE_SOURCE_QUOTE_CURRENCY,
+} from '@bt/shared/types';
 import { currencyCode, isoCurrencyCode } from '@common/lib/zod/custom-types';
 import { getCurrency } from '@models/users-currencies.model';
 import { RATE_SOURCE_SAVE_LIMIT } from '@services/common/user-rate-limits';
@@ -7,7 +11,6 @@ import {
   coinLogoUrlSchema,
   httpRateSourceConfigSchema,
   pegRateSourceConfigSchema,
-  updateRateSourceBodySchema,
 } from '@services/currencies/rate-sources';
 import { saveCurrencyRateSource } from '@services/currencies/rate-sources/save-rate-source.service';
 import { z } from 'zod';
@@ -17,6 +20,17 @@ import { enforceUserRateLimit } from './helpers';
 
 // The REST schema defaults an omitted quote to USD; here it stays undefined so `run` can keep the saved one.
 const coingeckoInputSchema = coingeckoRateSourceConfigSchema.extend({ quoteCurrency: isoCurrencyCode().optional() });
+
+const toolRateSourceBodySchema = z.discriminatedUnion('rateSource', [
+  z.strictObject({ rateSource: z.literal('manual') }),
+  z.strictObject({ rateSource: z.literal('peg'), config: pegRateSourceConfigSchema }),
+  z.strictObject({
+    rateSource: z.literal('coingecko'),
+    config: coingeckoInputSchema,
+    logoUrl: coinLogoUrlSchema.optional(),
+  }),
+  z.strictObject({ rateSource: z.literal('http'), config: httpRateSourceConfigSchema }),
+]);
 
 // The REST body is a union keyed by `rateSource`, which a tool's plain input shape cannot hold, so the
 // shape lists the fields and `run` parses them with the REST schema.
@@ -47,27 +61,32 @@ export const setCurrencyRateSourceTool = defineTool({
         'coingecko only: the logoUrl of the coin from search_coingecko_coins, stored as the currency logo; omit to keep the current one, null clears it. A logo that cannot be downloaded keeps the current one.',
       ),
   },
+  validate: ({ args }) => {
+    const { code, ...fields } = args;
+    const clean = Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined));
+    return { code, body: toolRateSourceBodySchema.parse(clean) };
+  },
   run: async ({ userId, args }) => {
     await enforceUserRateLimit({ userId, limit: RATE_SOURCE_SAVE_LIMIT });
 
-    const { code, ...fields } = args;
-    if (
-      fields.rateSource === 'coingecko' &&
-      fields.config &&
-      'coinId' in fields.config &&
-      !fields.config.quoteCurrency
-    ) {
+    const { code, body } = args;
+    if (body.rateSource !== 'coingecko') {
+      return saveCurrencyRateSource({ userId, code, body });
+    }
+
+    let quoteCurrency = body.config.quoteCurrency;
+    if (!quoteCurrency) {
       const saved = await getCurrency({ userId, currencyCode: code });
       const savedConfig =
         saved?.rateSource === 'coingecko' ? (saved.rateSourceConfig as CoingeckoRateSourceConfig) : null;
-      if (savedConfig?.coinId === fields.config.coinId) {
-        fields.config = { ...fields.config, quoteCurrency: savedConfig.quoteCurrency };
-      }
+      quoteCurrency =
+        savedConfig?.coinId === body.config.coinId ? savedConfig.quoteCurrency : DEFAULT_RATE_SOURCE_QUOTE_CURRENCY;
     }
 
-    const body = updateRateSourceBodySchema.parse(
-      Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)),
-    );
-    return saveCurrencyRateSource({ userId, code, body });
+    return saveCurrencyRateSource({
+      userId,
+      code,
+      body: { ...body, config: { ...body.config, quoteCurrency } },
+    });
   },
 });

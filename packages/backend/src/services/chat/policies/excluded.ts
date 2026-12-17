@@ -5,6 +5,28 @@
 export const CHAT_EXCLUDED_TOOLS: Readonly<Record<string, string>> = {
   create_attachment_upload_url:
     'Returns an upload credential URL, and the chat cannot upload bytes; the credential would also sit in chat history and in the model context.',
+  save_transaction_receipt_items:
+    'Receipt line-item mutations require the interactive receipt-items review flow or external MCP clients rather than inline chat proposals.',
+  update_product:
+    'Product group updates (category, tags, unit, name) are managed in the product-groups settings UI or external MCP clients rather than inline chat proposals.',
+  update_receipt_item:
+    'Individual receipt item reassignments and price/discount edits are managed in the receipt-items UI or external MCP clients rather than inline chat proposals.',
+  rename_brand:
+    'Bulk brand renames across receipt items and aliases are managed in the brand manager UI or external MCP clients rather than inline chat proposals.',
+  merge_brands:
+    'Bulk brand merges across receipt items and aliases are managed in the brand manager UI or external MCP clients rather than inline chat proposals.',
+  seed_receipt_categories:
+    'Bulk creation of preset receipt categories and product tags is run from receipt-items settings or external MCP clients rather than inline chat proposals.',
+  sync_receipt_transaction:
+    'Syncing a transaction category, splits, and tags from its receipt items is triggered from the receipt-items flow or external MCP clients.',
+  sync_all_receipt_transactions:
+    'Batch syncing categories, splits, and tags across all receipt transactions is run from receipt-items settings or external MCP clients.',
+  merge_products:
+    'Merging product groups and moving aliases/tags is managed in the product-groups UI or external MCP clients rather than inline chat proposals.',
+  delete_product:
+    'Deleting unused product groups is managed in the product-groups UI or external MCP clients rather than inline chat proposals.',
+  delete_product_alias:
+    'Deleting product aliases is managed in the product-groups UI or external MCP clients rather than inline chat proposals.',
 };
 
 /**
@@ -49,13 +71,13 @@ export const CHAT_ARGS_ONLY_TOOLS: readonly string[] = [
   'create_transaction_group',
   'add_transactions_to_group',
   'remove_transactions_from_group',
-  'create_subscription',
-  'detect_subscription_candidates',
-  'dismiss_subscription_candidate',
-  'accept_subscription_candidate',
-  'pay_subscription_period',
-  'skip_subscription_period',
-  'unlink_subscription_period_transaction',
+  'create_recurring_payment',
+  'detect_recurring_payment_candidates',
+  'dismiss_recurring_payment_candidate',
+  'accept_recurring_payment_candidate',
+  'pay_recurring_payment_period',
+  'skip_recurring_payment_period',
+  'unlink_recurring_payment_period_transaction',
   'create_transaction_automation',
   'reorder_transaction_automations',
   'create_transaction_template',
@@ -77,4 +99,6 @@ export const CHAT_ARGS_ONLY_TOOLS: readonly string[] = [
   'create_budget_plan_line',
   'add_suggested_budget_plan_lines',
   'snooze_budget_plan_line_goal',
+  'create_custom_currency',
+  'test_currency_rate_source',
 ];

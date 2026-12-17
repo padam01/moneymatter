@@ -83,7 +83,9 @@ export const invoiceSchema = z.object({
 export type InvoiceSchemaIsInSync = Expect<MutuallyAssignable<z.infer<typeof invoiceSchema>, ExtractedInvoice>>;
 
 async function renderPdfPages({ bytes }: { bytes: Buffer }): Promise<FilePart[]> {
-  const pdf = await getDocumentProxy(new Uint8Array(bytes), { isEvalSupported: false });
+  const pdf = await getDocumentProxy(new Uint8Array(bytes), {
+    isEvalSupported: false,
+  } as Parameters<typeof getDocumentProxy>[1]);
   try {
     const pages: FilePart[] = [];
     for (let pageNumber = 1; pageNumber <= Math.min(pdf.numPages, MAX_SCANNED_PDF_PAGES); pageNumber++) {
@@ -92,7 +94,7 @@ async function renderPdfPages({ bytes }: { bytes: Buffer }): Promise<FilePart[]>
     }
     return pages;
   } finally {
-    await pdf.destroy();
+    await (pdf as { destroy?: () => Promise<void> }).destroy?.();
   }
 }
 

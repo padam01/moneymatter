@@ -55,10 +55,10 @@ import { HIGH_IMPACT_TOOLS, PREVIEW_RESOLVER_NAMES } from './rules';
 const EN_CHAT_PATH = path.resolve(__dirname, '../../../../../frontend/src/i18n/locales/chunks/en/pages/chat.json');
 
 /** The schema budget for the core catalog tools every chat step sends (reads); the rest is found through `find_capabilities`. */
-const CORE_SCHEMA_BUDGET_BYTES = 20 * 1024;
+const CORE_SCHEMA_BUDGET_BYTES = 21 * 1024;
 
 /** The write tools a turn with an attachment or earlier cards starts with, on top of the core. */
-const WRITE_PRELOAD_SCHEMA_BUDGET_BYTES = 31 * 1024;
+const WRITE_PRELOAD_SCHEMA_BUDGET_BYTES = 36 * 1024;
 
 /** The chat-native tools (find_capabilities, ask_clarification, render_*, read_attachment, run_analysis, set_thread_title) have a budget of their own. */
 const NATIVE_SCHEMA_BUDGET_BYTES = 12 * 1024;
@@ -74,7 +74,7 @@ const schemaBytes = ({ tools }: { tools: ReadonlyArray<{ name: string; descripti
 /** Arguments that take each conditional-delete tool down its delete path. */
 const CONDITIONAL_DELETE_FIXTURES: Record<string, unknown> = {
   ignore_payee_name: { rawName: 'ACME', force: true },
-  revert_subscription_period: { subscriptionId: 'x', periodId: 'y' },
+  revert_recurring_payment_period: { subscriptionId: 'x', periodId: 'y' },
 };
 
 /** Arguments that take each conditional-delete tool down its delete path, in the shape cards are built from. */

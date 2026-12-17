@@ -513,7 +513,9 @@ describe('runSandboxedAnalysis output contract', () => {
       'a chart under tables',
       'return { tables: { t: { type: "kpis", items: [{ label: "A", value: 1, kind: "number" }] } } };',
     ],
-    ['a bad key', 'return { values: { "bad key": 1 } };'],
+    ['a bad visual key', 'return { kpis: { "bad key": { type: "kpis", items: [{ label: "A", value: 1, kind: "number" }] } } };'],
+    ['an empty value key', 'return { values: { "": 1 } };'],
+    ['a reserved value key', 'return { values: { constructor: 1 } };'],
     [
       'a chart whose series is too short',
       'return { charts: { c: { type: "chart", kind: "line", title: "T", unit: { kind: "number" }, xAxis: { type: "category", values: ["a", "b"] }, series: [{ name: "S", values: [1] }] } } };',
@@ -542,11 +544,33 @@ describe('runSandboxedAnalysis output contract', () => {
     expect(({} as Record<string, unknown>).polluted).toBeUndefined();
   });
 
-  it('accepts an empty object and values of any JSON shape', async () => {
+  it('accepts an empty object and values of any JSON shape including descriptive keys', async () => {
     const empty = await run({ code: 'return {};' });
-    const values = await run({ code: 'return { values: { a: 1, b: "x", c: [1, { d: null }], e: { f: true } } };' });
+    const values = await run({
+      code: 'return { values: { a: 1, b: "x", c: [1, { d: null }], e: { f: true }, "Apple (349 HUF)": 349, "Strava Subscription": 3990, "Google (Cloud / PayPal)": 1200, "Élelmiszer / Kávé": 850 } };',
+    });
 
     expect(expectOk(empty)).toEqual({});
-    expect(expectOk(values).values).toEqual({ a: 1, b: 'x', c: [1, { d: null }], e: { f: true } });
+    expect(expectOk(values).values).toEqual({
+      a: 1,
+      b: 'x',
+      c: [1, { d: null }],
+      e: { f: true },
+      'Apple (349 HUF)': 349,
+      'Strava Subscription': 3990,
+      'Google (Cloud / PayPal)': 1200,
+      'Élelmiszer / Kávé': 850,
+    });
+  });
+
+  it('surfaces the key validation reason when a visual key is rejected', async () => {
+    const error = expectFailure({
+      result: await run({
+        code: 'return { kpis: { "bad key": { type: "kpis", items: [{ label: "A", value: 1, kind: "number" }] } } };',
+      }),
+      kind: 'invalidOutput',
+    });
+
+    expect(error.message).toContain('Output keys start with a letter and use letters, digits and _');
   });
 });

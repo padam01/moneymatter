@@ -145,21 +145,25 @@ export const EXPLICIT_POLICIES: Readonly<Record<string, ExplicitPolicy>> = {
   remove_transactions_from_group: { entity: 'transactionGroup', entityFields: TRANSACTION_GROUP },
 
   // Subscriptions
-  update_subscription: { targetFields: ['id'] },
-  delete_subscription: { targetFields: ['id'] },
-  toggle_subscription_active: { kind: 'update', entity: 'subscription', targetFields: ['id'] },
-  detect_subscription_candidates: { entity: 'subscription' },
-  dismiss_subscription_candidate: { entity: 'subscription' },
-  link_transactions_to_subscription: { entity: 'subscription', previewResolver: 'linkTransactionsToSubscription' },
-  unlink_transactions_from_subscription: {
+  create_recurring_payment: { entity: 'subscription' },
+  update_recurring_payment: { entity: 'subscription', targetFields: ['id'] },
+  delete_recurring_payment: { entity: 'subscription', targetFields: ['id'] },
+  toggle_recurring_payment_active: { kind: 'update', entity: 'subscription', targetFields: ['id'] },
+  detect_recurring_payment_candidates: { entity: 'subscription' },
+  dismiss_recurring_payment_candidate: { entity: 'subscription' },
+  link_transactions_to_recurring_payment: {
+    entity: 'subscription',
+    previewResolver: 'linkTransactionsToSubscription',
+  },
+  unlink_transactions_from_recurring_payment: {
     entity: 'subscription',
     previewResolver: 'unlinkTransactionsFromSubscription',
   },
-  accept_subscription_candidate: { entity: 'subscription' },
-  pay_subscription_period: { entity: 'subscription' },
-  skip_subscription_period: { entity: 'subscription' },
-  unlink_subscription_period_transaction: { entity: 'subscription' },
-  revert_subscription_period: {
+  accept_recurring_payment_candidate: { entity: 'subscription' },
+  pay_recurring_payment_period: { entity: 'subscription' },
+  skip_recurring_payment_period: { entity: 'subscription' },
+  unlink_recurring_payment_period_transaction: { entity: 'subscription' },
+  revert_recurring_payment_period: {
     entity: 'subscription',
     danger: 'destructive',
     previewResolver: 'revertSubscriptionPeriod',
@@ -189,6 +193,23 @@ export const EXPLICIT_POLICIES: Readonly<Record<string, ExplicitPolicy>> = {
   add_user_currencies: { kind: 'create', entity: 'userCurrency' },
   update_user_currency: { targetFields: ['currencyCode'] },
   delete_user_currency: { targetFields: ['currencyCode'] },
+  create_custom_currency: { entity: 'userCurrency', resultIdPath: 'code' },
+  update_custom_currency: {
+    entity: 'userCurrency',
+    targetFields: ['code'],
+    entityFields: { code: 'userCurrency' },
+  },
+  delete_custom_currency: {
+    entity: 'userCurrency',
+    targetFields: ['code'],
+    entityFields: { code: 'userCurrency' },
+  },
+  set_currency_rate_source: {
+    entity: 'userCurrency',
+    targetFields: ['code'],
+    entityFields: { code: 'userCurrency' },
+  },
+  test_currency_rate_source: { entity: 'userCurrency', entityFields: { code: 'userCurrency' } },
 
   // Loans
   add_loan_note: { entity: 'loan' },
@@ -261,7 +282,7 @@ export const READ_TOOL_PAGINATION: Readonly<Record<string, ReadToolPagination>> 
   search_transactions: { limitArg: 'limit', offsetArg: 'offset', maxLimit: 500 },
   get_investment_transactions: { limitArg: 'limit', offsetArg: 'offset', maxLimit: 100 },
   list_portfolio_transfers: { limitArg: 'limit', offsetArg: 'offset', maxLimit: 100 },
-  get_subscription_periods: { limitArg: 'limit', offsetArg: 'offset', maxLimit: 50 },
+  get_recurring_payment_periods: { limitArg: 'limit', offsetArg: 'offset', maxLimit: 50 },
   list_budget_plan_periods: { limitArg: 'limit', offsetArg: 'offset', maxLimit: 200 },
   list_import_batches: { limitArg: 'limit', offsetArg: 'offset', maxLimit: 100 },
   list_transfer_suggestions: { limitArg: 'limit', offsetArg: 'offset', maxLimit: 50 },

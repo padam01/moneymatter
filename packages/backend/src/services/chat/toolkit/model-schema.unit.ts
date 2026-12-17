@@ -103,6 +103,9 @@ describe('getModelSchema', () => {
 
     const meta = schema.properties[CHAT_META_FIELD];
     expect(meta.properties.uncertain.items.properties.reason.enum).toContain('guessedFromHistory');
+    expect(meta.properties.uncertain.items.properties.alternatives.items).toEqual({
+      anyOf: [{ type: 'string' }, { type: 'number' }, { type: 'boolean' }, { type: 'null' }],
+    });
     expect(meta.properties.replaces).toBeDefined();
     expect(meta.properties.sourceCallIds).toBeDefined();
   });
@@ -115,7 +118,7 @@ describe('getModelSchema', () => {
   });
 
   it('gives a tool with no input an empty object schema', () => {
-    for (const name of ['get_categories', 'detect_subscription_candidates']) {
+    for (const name of ['get_categories', 'detect_recurring_payment_candidates']) {
       const schema = getModelSchema({ entry: entryOf({ name }) }) as {
         type: string;
         properties: Record<string, unknown>;

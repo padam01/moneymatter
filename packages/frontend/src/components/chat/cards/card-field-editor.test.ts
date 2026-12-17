@@ -93,6 +93,16 @@ describe('CardFieldEditor', () => {
     expect(amount.props('placeholder')).toBe('Enter an amount');
   });
 
+  it('uses the currency decimals for a money field', () => {
+    const wrapper = mountEditor({
+      field: buildField({ path: 'amount', editable: { type: 'money' } }),
+      modelValue: 1200,
+      currencyCode: 'JPY',
+    });
+
+    expect(wrapper.findComponent(FormattedAmountField).props('decimals')).toBe(0);
+  });
+
   it('edits a date in a date field and sends a yyyy-MM-dd string', () => {
     const wrapper = mountEditor({
       field: buildField({ path: 'time', editable: { type: 'date' } }),

@@ -3,7 +3,7 @@ import { TOGGLEABLE_SIDEBAR_SECTIONS } from '@/composable/use-sidebar-sections';
 import { vi } from 'vitest';
 
 import { SETTINGS_PAGES } from '../../settings-pages';
-import { AI_CUSTOM_INSTRUCTIONS_SETTING_ID, AI_FEATURE_SETTING_IDS } from './ai';
+import { AI_CHAT_SETTINGS_ID, AI_CUSTOM_INSTRUCTIONS_SETTING_ID, AI_FEATURE_SETTING_IDS } from './ai';
 import { SETTINGS_SEARCH_ENTRIES } from './index';
 
 vi.mock('@/composable/data-queries/user-settings', () => ({ useUserSettings: vi.fn() }));
@@ -35,6 +35,7 @@ describe('SETTINGS_SEARCH_ENTRIES', () => {
       ...TOGGLEABLE_SIDEBAR_SECTIONS.map(({ key }) => `sidebar-section-${key}`),
       ...TOGGLEABLE_ACCOUNTS_NAV_CHILDREN.map(({ settingKey }) => `sidebar-nav-${settingKey}`),
       ...Object.values(AI_FEATURE_SETTING_IDS),
+      AI_CHAT_SETTINGS_ID,
       AI_CUSTOM_INSTRUCTIONS_SETTING_ID,
     ]);
     const isRendered = ({ id }: { id: string }) =>

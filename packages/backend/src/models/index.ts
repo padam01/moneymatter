@@ -94,6 +94,7 @@ import VentureEventLinksModel from './venture/venture-event-links.model';
 import VentureEventsModel from './venture/venture-events.model';
 import VenturePlatformsModel from './venture/venture-platforms.model';
 import ProductAliasesModel from './product-aliases.model';
+import ProductTagsModel from './product-tags.model';
 import ProductsModel from './products.model';
 import ReceiptItemsModel from './receipt-items.model';
 
@@ -201,6 +202,7 @@ const models = [
   GiftsModel,
   ProductsModel,
   ProductAliasesModel,
+  ProductTagsModel,
   ReceiptItemsModel,
   UserActiveDaysModel,
   UserFeedbackEmailsModel,

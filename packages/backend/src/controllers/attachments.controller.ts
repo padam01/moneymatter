@@ -1,15 +1,17 @@
-import { ATTACHMENT_FILENAME_HEADER } from '@bt/shared/types';
+import { ATTACHMENT_FILENAME_HEADER, FEATURES } from '@bt/shared/types';
 import { recordId } from '@common/lib/zod/custom-types';
 import { createController } from '@controllers/helpers/controller-factory';
 import { streamToResponse } from '@controllers/helpers/stream-to-response';
 import { t } from '@i18n/index';
 import { ValidationError } from '@js/errors';
+import { getRequestFeatureAccess } from '@middlewares/entitlements';
 import {
   deleteAttachment,
   getAttachmentFile,
   listAttachments,
   uploadAttachment,
 } from '@services/attachments/attachments.service';
+import { autoExtractReceiptItemsForAttachment } from '@services/receipt-items/receipt-items.service';
 import { z } from 'zod';
 
 const transactionParams = z.object({ params: z.object({ transactionId: recordId() }) });
@@ -37,6 +39,16 @@ export const uploadAttachmentController = createController(transactionParams, as
     filename: readFilename({ value: req.get(ATTACHMENT_FILENAME_HEADER) }),
     bytes: body,
   });
+
+  const access = await getRequestFeatureAccess({ req, feature: FEATURES.invoice_matching });
+  if (access !== 'denied') {
+    void autoExtractReceiptItemsForAttachment({
+      userId: user.id,
+      attachmentId: data.id,
+      transactionId: params.transactionId,
+      allowOperatorKey: access === 'trial',
+    });
+  }
 
   return { data, statusCode: 201 };
 });

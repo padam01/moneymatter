@@ -32,7 +32,8 @@ export type BackupParentScope =
   | 'budgetLines'
   | 'trackerLines'
   | 'goals'
-  | 'watchlistItems';
+  | 'watchlistItems'
+  | 'products';
 
 /**
  * How a table's rows are selected for the current user.
@@ -446,6 +447,13 @@ const TABLE_DEFS = [
     model: models.ProductAliases,
     tier: 4,
     scope: { strategy: 'userColumn', column: 'userId' },
+    restoreMode: 'insert',
+  },
+  {
+    fileName: 'product-tags',
+    model: models.ProductTags,
+    tier: 4,
+    scope: { strategy: 'viaParent', fk: 'productId', parent: 'products' },
     restoreMode: 'insert',
   },
 

@@ -1,19 +1,43 @@
 <script lang="ts" setup>
-import { loadBrandItems, loadBrands, mergeBrands, renameBrand } from '@/api/receipt-items';
+import {
+  loadBrandItems,
+  loadBrands,
+  loadProducts,
+  mergeBrands,
+  renameBrand,
+  updateReceiptItem,
+} from '@/api/receipt-items';
 import { Button } from '@/components/lib/ui/button';
 import { Checkbox } from '@/components/lib/ui/checkbox';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/lib/ui/select';
 import { StatusBadge } from '@/components/lib/ui/status-badge';
 import { useNotificationCenter } from '@/components/notification-center';
-import { ChevronDownIcon, ChevronRightIcon, GitMergeIcon, LoaderCircleIcon, SaveIcon, SearchIcon } from '@lucide/vue';
+import type { ProductDetailItem } from '@bt/shared/types';
+import {
+  CheckIcon,
+  ChevronDownIcon,
+  ChevronRightIcon,
+  ExternalLinkIcon,
+  GitMergeIcon,
+  LoaderCircleIcon,
+  PencilIcon,
+  SaveIcon,
+  SearchIcon,
+  XIcon,
+} from '@lucide/vue';
 import { useQuery, useQueryClient } from '@tanstack/vue-query';
 import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
+
+import OpenTransactionModal from './open-transaction-modal.vue';
+
+const NONE_SENTINEL = '__none__';
 
 const { t } = useI18n();
 const { addErrorNotification, addSuccessNotification } = useNotificationCenter();
 const queryClient = useQueryClient();
 
+const openTransactionModalRef = ref<InstanceType<typeof OpenTransactionModal> | null>(null);
 const brandSearch = ref('');
 const selectedForMerge = ref<string[]>([]);
 const mergeTargetKey = ref<string>('');
@@ -21,9 +45,19 @@ const editingName = ref<Record<string, string>>({});
 const isMerging = ref(false);
 const expandedBrandKey = ref<string | null>(null);
 
+const editingItemId = ref<string | null>(null);
+const editingItemProductId = ref<string>(NONE_SENTINEL);
+const editingItemBrand = ref<string>('');
+const isSavingItem = ref(false);
+
 const { data: brands } = useQuery({
   queryKey: ['receipt-brands'],
   queryFn: () => loadBrands(),
+});
+
+const { data: allProducts } = useQuery({
+  queryKey: ['receipt-products'],
+  queryFn: () => loadProducts(),
 });
 
 const filteredBrands = computed(() => {
@@ -53,6 +87,7 @@ const invalidateAll = async () => {
 };
 
 const toggleExpand = ({ normalizedBrand }: { normalizedBrand: string }) => {
+  editingItemId.value = null;
   expandedBrandKey.value = expandedBrandKey.value === normalizedBrand ? null : normalizedBrand;
 };
 
@@ -88,6 +123,36 @@ const handleRenameBrand = async ({ normalizedBrand }: { normalizedBrand: string 
     addErrorNotification(
       error instanceof Error ? error.message : t('analytics.receiptItems.brands.notifications.updateFailed'),
     );
+  }
+};
+
+const startEditItem = ({ item }: { item: ProductDetailItem }) => {
+  editingItemId.value = item.id;
+  editingItemProductId.value = item.productId ?? NONE_SENTINEL;
+  editingItemBrand.value = item.brand ?? '';
+};
+
+const cancelEditItem = () => {
+  editingItemId.value = null;
+};
+
+const handleSaveItem = async ({ item }: { item: ProductDetailItem }) => {
+  isSavingItem.value = true;
+  try {
+    await updateReceiptItem({
+      itemId: item.id,
+      productId: editingItemProductId.value === NONE_SENTINEL ? null : editingItemProductId.value,
+      brand: editingItemBrand.value.trim() || null,
+    });
+    editingItemId.value = null;
+    await invalidateAll();
+    addSuccessNotification(t('analytics.receiptItems.notifications.itemUpdated'));
+  } catch (error) {
+    addErrorNotification(
+      error instanceof Error ? error.message : t('analytics.receiptItems.notifications.itemUpdateFailed'),
+    );
+  } finally {
+    isSavingItem.value = false;
   }
 };
 
@@ -212,24 +277,78 @@ const handleMerge = async () => {
             {{ $t('analytics.receiptItems.chart.loading') }}
           </div>
           <div v-else-if="expandedItems?.length" class="divide-border/60 divide-y text-xs">
-            <div
-              v-for="item in expandedItems"
-              :key="item.id"
-              class="flex flex-wrap items-center justify-between gap-2 py-1.5"
-            >
-              <div class="min-w-0 flex-1">
-                <div class="truncate font-medium">{{ item.rawName }}</div>
-                <div class="text-muted-foreground">
-                  {{ item.date }}
-                  <span v-if="item.storeName"> · {{ item.storeName }}</span>
-                  <span v-if="item.productName"> · {{ item.productName }}</span>
-                </div>
+            <div v-for="item in expandedItems" :key="item.id" class="py-2">
+              <div v-if="editingItemId === item.id" class="flex flex-wrap items-center gap-2">
+                <div class="min-w-0 flex-1 font-medium">{{ item.rawName }}</div>
+                <Select v-model="editingItemProductId">
+                  <SelectTrigger size="sm" class="w-48">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem :value="NONE_SENTINEL">{{
+                      $t('analytics.receiptItems.products.reassignPlaceholder')
+                    }}</SelectItem>
+                    <SelectItem v-for="p in allProducts ?? []" :key="p.id" :value="p.id">
+                      {{ p.name }}
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
+                <input
+                  v-model="editingItemBrand"
+                  type="text"
+                  :placeholder="$t('analytics.receiptItems.filters.brand')"
+                  class="border-input bg-input-background h-8 w-36 rounded-md border px-2 text-xs"
+                />
+                <Button
+                  type="button"
+                  size="icon-sm"
+                  variant="default"
+                  :disabled="isSavingItem"
+                  @click="handleSaveItem({ item })"
+                >
+                  <LoaderCircleIcon v-if="isSavingItem" class="size-3.5 animate-spin" />
+                  <CheckIcon v-else class="size-3.5" />
+                </Button>
+                <Button type="button" size="icon-sm" variant="ghost" @click="cancelEditItem">
+                  <XIcon class="size-3.5" />
+                </Button>
               </div>
-              <div class="shrink-0 text-right tabular-nums">
-                <div class="font-semibold">
-                  {{ formatMoney({ value: item.totalPrice, currencyCode: item.currencyCode }) }}
+
+              <div v-else class="flex flex-wrap items-center justify-between gap-2">
+                <div class="min-w-0 flex-1">
+                  <button
+                    type="button"
+                    class="hover:text-primary inline-flex max-w-full cursor-pointer items-center gap-1 text-left font-medium transition-colors"
+                    :title="$t('analytics.receiptItems.products.openTransaction')"
+                    @click="openTransactionModalRef?.openTransaction({ transactionId: item.transactionId })"
+                  >
+                    <span class="truncate">{{ item.rawName }}</span>
+                    <ExternalLinkIcon class="size-3 shrink-0 opacity-60" />
+                  </button>
+                  <div class="text-muted-foreground">
+                    {{ item.date }}
+                    <span v-if="item.storeName"> · {{ item.storeName }}</span>
+                    <span v-if="item.productName"> · {{ item.productName }}</span>
+                  </div>
                 </div>
-                <div class="text-muted-foreground">{{ item.quantity }} {{ item.unit ?? '' }}</div>
+                <div class="flex items-center gap-2">
+                  <div class="shrink-0 text-right tabular-nums">
+                    <div class="font-semibold">
+                      {{ formatMoney({ value: item.totalPrice, currencyCode: item.currencyCode }) }}
+                    </div>
+                    <div class="text-muted-foreground">{{ item.quantity }} {{ item.unit ?? '' }}</div>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    class="text-muted-foreground hover:text-foreground shrink-0"
+                    :title="$t('analytics.receiptItems.products.editItem')"
+                    @click="startEditItem({ item })"
+                  >
+                    <PencilIcon class="size-3.5" />
+                  </Button>
+                </div>
               </div>
             </div>
           </div>
@@ -243,5 +362,7 @@ const handleMerge = async () => {
     <p v-else class="text-muted-foreground py-8 text-center text-sm">
       {{ $t('analytics.receiptItems.brands.empty') }}
     </p>
+
+    <OpenTransactionModal ref="openTransactionModalRef" />
   </div>
 </template>

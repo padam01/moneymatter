@@ -54,7 +54,8 @@
         "toolset:ventures",
         "toolset:loans-vehicles",
         "toolset:currencies",
-        "toolset:imports"
+        "toolset:imports",
+        "toolset:receipt-items"
       ]
     }
   },
@@ -118,6 +119,11 @@
       "name": "imports",
       "scope": "toolset:imports",
       "description": "Import batches (list, undo) and bank connections (status, unlink an account); sharing is read only."
+    },
+    {
+      "name": "receipt-items",
+      "scope": "toolset:receipt-items",
+      "description": "Receipt line items, product groups, aliases, brands, price analytics, category presets and transaction split/tag sync."
     }
   ],
   "tools": [
@@ -1345,6 +1351,96 @@
       "name": "unlink_account_from_bank_connection",
       "toolset": "imports",
       "description": "Disconnect a bank-connected account from its bank. Requires finance:write scope."
+    },
+    {
+      "name": "delete_product_alias",
+      "toolset": "receipt-items",
+      "description": "Delete a single learned raw receipt product alias rule so future extractions stop auto-mapping that raw text to the product group. Requires finance:delete scope."
+    },
+    {
+      "name": "delete_product",
+      "toolset": "receipt-items",
+      "description": "Delete an empty receipt product group (one with zero receipt items) along with its learned aliases. Requires finance:delete scope."
+    },
+    {
+      "name": "get_product_details",
+      "toolset": "receipt-items",
+      "description": "Get full details of a receipt product group: summary, learned raw receipt aliases, and all receipt line items."
+    },
+    {
+      "name": "get_receipt_analytics",
+      "toolset": "receipt-items",
+      "description": "Analyze receipt line-item spending, unit price trends, store comparisons, category & tag breakdowns, discount savings, and personal inflation."
+    },
+    {
+      "name": "get_transaction_receipt_items",
+      "toolset": "receipt-items",
+      "description": "List all saved receipt line items for a transaction, ordered by position."
+    },
+    {
+      "name": "list_brand_items",
+      "toolset": "receipt-items",
+      "description": "List all receipt line items for a given normalized brand."
+    },
+    {
+      "name": "list_brands",
+      "toolset": "receipt-items",
+      "description": "List all normalized receipt brands with item counts."
+    },
+    {
+      "name": "list_products",
+      "toolset": "receipt-items",
+      "description": "List receipt product groups with their defaultUnit, categoryId, tagIds, itemCount, and aliasCount."
+    },
+    {
+      "name": "list_unprocessed_receipt_attachments",
+      "toolset": "receipt-items",
+      "description": "List receipt attachments whose line items have not been extracted yet or failed extraction."
+    },
+    {
+      "name": "merge_brands",
+      "toolset": "receipt-items",
+      "description": "Merge one or more source brands into a single canonical targetBrand across all items and aliases. Requires finance:write scope."
+    },
+    {
+      "name": "merge_products",
+      "toolset": "receipt-items",
+      "description": "Merge one or more source product groups into a single targetProductId: moves all receipt items and learned aliases, unions product tags, and deletes the source product groups. Requires finance:delete scope."
+    },
+    {
+      "name": "rename_brand",
+      "toolset": "receipt-items",
+      "description": "Rename a brand across all matching receipt items and learned product aliases. Requires finance:write scope."
+    },
+    {
+      "name": "save_transaction_receipt_items",
+      "toolset": "receipt-items",
+      "description": "Replace all saved receipt line items on a transaction, learning product aliases for future extractions and optionally syncing transaction category splits and product tags. Requires finance:write scope."
+    },
+    {
+      "name": "seed_receipt_categories",
+      "toolset": "receipt-items",
+      "description": "Idempotently create missing granular grocery & shopping receipt subcategories under Food › Groceries (L3) and Shopping (L2), reparenting any legacy L2 food presets into Groceries. Requires finance:write scope."
+    },
+    {
+      "name": "sync_all_receipt_transactions",
+      "toolset": "receipt-items",
+      "description": "Retroactively sync primary categories, TransactionSplits, and product-group tags across all existing transactions that have saved receipt items. Requires finance:write scope."
+    },
+    {
+      "name": "sync_receipt_transaction",
+      "toolset": "receipt-items",
+      "description": "Sync a single transaction’s primary category, TransactionSplits (for multi-category receipts), and product-group tags from its saved receipt line items while preserving manually added transaction tags. Requires finance:write scope."
+    },
+    {
+      "name": "update_product",
+      "toolset": "receipt-items",
+      "description": "Update a receipt product group: rename it, set or clear its defaultUnit (pcs, kg, l), assign categoryId, or replace its tagIds. Requires finance:write scope."
+    },
+    {
+      "name": "update_receipt_item",
+      "toolset": "receipt-items",
+      "description": "Update an individual receipt line item: reassign it to another productId (which teaches ProductAliases), change its brand, quantity, unit, normalizedQuantity, or paid/original/discount prices. Requires finance:write scope."
     }
   ],
   "prompts": [

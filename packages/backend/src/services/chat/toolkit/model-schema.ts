@@ -78,7 +78,10 @@ const metaProperty: JsonSchema = {
         properties: {
           field: { type: 'string' },
           reason: { type: 'string', enum: [...CHAT_UNCERTAINTY_REASONS] },
-          alternatives: { type: 'array' },
+          alternatives: {
+            type: 'array',
+            items: { anyOf: [{ type: 'string' }, { type: 'number' }, { type: 'boolean' }, { type: 'null' }] },
+          },
         },
         required: ['field', 'reason'],
       },

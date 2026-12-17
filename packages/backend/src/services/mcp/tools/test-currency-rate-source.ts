@@ -22,11 +22,13 @@ export const testCurrencyRateSourceTool = defineTool({
     ),
     date: z.iso.date().optional().describe('The day to ask for (YYYY-MM-DD). Defaults to today.'),
   },
+  validate: ({ args }) => {
+    const { code, config, date } = args;
+    return { code, body: testRateSourceBodySchema.parse({ rateSource: 'http', config, date }) };
+  },
   run: async ({ userId, args }) => {
     await enforceUserRateLimit({ userId, limit: RATE_SOURCE_TEST_LIMIT, failClosed: true });
 
-    const { code, config, date } = args;
-    const body = testRateSourceBodySchema.parse({ rateSource: 'http', config, date });
-    return testHttpRateSource({ userId, code, body });
+    return testHttpRateSource({ userId, code: args.code, body: args.body });
   },
 });

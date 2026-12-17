@@ -9,6 +9,7 @@ const READ_TOOL_NAME = /^(get|list|search|preview)_/;
 // hand: a new destructive tool named otherwise is only checked once it is listed here.
 const DESTRUCTIVE_TOOLS = [
   'merge_payees',
+  'merge_products',
   'bulk_delete_transactions',
   'bulk_delete_payees',
   'remove_duplicate_transactions',
