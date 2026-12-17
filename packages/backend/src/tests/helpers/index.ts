@@ -59,5 +59,6 @@ export * from './document-extraction';
 export * from './background-jobs';
 export * from './landing-faq';
 export * from './reconciliation';
+export * from './web-push';
 export * from './transactions-trash';
 export * from './receipt-items';

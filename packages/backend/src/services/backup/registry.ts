@@ -18,6 +18,7 @@ export type BackupParentScope =
   | 'accounts'
   | 'categories'
   | 'payees'
+  | 'loanDetails'
   | 'portfolios'
   | 'transactions'
   | 'transactionSplits'
@@ -320,6 +321,13 @@ const TABLE_DEFS = [
   },
 
   // tier 4
+  {
+    fileName: 'loan-payment-tags',
+    model: models.LoanPaymentTags,
+    tier: 4,
+    scope: { strategy: 'viaParent', fk: 'loanDetailsId', parent: 'loanDetails' },
+    restoreMode: 'insert',
+  },
   {
     fileName: 'transactions',
     model: models.Transactions,
@@ -741,6 +749,11 @@ export const BACKUP_EXCLUDED: readonly BackupExcludedDef[] = [
     model: models.ChatAttachments,
     reason:
       'Context files a user attached to a chat message, kept as prepared content that expires with the thread; never part of the finance data.',
+  },
+  {
+    model: models.PushSubscriptions,
+    reason:
+      "Device-bound push endpoints and keys tied to one browser profile and this instance's VAPID key; restored elsewhere they would push to dead or foreign devices.",
   },
 ];
 

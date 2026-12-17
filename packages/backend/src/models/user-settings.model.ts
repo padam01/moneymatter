@@ -61,6 +61,7 @@ import {
   baseUrlField,
   modelField,
   nameField,
+  reasoningEffortField,
 } from '@controllers/user-settings/ai-connections/connection-field-schemas';
 import { userSettingsCache } from '@services/user-settings/user-settings-cache';
 import {
@@ -96,6 +97,7 @@ const ZodAiConnectionSchema = z
     provider: z.enum(AI_PROVIDER),
     name: nameField,
     baseUrl: baseUrlField.optional(),
+    reasoningEffort: reasoningEffortField.optional(),
     keyEncrypted: z.string().optional(),
     model: modelField,
     createdAt: z.iso.datetime(),
@@ -111,6 +113,13 @@ const ZodAiConnectionSchema = z
         code: 'custom',
         path: ['baseUrl'],
         message: 'baseUrl must be set exactly when provider is custom',
+      });
+    }
+    if (connection.provider !== AI_PROVIDER.custom && connection.reasoningEffort !== undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['reasoningEffort'],
+        message: 'reasoningEffort is only allowed when provider is custom',
       });
     }
   });
@@ -140,13 +149,29 @@ const optionalFlag = z.boolean().optional();
 // not rejected; the PATCH schema adds `.strict()` so a misspelled category fails instead of saving nothing.
 const ZodNotificationPreferencesSchema = z.object({
   watchlistAlerts: z
-    .strictObject({ enabled: optionalFlag, inApp: optionalFlag, push: optionalFlag, email: optionalFlag })
+    .strictObject({
+      enabled: optionalFlag,
+      inApp: optionalFlag,
+      push: optionalFlag,
+      browser: optionalFlag,
+      email: optionalFlag,
+    })
     .optional(),
-  unrealizedLoss: z.strictObject({ inApp: optionalFlag, push: optionalFlag, email: optionalFlag }).optional(),
+  unrealizedLoss: z
+    .strictObject({ inApp: optionalFlag, push: optionalFlag, browser: optionalFlag, email: optionalFlag })
+    .optional(),
   subscriptionReminders: z
-    .strictObject({ enabled: optionalFlag, inApp: optionalFlag, push: optionalFlag, email: optionalFlag })
+    .strictObject({
+      enabled: optionalFlag,
+      inApp: optionalFlag,
+      push: optionalFlag,
+      browser: optionalFlag,
+      email: optionalFlag,
+    })
     .optional(),
-  invitations: z.strictObject({ enabled: optionalFlag, inApp: optionalFlag, push: optionalFlag }).optional(),
+  invitations: z
+    .strictObject({ enabled: optionalFlag, inApp: optionalFlag, push: optionalFlag, browser: optionalFlag })
+    .optional(),
   appUpdates: z.strictObject({ enabled: optionalFlag }).optional(),
 });
 
@@ -534,6 +559,9 @@ export const ZodSettingsSchema = z.object({
   // savings rather than spend. Descendants are expanded server-side. Plain z.uuid(), not
   // recordId(): the branded RecordId output breaks the SettingsPatchSchemaIsInSync assertion below.
   savingsCategoryIds: z.array(z.uuid()).optional(),
+  // Dashboard widgets count planned transactions and recurring payments whatever their own toggle
+  // says. Stored only: the frontend sends the stats flags.
+  forceIncludeScheduled: z.boolean().optional(),
   // Categories whose spend is a tax. Stored only: the frontend analytics decide how to present it.
   taxCategoryIds: z.array(z.uuid()).optional(),
   // Categories offered for income transactions; every other category is offered for expenses.
@@ -644,6 +672,7 @@ export const ZodSettingsPatchSchema = z.object({
   importPendingBankTransactions: z.boolean().optional(),
   bankSyncHoursUtc: z.array(z.number().int().min(0).max(23)).length(2).optional(),
   savingsCategoryIds: z.array(z.uuid()).optional(),
+  forceIncludeScheduled: z.boolean().optional(),
   taxCategoryIds: z.array(z.uuid()).optional(),
   incomeCategoryIds: z.array(z.uuid()).optional(),
   categoryOrder: z.record(ZodCategoryOrderKeySchema, z.array(z.uuid()).optional()).optional(),

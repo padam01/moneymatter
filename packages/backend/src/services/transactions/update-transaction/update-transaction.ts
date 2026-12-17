@@ -15,16 +15,12 @@ import { deleteSplitsForTransaction } from '@models/transaction-splits.model';
 import * as Transactions from '@models/transactions.model';
 import * as UsersCurrencies from '@models/users-currencies.model';
 import { getUserDefaultCategory } from '@models/users.model';
-import {
-  assertPreSeamManualRow,
-  isManualRowOnSeamAccount,
-  isPreSeamManualRow,
-  SEAM_ACCOUNT_ATTRIBUTES,
-} from '@services/accounts/seam';
+import { SEAM_ACCOUNT_ATTRIBUTES, isUserRow, isUserRowOnAccount } from '@services/accounts/seam';
 import { getValuationTarget } from '@services/accounts/valuation-row';
 import { calculateRefAmount } from '@services/calculate-ref-amount.service';
 import { DOMAIN_EVENTS, eventBus } from '@services/common/event-bus';
 import { assertCurrencyCodesVisible } from '@services/currencies/assert-currency-codes-visible';
+import { applyLoanPaymentTags } from '@services/loans/apply-loan-payment-tags';
 import { assertLoanEditAllowed } from '@services/loans/assert-loan-edit-allowed';
 import {
   assertLoanPrincipalWithinPayment,
@@ -137,8 +133,6 @@ const validateTransaction = async (
 ) => {
   if (newData.id !== prevData.id) throw new ValidationError({ message: t({ key: 'transactions.idCannotBeChanged' }) });
 
-  // Check the account type, not the transaction type
-  // A system transaction in a monobank account should be treated as external.
   // Auth has already been gated by the parent `updateTransaction`, so we look up the
   // account against the *owner's* userId (which equals the caller for owned txs).
   const account = await findOrThrowNotFound({
@@ -149,50 +143,27 @@ const validateTransaction = async (
     message: t({ key: 'accounts.accountNotFoundForTransaction' }),
   });
 
-  // A planned row holds user-entered intent, not provider data, so the provider-account
-  // field locks stay off until it merges into a real transaction.
-  const isExternalAccount = account.type !== ACCOUNT_TYPES.system && !prevData.isPlanned;
+  // A bank row keeps the amount, date, type and account the bank reported. Planned and `system` rows are the user's.
+  const isEditableRow = isUserRowOnAccount({ account, transaction: prevData });
+  if (!isEditableRow && EXTERNAL_ACCOUNT_RESTRICTED_UPDATION_FIELDS.some((field) => newData[field] !== undefined)) {
+    throw new ValidationError({ message: t({ key: 'transactions.editReadonlyFields' }) });
+  }
 
-  if (isExternalAccount && EXTERNAL_ACCOUNT_RESTRICTED_UPDATION_FIELDS.some((field) => newData[field] !== undefined)) {
-    if (newData.accountId !== undefined && newData.accountId !== prevData.accountId) {
-      throw new ValidationError({
-        message: t({
-          key: isPreSeamManualRow({ account, transaction: prevData })
-            ? 'transactions.moveAcrossBankLinkedAccount'
-            : 'transactions.editReadonlyFields',
-        }),
-      });
+  // Nor may an edit lock the user's row, as moving an adjustment to the seam or later would.
+  const movesAccount = newData.accountId !== undefined && newData.accountId !== prevData.accountId;
+  if (isEditableRow && (movesAccount || newData.time !== undefined)) {
+    const targetAccount = movesAccount
+      ? await Accounts.getAccountById({ userId: ctx.accountOwnerUserId, id: newData.accountId! })
+      : account;
+    if (
+      targetAccount &&
+      !isUserRowOnAccount({
+        account: targetAccount,
+        transaction: { ...prevData.get(), time: newData.time ?? prevData.time },
+      })
+    ) {
+      throw new ValidationError({ message: t({ key: 'transactions.balanceAdjustmentInBankPeriod' }) });
     }
-    assertPreSeamManualRow({ account, transaction: prevData, nextTime: newData.time });
-  }
-
-  if (
-    newData.transactionType &&
-    isExternalAccount &&
-    newData.transactionType !== prevData.transactionType &&
-    !isPreSeamManualRow({ account, transaction: prevData })
-  ) {
-    throw new ValidationError({
-      message: t({ key: 'transactions.changeTypeNotAllowed' }),
-    });
-  }
-
-  // Unchecking Planned claims the money has already moved. On a provider account only the
-  // provider makes that claim, except for a manual row on a seam account: the model hook
-  // admits it before the seam and refuses it from the link day on. A request that also
-  // moves the row is judged on where it lands, which `updateTransaction` checks.
-  const isMovingToAnotherAccount = Boolean(newData.accountId && newData.accountId !== prevData.accountId);
-
-  if (
-    newData.isPlanned === false &&
-    prevData.isPlanned &&
-    account.type !== ACCOUNT_TYPES.system &&
-    !isMovingToAnotherAccount &&
-    !isManualRowOnSeamAccount({ account, transaction: prevData })
-  ) {
-    throw new ValidationError({
-      message: t({ key: 'transactions.plannedUnflipOnConnectedAccount' }),
-    });
   }
 
   if (newData.refundedByTxIds !== undefined && newData.refundsTargets !== undefined) {
@@ -245,21 +216,6 @@ const makeBasicBaseTxUpdation = async (
     isDefaultCurrency: true,
   });
 
-  // Check the account type, not the transaction type
-  const account = await Accounts.getAccountById({
-    userId: ctx.accountOwnerUserId,
-    id: prevData.accountId,
-  });
-
-  // Planned rows stay editable like manual ones until they merge — see `validateTransaction`.
-  const isSystemAccount =
-    account?.type === ACCOUNT_TYPES.system ||
-    prevData.isPlanned ||
-    (!!account && isPreSeamManualRow({ account, transaction: prevData }));
-
-  // Never update "transactionType" of non-system transactions. Just an additional guard
-  const transactionType = isSystemAccount ? newData.transactionType : prevData.transactionType;
-
   // `amount` and `refAmount` stay out of the payload until the edit changes them (below): the
   // model rounds whatever money it is handed, which would rewrite a stored amount that
   // carries more decimals than its currency now allows on a note-only edit.
@@ -280,7 +236,7 @@ const makeBasicBaseTxUpdation = async (
     definitionOwnerUserId: ctx.accountOwnerUserId,
     // The original currency was checked as visible to the caller, so it rounds with the caller's definition.
     originalCurrencyOwnerUserId: ctx.callerUserId,
-    transactionType,
+    transactionType: newData.transactionType,
     paymentType: newData.paymentType,
     accountId: newData.accountId,
     categoryId: newData.categoryId,
@@ -335,6 +291,11 @@ const makeBasicBaseTxUpdation = async (
     baseTransactionUpdateParams.payeeLocked = newData.payeeLocked;
   }
 
+  // A plan confirmed by hand is the user's row: as the bank's it would be locked and anchor the sync.
+  if (prevData.isPlanned && newData.isPlanned === false) {
+    baseTransactionUpdateParams.accountType = ACCOUNT_TYPES.system;
+  }
+
   const isBaseTxAccountChanged = newData.accountId && newData.accountId !== prevData.accountId;
 
   if (isBaseTxAccountChanged) {
@@ -352,12 +313,7 @@ const makeBasicBaseTxUpdation = async (
     baseTransactionUpdateParams.currencyCode = destinationAccount.currency.code;
 
     const staysPlanned = newData.isPlanned ?? prevData.isPlanned;
-
-    if (destinationAccount.type !== ACCOUNT_TYPES.system && !staysPlanned) {
-      throw new ValidationError({ message: t({ key: 'transactions.moveAcrossBankLinkedAccount' }) });
-    }
-
-    baseTransactionUpdateParams.accountType = destinationAccount.type;
+    baseTransactionUpdateParams.accountType = staysPlanned ? destinationAccount.type : ACCOUNT_TYPES.system;
 
     baseTransactionUpdateParams.externalData = clearOriginalSourceProvider({ externalData: prevData.externalData });
   }
@@ -509,7 +465,7 @@ const updateTransferTransaction = async (params: HelperFunctionsArgs) => {
   // gate below and surfaces as a misleading "opposite not found"). Skip opposite handling
   // and keep just the base update that already ran upstream.
   if (!prevData.transferId) {
-    return { baseTx: baseTransaction, oppositeTx: undefined };
+    return { baseTx: baseTransaction, oppositeTx: undefined, isDestinationAccountChanged: false };
   }
 
   // Fetch the opposite without a userId filter — on a shared-account transfer, the two
@@ -535,6 +491,10 @@ const updateTransferTransaction = async (params: HelperFunctionsArgs) => {
   });
 
   const isDestinationAccountChanged = Boolean(destinationAccountId) && destinationAccountId !== oppositeTx.accountId;
+  const oppositeAccount = await Accounts.default.findByPk(oppositeTx.accountId, {
+    attributes: [...SEAM_ACCOUNT_ATTRIBUTES],
+  });
+  const isOppositeUserRow = !oppositeAccount || isUserRow({ account: oppositeAccount, transaction: oppositeTx });
 
   let updateOppositeTxParams = removeUndefinedKeys({
     id: oppositeTx.id,
@@ -563,13 +523,8 @@ const updateTransferTransaction = async (params: HelperFunctionsArgs) => {
     const destinationAccount = await Accounts.getAccountCurrency({ userId, id: destinationAccountId });
     const oppositeTxCurrency = destinationAccount.currency;
 
-    // Both ends are judged by the account's current type: the opposite leg may neither
-    // leave a bank-linked account nor land on one.
-    if (await Accounts.isBankLinkedAccount({ id: oppositeTx.accountId })) {
+    if (!isOppositeUserRow) {
       throw new ValidationError({ message: t({ key: 'transactions.oppositeLegOnBankAccount' }) });
-    }
-    if (destinationAccount.type !== ACCOUNT_TYPES.system) {
-      throw new ValidationError({ message: t({ key: 'transactions.moveAcrossBankLinkedAccount' }) });
     }
 
     updateOppositeTxParams = {
@@ -622,9 +577,17 @@ const updateTransferTransaction = async (params: HelperFunctionsArgs) => {
     });
   }
 
+  if (
+    isOppositeUserRow &&
+    oppositeAccount &&
+    time !== undefined &&
+    !isUserRow({ account: oppositeAccount, transaction: { ...oppositeTx.get(), time } })
+  ) {
+    throw new ValidationError({ message: t({ key: 'transactions.oppositeLegOnBankAccount' }) });
+  }
   // A bank leg keeps its own time and amount: an edit that changes them is refused, and
   // values only resent unchanged are not copied onto it.
-  if (oppositeTx.accountType !== ACCOUNT_TYPES.system) {
+  if (!isOppositeUserRow) {
     const changesBankLeg =
       (time !== undefined && +time !== +prevData.time) ||
       (amount !== undefined && !baseTransaction.amount.equals(prevData.amount)) ||
@@ -632,25 +595,6 @@ const updateTransferTransaction = async (params: HelperFunctionsArgs) => {
     if (changesBankLeg) throw new ValidationError({ message: t({ key: 'transactions.oppositeLegOnBankAccount' }) });
     delete updateOppositeTxParams.time;
     delete updateOppositeTxParams.amount;
-  }
-
-  // A manual leg on a bank-linked account may only change within its pre-seam history.
-  const changesOppositeLeg =
-    (time !== undefined && +time !== +oppositeTx.time) ||
-    (updateOppositeTxParams.amount !== undefined && !updateOppositeTxParams.amount.equals(oppositeTx.amount));
-  if (oppositeTx.accountType === ACCOUNT_TYPES.system && changesOppositeLeg) {
-    const oppositeAccount = await findOrThrowNotFound({
-      query: Accounts.default.findByPk(oppositeTx.accountId, { attributes: [...SEAM_ACCOUNT_ATTRIBUTES] }),
-      message: t({ key: 'accounts.accountNotFoundForTransaction' }),
-    });
-    if (oppositeAccount.type !== ACCOUNT_TYPES.system) {
-      assertPreSeamManualRow({
-        account: oppositeAccount,
-        transaction: oppositeTx,
-        nextTime: time,
-        isOppositeLeg: true,
-      });
-    }
   }
 
   // Effective post-update amount of the destination leg. Falls back to the
@@ -747,7 +691,7 @@ const updateTransferTransaction = async (params: HelperFunctionsArgs) => {
     else destinationTransaction = updated;
   }
 
-  return { baseTx: baseTransaction, oppositeTx: destinationTransaction };
+  return { baseTx: baseTransaction, oppositeTx: destinationTransaction, isDestinationAccountChanged };
 };
 
 /**
@@ -945,6 +889,8 @@ export const updateTransaction = withTransaction(
       const baseTransaction = await makeBasicBaseTxUpdation(payload, prevData, ctx);
 
       let updatedTransactions: [Transactions.default, Transactions.default?] = [baseTransaction];
+      // Set when the row just became a payment on a loan: a new pair, or a pair moved to another account.
+      let newPaymentLegs: Awaited<ReturnType<typeof createOppositeTransaction>> | undefined;
 
       const helperFunctionsArgs: HelperFunctionsArgs = [payload, prevData, baseTransaction];
 
@@ -955,9 +901,11 @@ export const updateTransaction = withTransaction(
           await unlinkOppositeTransaction(helperFunctionsArgs);
         }
 
-        const { baseTx, oppositeTx } = await updateTransferTransaction(helperFunctionsArgs);
+        const { baseTx, oppositeTx, isDestinationAccountChanged } =
+          await updateTransferTransaction(helperFunctionsArgs);
 
         updatedTransactions = [baseTx, oppositeTx];
+        if (isDestinationAccountChanged && oppositeTx) newPaymentLegs = { baseTx, oppositeTx };
       } else if (isCreatingTransfer(payload, prevData)) {
         if (payload.destinationTransactionId) {
           const result = await linkTransactions({
@@ -980,6 +928,7 @@ export const updateTransaction = withTransaction(
             baseTransaction,
           ]);
           updatedTransactions = [baseTx, oppositeTx];
+          newPaymentLegs = { baseTx, oppositeTx };
         }
       } else if (isDiscardingTransfer(payload, prevData)) {
         const unlinkedBaseTx = await unlinkOppositeTransaction(helperFunctionsArgs);
@@ -1047,6 +996,9 @@ export const updateTransaction = withTransaction(
           }
         }
       }
+
+      // After the tag write above, which replaces the row's tag set.
+      if (newPaymentLegs) await applyLoanPaymentTags(newPaymentLegs);
 
       await matchEditedTransactionToSubscriptions({
         transaction: updatedTransactions[0],

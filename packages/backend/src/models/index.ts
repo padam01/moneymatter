@@ -47,11 +47,13 @@ import WatchlistAlertsModel from './investments/watchlist-alerts.model';
 import WatchlistItemsModel from './investments/watchlist-items.model';
 import WatchlistSectionsModel from './investments/watchlist-sections.model';
 import LoanDetailsModel from './loan-details.model';
+import LoanPaymentTagsModel from './loan-payment-tags.model';
 import NotificationsModel from './notifications.model';
 import PayeeAliasesModel from './payee-aliases.model';
 import PayeeIgnoredNamesModel from './payee-ignored-names.model';
 import PayeeTagsModel from './payee-tags.model';
 import PayeesModel from './payees.model';
+import PushSubscriptionsModel from './push-subscriptions.model';
 import RefundTransactionsModel from './refund-transactions.model';
 import ResourceSharesModel from './resource-shares.model';
 import ShareInvitationsModel from './share-invitations.model';
@@ -183,6 +185,7 @@ const models = [
   VentureEventLinksModel,
   VehiclesModel,
   LoanDetailsModel,
+  LoanPaymentTagsModel,
   TransactionAutomationsModel,
   TransactionAttachmentsModel,
   ImportBatchesModel,
@@ -210,6 +213,7 @@ const models = [
   ChatMessagesModel,
   ChatProposalsModel,
   ChatAttachmentsModel,
+  PushSubscriptionsModel,
 ];
 
 const sequelize = new Sequelize({

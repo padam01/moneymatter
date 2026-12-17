@@ -4,6 +4,7 @@ import {
   getPeriodsQuerySchema,
   markPeriodPaidBodySchema,
 } from '@controllers/subscriptions/shared-schemas';
+import { t } from '@i18n/index';
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { getPayeeNames } from '@services/payees/get-payee-names';
 import { getSubscriptionPayPreview } from '@services/subscriptions/get-pay-preview';
@@ -44,7 +45,7 @@ const READ_ONLY = makeExtra({ scopes: ['finance:read'], readOnly: true });
 const WRITE = makeExtra({ scopes: ['finance:read', 'finance:write'] });
 const WRITE_DELETE = makeExtra({ scopes: ['finance:read', 'finance:write', 'finance:delete'] });
 const NO_WRITE_SCOPE = makeExtra({ scopes: ['finance:read'] });
-const LOCKED = /currencies.baseCurrencyChangeInProgress/;
+const LOCKED = t({ key: 'currencies.baseCurrencyChangeInProgress' });
 
 const lockCheck = jest.mocked(isBaseCurrencyChangeLocked);
 const payeeNames = jest.mocked(getPayeeNames);
@@ -437,10 +438,9 @@ describe('revert_recurring_payment_period', () => {
     expect(tool.config.description).toMatch(/finance:delete/);
   });
 
-  it('states the real keep rule: a booked row on a bank-connected account is kept, a planned one is not', () => {
-    // revertPeriod deletes a booked row on a bank account only when it is hand-entered before the seam.
+  it('states the real keep rule: a bank-synced row is kept, a hand-entered one is deleted', () => {
     expect(tool.config.description).toMatch(
-      /neither is a booked \(non-planned\) one on a bank-connected account, unless it was hand-entered and dated before the bankSeamAt of its account/,
+      /neither is one the bank synced onto a bank-connected account\. Deleting a hand-entered one on a bank-connected account leaves the current balance with the bank/,
     );
   });
 

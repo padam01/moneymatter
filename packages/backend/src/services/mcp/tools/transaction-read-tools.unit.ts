@@ -1,5 +1,6 @@
 import { FEATURES, TRANSACTION_TRANSFER_NATURE, TRANSACTION_TYPES } from '@bt/shared/types';
 import { transactionFilterFields } from '@controllers/transactions.controller/transaction-filters';
+import { t } from '@i18n/index';
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { NotFoundError, ValidationError } from '@js/errors';
 import { getTransactionPortfolioLink } from '@services/investments/portfolios/transfers';
@@ -66,10 +67,11 @@ import { getTransactionsByIdTool } from './get-transactions-by-id';
 import { getTransactionsSummaryTool } from './get-transactions-summary';
 import { listTransactionAttachmentsTool } from './list-transaction-attachments';
 import { searchTransactionsTool } from './search-transactions';
+import { hasNarrowingFilter, parseTransactionFilters } from './transaction-filter-input';
 
 const WRITE = makeExtra({ scopes: ['finance:read', 'finance:write'] });
 const DELETE = makeExtra({ scopes: ['finance:read', 'finance:delete'], features: [FEATURES.attachments] });
-const LOCKED = /currencies.baseCurrencyChangeInProgress/;
+const LOCKED = t({ key: 'currencies.baseCurrencyChangeInProgress' });
 
 const lockCheck = jest.mocked(isBaseCurrencyChangeLocked);
 const searchService = jest.mocked(getTransactions);
@@ -409,9 +411,19 @@ describe('get_transactions_summary', () => {
       schema.safeParse({
         isPlanned: false,
         tagIds: ['blank'],
+        excludedCategoryIds: [ID_1],
         transferNatures: [TRANSACTION_TRANSFER_NATURE.common_transfer],
       }).success,
     ).toBe(true);
+  });
+
+  it('counts excludedCategoryIds as a narrowing filter', () => {
+    expect(hasNarrowingFilter({ filters: parseTransactionFilters({ filters: { excludedCategoryIds: [ID_1] } }) })).toBe(
+      true,
+    );
+    expect(hasNarrowingFilter({ filters: parseTransactionFilters({ filters: { excludedCategoryIds: [] } }) })).toBe(
+      false,
+    );
   });
 });
 
@@ -490,13 +502,11 @@ describe('confirm_planned_transaction', () => {
     expect(data[0]).toMatchObject({ id: ID_1, isPlanned: false, payee: { id: PAYEE_ID, name: 'Starbucks' } });
   });
 
-  it('passes the refusal on a bank-connected account through with its message', async () => {
+  it('passes a refusal of the service through with its message', async () => {
     byId.mockResolvedValue(planned({ time: new Date(Date.now() - HOUR) }));
-    updateService.mockRejectedValue(new ValidationError({ message: 'Bank plans are confirmed by sync' }));
+    updateService.mockRejectedValue(new ValidationError({ message: 'Plans are owner-only' }));
 
-    await expect(call({ tool, args: { transactionId: ID_1 }, extra: WRITE })).rejects.toThrow(
-      'Bank plans are confirmed by sync',
-    );
+    await expect(call({ tool, args: { transactionId: ID_1 }, extra: WRITE })).rejects.toThrow('Plans are owner-only');
   });
 
   it('refuses a transaction that is not planned, and one that does not exist', async () => {
@@ -530,9 +540,9 @@ describe('confirm_planned_transaction', () => {
     expect(updateService).not.toHaveBeenCalled();
   });
 
-  it('says in its description that bank plans are confirmed by sync and that a linked recurring payment period settles', () => {
-    expect(tool.config.description).toMatch(/bank/i);
-    expect(tool.config.description).toMatch(/sync/i);
+  it('says in its description that the bank keeps the balance of a confirmed bank plan and that a linked recurring payment period settles', () => {
+    expect(tool.config.description).toMatch(/bank-connected/i);
+    expect(tool.config.description).toMatch(/bank keeps the balance/i);
     expect(tool.config.description).toMatch(/recurring payment/i);
   });
 });

@@ -5,6 +5,7 @@ import {
   type GoalAccountHistory,
   type GoalInsights,
   type RecordId,
+  isDebtStyleAccount,
 } from '@bt/shared/types';
 import {
   type ConversionDecimals,
@@ -167,7 +168,7 @@ export const loadGoalInsights = async ({
   const [accounts, seriesByAccount, firstDates, rates] = await Promise.all([
     Accounts.findAll({
       where: { id: { [Op.in]: accountIds }, userId },
-      attributes: ['id', 'currencyCode', 'refCurrentBalance', 'refCreditLimit'],
+      attributes: ['id', 'type', 'currencyCode', 'refCurrentBalance', 'refCreditLimit'],
     }),
     getPerAccountBalanceHistory({
       userId,
@@ -253,7 +254,7 @@ export const loadGoalInsights = async ({
       account.id,
       {
         currentBalance: account.refCurrentBalance.toNumber(),
-        creditLimit: account.refCreditLimit.toNumber(),
+        creditLimit: isDebtStyleAccount({ accountType: account.type }) ? 0 : account.refCreditLimit.toNumber(),
         firstDataDate: firstDateByAccount.get(account.id) ?? null,
         monthEndBalances: monthEndBalancesOf(account.id),
       },

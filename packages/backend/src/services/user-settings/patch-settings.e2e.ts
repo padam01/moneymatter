@@ -228,11 +228,25 @@ describe('Patch user settings', () => {
       invitations: { enabled: false },
     });
 
+    await helpers.patchUserSettings({
+      raw: true,
+      patch: { notifications: { invitations: { browser: false }, unrealizedLoss: { browser: false } } },
+    });
+    const withBrowser = {
+      watchlistAlerts: { push: false, email: false },
+      invitations: { enabled: false, browser: false },
+      unrealizedLoss: { browser: false },
+    };
+    expect((await helpers.getUserSettings({ raw: true })).notifications).toEqual(withBrowser);
+
     for (const notifications of [
       { watchlistAlerts: { push: 'no' } },
       { invitations: { email: true } },
+      { invitations: { browser: 'no' } },
       { unrealizedLoss: { enabled: false } },
       { watchlistAlert: { push: false } },
+      { appUpdates: { browser: true } },
+      { push: { groups: { reminders: false } } },
     ]) {
       const rejected = await helpers.patchUserSettings({ patch: { notifications } });
       expect({ notifications, status: rejected.statusCode }).toEqual({
@@ -240,17 +254,31 @@ describe('Patch user settings', () => {
         status: ERROR_CODES.ValidationError,
       });
     }
+    expect((await helpers.getUserSettings({ raw: true })).notifications).toEqual(withBrowser);
   });
 
-  it('persists showPayeeLogos and rejects a non-boolean', async () => {
-    expect((await helpers.getUserSettings({ raw: true })).showPayeeLogos).toBeUndefined();
+  it('persists showPayeeLogos and forceIncludeScheduled and rejects a non-boolean', async () => {
+    const initial = await helpers.getUserSettings({ raw: true });
+    expect(initial.showPayeeLogos).toBeUndefined();
+    expect(initial.forceIncludeScheduled).toBeUndefined();
 
-    const patched = await helpers.patchUserSettings({ raw: true, patch: { showPayeeLogos: false } });
+    const patched = await helpers.patchUserSettings({
+      raw: true,
+      patch: { showPayeeLogos: false, forceIncludeScheduled: true },
+    });
     expect(patched.showPayeeLogos).toBe(false);
+    expect(patched.forceIncludeScheduled).toBe(true);
 
-    const rejected = await helpers.patchUserSettings({ patch: { showPayeeLogos: 'no' } });
-    expect(rejected.statusCode).toBe(ERROR_CODES.ValidationError);
-    expect((await helpers.getUserSettings({ raw: true })).showPayeeLogos).toBe(false);
+    for (const patch of [{ showPayeeLogos: 'no' }, { forceIncludeScheduled: 'yes' }]) {
+      const rejected = await helpers.patchUserSettings({ patch });
+      expect({ patch, status: rejected.statusCode }).toEqual({ patch, status: ERROR_CODES.ValidationError });
+    }
+    const stored = await helpers.getUserSettings({ raw: true });
+    expect(stored.showPayeeLogos).toBe(false);
+    expect(stored.forceIncludeScheduled).toBe(true);
+
+    const cleared = await helpers.patchUserSettings({ raw: true, patch: { forceIncludeScheduled: false } });
+    expect(cleared.forceIncludeScheduled).toBe(false);
   });
 
   it('persists colorTheme, merges partial patches, clears a custom dark accent with null', async () => {
