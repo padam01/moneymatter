@@ -10,12 +10,12 @@ import UiButton from '@/components/lib/ui/button/Button.vue';
 import { Input } from '@/components/lib/ui/input';
 import { Label } from '@/components/lib/ui/label';
 import { Switch } from '@/components/lib/ui/switch';
-import { useToast } from '@/composable/toast';
-import { invalidateInvestmentQueries } from '@/composable/data-queries/invalidate-investment-queries';
-import { getErrorMessage } from '@/js/errors';
+import { getErrorMessage } from '@/common/utils/error-message';
+import { invalidatePortfolioState } from '@/composable/data-queries/invalidate-portfolio-state';
 import type { IbkrSyncConnectionInfo, IbkrSyncSummary } from '@bt/shared/types';
 import { useQueryClient } from '@tanstack/vue-query';
 import { RefreshCwIcon, Trash2Icon } from '@lucide/vue';
+import { toast } from 'vue-sonner';
 import { ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 
@@ -30,7 +30,6 @@ const emit = defineEmits<{
 const isOpen = defineModel<boolean>('open', { default: false });
 
 const { t } = useI18n();
-const { toast } = useToast();
 const queryClient = useQueryClient();
 
 const isLoading = ref(false);
@@ -54,7 +53,7 @@ const loadConnection = async () => {
     flexToken.value = '';
     latestSummary.value = data?.lastSyncSummary ?? null;
   } catch (error) {
-    toast.error(getErrorMessage({ error }) || t('portfolioDetail.ibkrSync.loadFailed'));
+    toast.error(getErrorMessage(error, t('portfolioDetail.ibkrSync.loadFailed')));
   } finally {
     isLoading.value = false;
   }
@@ -89,7 +88,7 @@ const handleSave = async () => {
     flexToken.value = '';
     toast.success(t('portfolioDetail.ibkrSync.saved'));
   } catch (error) {
-    toast.error(getErrorMessage({ error }) || t('portfolioDetail.ibkrSync.saveFailed'));
+    toast.error(getErrorMessage(error, t('portfolioDetail.ibkrSync.saveFailed')));
   } finally {
     isSaving.value = false;
   }
@@ -106,7 +105,7 @@ const handleSyncNow = async () => {
     const result = await runIbkrSync({ portfolioId: props.portfolioId });
     connection.value = result.connection;
     latestSummary.value = result.summary;
-    await invalidateInvestmentQueries({ queryClient, portfolioId: props.portfolioId });
+    await invalidatePortfolioState({ queryClient });
     emit('synced');
     toast.success(
       t('portfolioDetail.ibkrSync.syncSuccess', {
@@ -116,7 +115,7 @@ const handleSyncNow = async () => {
       }),
     );
   } catch (error) {
-    toast.error(getErrorMessage({ error }) || t('portfolioDetail.ibkrSync.syncFailed'));
+    toast.error(getErrorMessage(error, t('portfolioDetail.ibkrSync.syncFailed')));
     await loadConnection();
   } finally {
     isSyncing.value = false;
@@ -134,7 +133,7 @@ const handleDisconnect = async () => {
     latestSummary.value = null;
     toast.success(t('portfolioDetail.ibkrSync.disconnected'));
   } catch (error) {
-    toast.error(getErrorMessage({ error }) || t('portfolioDetail.ibkrSync.disconnectFailed'));
+    toast.error(getErrorMessage(error, t('portfolioDetail.ibkrSync.disconnectFailed')));
   } finally {
     isDeleting.value = false;
   }
@@ -190,7 +189,7 @@ const handleDisconnect = async () => {
             {{ $t('portfolioDetail.ibkrSync.autoSyncHint') }}
           </span>
         </div>
-        <Switch id="ibkr-auto-sync" v-model:checked="autoSyncEnabled" />
+        <Switch id="ibkr-auto-sync" v-model="autoSyncEnabled" />
       </div>
 
       <div v-if="connection?.lastSyncAt" class="rounded-lg border p-3 text-xs">
