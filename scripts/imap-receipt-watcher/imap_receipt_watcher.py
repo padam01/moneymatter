@@ -39,6 +39,16 @@ ALLOWED_MIME_TYPES = {
     "image/webp",
 }
 MAX_FILE_BYTES = 10 * 1024 * 1024  # 10 MB (matches MoneyMatter backend)
+DEFAULT_MIN_IMAGE_BYTES = 25 * 1024  # 25 KB (skips email logos, icons, and signatures)
+
+
+def normalize_imap_password(host: str, password: str) -> str:
+    # Gmail App Passwords are strictly 16 letters; strip spaces/hyphens users sometimes paste.
+    if "gmail.com" in host.lower():
+        cleaned = re.sub(r"[\s-]+", "", password)
+        if len(cleaned) == 16 and cleaned.isalpha():
+            return cleaned
+    return password
 
 
 @dataclass
@@ -90,7 +100,7 @@ def load_accounts() -> list[ImapAccount]:
                 host=host,
                 port=default_port,
                 user=user,
-                password=password,
+                password=normalize_imap_password(host, password),
                 folder=default_folder,
                 starttls=default_starttls,
             )
@@ -123,7 +133,7 @@ def load_accounts() -> list[ImapAccount]:
                 host=host,
                 port=port,
                 user=user,
-                password=password,
+                password=normalize_imap_password(host, password),
                 folder=folder,
                 starttls=starttls,
             )
@@ -284,6 +294,8 @@ def scan_account(
     max_messages: int,
     keywords: list[str],
     allowed_senders: list[str],
+    min_image_bytes: int,
+    pdf_only: bool,
     auto_extract: bool,
     dry_run: bool,
     insecure_tls: bool,
@@ -334,6 +346,13 @@ def scan_account(
                     raw_filename = decode_mime_header(part.get_filename())
                     if not raw_filename:
                         continue
+                    disp = (part.get("Content-Disposition") or "").strip().lower()
+                    content_id = (part.get("Content-ID") or "").strip()
+                    # Skip inline email assets (logos, tracking pixels, signatures, SimplePay autoImage-*).
+                    if disp.startswith("inline") or (content_id and not disp.startswith("attachment")):
+                        continue
+                    if raw_filename.lower().startswith("autoimage-"):
+                        continue
                     ext = Path(raw_filename).suffix.lower()
                     ctype_hdr = (part.get_content_type() or "").lower()
                     if ext not in ALLOWED_EXTENSIONS and ctype_hdr not in ALLOWED_MIME_TYPES:
@@ -349,6 +368,10 @@ def scan_account(
                     detected_mime = detect_mime_from_bytes(payload)
                     if not detected_mime:
                         print(f"[account={account.label}] [skip] Unsupported magic bytes: {raw_filename}")
+                        continue
+                    if pdf_only and detected_mime != "application/pdf":
+                        continue
+                    if detected_mime != "application/pdf" and len(payload) < min_image_bytes:
                         continue
 
                     # Shared across accounts so forwarded copies of the same invoice are uploaded only once
@@ -422,6 +445,8 @@ def main() -> int:
         "számla,szamla,nyugta,blokk,e-nyugta,bizonylat,invoice,receipt,order confirmation,fizetés,rendelés",
     )
     allowed_senders = split_csv_env("FILTER_SENDERS", "")
+    min_image_bytes = int(os.environ.get("MIN_IMAGE_BYTES", str(DEFAULT_MIN_IMAGE_BYTES)))
+    pdf_only = parse_bool(os.environ.get("PDF_ONLY"), False)
     state_file = Path(os.environ.get("STATE_FILE", script_dir / "seen_receipts.json"))
 
     if not accounts:
@@ -454,6 +479,8 @@ def main() -> int:
                 max_messages=max_messages,
                 keywords=keywords,
                 allowed_senders=allowed_senders,
+                min_image_bytes=min_image_bytes,
+                pdf_only=pdf_only,
                 auto_extract=auto_extract,
                 dry_run=dry_run,
                 insecure_tls=insecure_tls,
