@@ -8,3 +8,4 @@ export * from './portfolio-activity';
 export * from './transactions-import';
 export * from './portfolio-value-history.model';
 export * from './portfolio-analytics';
+export * from './ibkr-sync';

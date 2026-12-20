@@ -1,5 +1,11 @@
 import { api } from '@/api/_api';
-import type { EntityLogoFields, EntityLogoWritePayload } from '@bt/shared/types';
+import type {
+  EntityLogoFields,
+  EntityLogoWritePayload,
+  IbkrSyncConnectionInfo,
+  IbkrSyncResult,
+  UpsertIbkrSyncConnectionPayload,
+} from '@bt/shared/types';
 import {
   PORTFOLIO_TYPE,
   type PortfolioActivityFilter,
@@ -286,3 +292,32 @@ export const getPortfolioValueHistory = async ({
   interval?: PortfolioValueHistoryInterval;
 }): Promise<PortfolioValueHistoryModel> =>
   api.get(`/investments/portfolios/${portfolioId}/value-history`, { from, interval });
+
+export const getIbkrSyncConnection = async ({
+  portfolioId,
+}: {
+  portfolioId: string;
+}): Promise<IbkrSyncConnectionInfo | null> => {
+  const result = await api.get(`/investments/portfolios/${portfolioId}/ibkr-sync`);
+  return result;
+};
+
+export const upsertIbkrSyncConnection = async ({
+  portfolioId,
+  payload,
+}: {
+  portfolioId: string;
+  payload: UpsertIbkrSyncConnectionPayload;
+}): Promise<IbkrSyncConnectionInfo> => {
+  const result = await api.put(`/investments/portfolios/${portfolioId}/ibkr-sync`, payload);
+  return result;
+};
+
+export const deleteIbkrSyncConnection = async ({ portfolioId }: { portfolioId: string }): Promise<void> => {
+  await api.delete(`/investments/portfolios/${portfolioId}/ibkr-sync`);
+};
+
+export const runIbkrSync = async ({ portfolioId }: { portfolioId: string }): Promise<IbkrSyncResult> => {
+  const result = await api.post(`/investments/portfolios/${portfolioId}/ibkr-sync/run`);
+  return result;
+};

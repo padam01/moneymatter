@@ -54,6 +54,10 @@
 
         <div v-if="portfolio" class="flex shrink-0 items-center gap-2">
           <div class="hidden items-center gap-2 @min-[512px]/portfolio-header:flex">
+            <UiButton variant="outline" size="sm" @click="isIbkrSyncOpen = true">
+              <RefreshCwIcon class="size-4" />
+              {{ $t('portfolioDetail.actions.ibkrSync') }}
+            </UiButton>
             <UiButton variant="outline" size="sm" @click="isTransferOpen = true">
               <ArrowRightLeftIcon class="size-4" />
               {{ $t('portfolioDetail.actions.transfer') }}
@@ -76,6 +80,10 @@
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" class="min-w-56">
               <template v-if="isCompactHeader">
+                <DropdownMenuItem @click="isIbkrSyncOpen = true">
+                  <RefreshCwIcon class="size-4" />
+                  {{ $t('portfolioDetail.actions.ibkrSync') }}
+                </DropdownMenuItem>
                 <DropdownMenuItem @click="isTransferOpen = true">
                   <ArrowRightLeftIcon class="size-4" />
                   {{ $t('portfolioDetail.actions.transfer') }}
@@ -93,6 +101,7 @@
             </DropdownMenuContent>
           </DropdownMenu>
 
+          <IbkrSyncDialog v-model:open="isIbkrSyncOpen" :portfolio-id="portfolio.id" @synced="refetch" />
           <PortfolioTransferDialog v-model:open="isTransferOpen" :portfolio="portfolio" context="portfolio" />
           <EditPortfolioDialog v-model:open="isEditOpen" :portfolio="portfolio" @updated="refetch" />
           <DeletePortfolioDialog v-model:open="isDeleteOpen" :portfolio-id="portfolio.id" @deleted="handleDeletion" />
@@ -212,6 +221,7 @@ import {
   ChevronLeftIcon,
   EllipsisIcon,
   PencilIcon,
+  RefreshCwIcon,
   Trash2Icon,
 } from '@lucide/vue';
 import { computed, nextTick, ref, useTemplateRef } from 'vue';
@@ -221,6 +231,7 @@ import { useRoute, useRouter } from 'vue-router';
 import PortfolioActivityTab from './components/activity/portfolio-activity-tab.vue';
 import PortfolioAnalyticsTab from './components/analytics/portfolio-analytics-tab.vue';
 import HoldingsSummary from './components/holdings-summary.vue';
+import IbkrSyncDialog from './components/ibkr-sync-dialog.vue';
 import PortfolioCashSection from './components/portfolio-cash-section.vue';
 import PortfolioHero from './components/portfolio-hero/portfolio-hero.vue';
 import PortfolioWatchlistTab from './components/watchlist/portfolio-watchlist-tab.vue';
@@ -243,6 +254,7 @@ const isNotFound = computed(() => isError.value && isResourceMissingError(error.
 const isDeleteOpen = ref(false);
 const isTransferOpen = ref(false);
 const isEditOpen = ref(false);
+const isIbkrSyncOpen = ref(false);
 
 // Matches the header's `@min-[512px]` query; the menu renders in a portal, outside that container.
 const COMPACT_HEADER_PX = 512;

@@ -6,6 +6,12 @@ import {
   extractController as importExtractController,
 } from '@controllers/investment-transactions-parser';
 import {
+  deleteIbkrSyncController,
+  getIbkrSyncController,
+  runIbkrSyncController,
+  upsertIbkrSyncController,
+} from '@controllers/investments/ibkr-sync.controller';
+import {
   createHoldingController,
   deleteHoldingController,
   getHoldingsController,
@@ -132,6 +138,11 @@ router.patch(
 router.delete('/portfolios/:id/transfers/:transferId', checkBaseCurrencyLock, deletePortfolioTransferController);
 
 router.put('/portfolios/:id', checkBaseCurrencyLock, updatePortfolioController);
+
+router.get('/portfolios/:id/ibkr-sync', getIbkrSyncController);
+router.put('/portfolios/:id/ibkr-sync', blockDemoUsers, checkBaseCurrencyLock, upsertIbkrSyncController);
+router.delete('/portfolios/:id/ibkr-sync', blockDemoUsers, checkBaseCurrencyLock, deleteIbkrSyncController);
+router.post('/portfolios/:id/ibkr-sync/run', blockDemoUsers, checkBaseCurrencyLock, runIbkrSyncController);
 
 router.delete('/portfolios/:id', blockDemoUsers, checkBaseCurrencyLock, deletePortfolioController);
 

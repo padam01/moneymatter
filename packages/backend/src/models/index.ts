@@ -38,6 +38,8 @@ import ImportBatchesModel from './import-batches.model';
 import HoldingsModel from './investments/holdings.model';
 import InvestmentTransactionModel from './investments/investment-transaction.model';
 import PortfolioBalancesModel from './investments/portfolio-balances.model';
+import PortfolioSyncConnectionsModel from './investments/portfolio-sync-connections.model';
+import PortfolioSyncEntriesModel from './investments/portfolio-sync-entries.model';
 import PortfolioTransfersModel from './investments/portfolio-transfers.model';
 import PortfoliosModel from './investments/portfolios.model';
 import SecuritiesModel from './investments/securities.model';
@@ -165,6 +167,8 @@ const models = [
   WatchlistItemsModel,
   WatchlistAlertsModel,
   PortfolioBalancesModel,
+  PortfolioSyncConnectionsModel,
+  PortfolioSyncEntriesModel,
   PortfolioTransfersModel,
   SubscriptionsModel,
   SubscriptionPeriodsModel,

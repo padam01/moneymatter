@@ -755,6 +755,16 @@ export const BACKUP_EXCLUDED: readonly BackupExcludedDef[] = [
     reason:
       "Device-bound push endpoints and keys tied to one browser profile and this instance's VAPID key; restored elsewhere they would push to dead or foreign devices.",
   },
+  {
+    model: models.PortfolioSyncConnections,
+    reason:
+      'Holds encrypted broker Flex Web Service tokens bound to this instance key; re-configured by the user after restore.',
+  },
+  {
+    model: models.PortfolioSyncEntries,
+    reason:
+      'Broker sync deduplication log tied to PortfolioSyncConnections; recreated when a broker sync connection is configured.',
+  },
 ];
 
 const unresolved = [...BACKUP_TABLES, ...REFERENCE_TABLES, ...BACKUP_EXCLUDED].filter((t) => !t.model);

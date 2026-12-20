@@ -39,7 +39,7 @@ const idsOf = ({ value }: { value: unknown }): string[] => {
  * the card in one read; one that has no name in either place shows its kind.
  */
 export const useCardLookups = ({ card }: { card: MaybeRefOrGetter<ChatProposalCard> }): CardLookups => {
-  const { accountsRecord, systemAccounts } = storeToRefs(useAccountsStore());
+  const { accountsRecord, accounts } = storeToRefs(useAccountsStore());
   const { categoriesMap, formattedCategories } = storeToRefs(useCategoriesStore());
   const { tagsMap } = storeToRefs(useTagsStore());
   const { baseCurrency, currencies } = storeToRefs(useCurrenciesStore());
@@ -81,7 +81,7 @@ export const useCardLookups = ({ card }: { card: MaybeRefOrGetter<ChatProposalCa
     account: ({ id }) => accountsRecord.value[id] ?? null,
     payee: ({ id }) => payees.value.get(id) ?? null,
     baseCurrencyCode: () => baseCurrency.value?.currencyCode ?? null,
-    accounts: () => systemAccounts.value,
+    accounts: () => accounts.value ?? [],
     categories: () => formattedCategories.value,
     currencyCodes: () => currencies.value.map((currency) => currency.currencyCode),
   };
