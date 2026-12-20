@@ -26,7 +26,7 @@ import type { Readable } from 'node:stream';
 import type { Transaction } from 'sequelize';
 
 import { normalizeOptionalBrand, normalizeProductText } from './normalize-text';
-import { normalizeQuantityAndUnit } from './normalize-units';
+import { normalizeReceiptItemQuantity } from './normalize-units';
 import { syncTransactionFromReceiptItems } from './sync-transaction-from-items.service';
 
 async function streamToBuffer({ stream }: { stream: Readable }): Promise<Buffer> {
@@ -127,10 +127,12 @@ export async function extractItemsFromAttachment({
 async function resolveOrCreateProduct({
   userId,
   item,
+  inferredDefaultUnit,
   transaction,
 }: {
   userId: number;
   item: SaveReceiptItemInput;
+  inferredDefaultUnit?: 'pcs' | 'kg' | 'l' | null;
   transaction: Transaction;
 }): Promise<RecordId | null> {
   let validCategoryId: RecordId | null = null;
@@ -143,11 +145,16 @@ async function resolveOrCreateProduct({
     if (ownedCategory) validCategoryId = ownedCategory.id;
   }
 
+  const preferredUnit = item.defaultUnit ?? inferredDefaultUnit ?? null;
+
   if (item.productId) {
     const existing = await Products.findOne({ where: { id: item.productId, userId }, transaction });
     if (existing) {
-      if (!existing.categoryId && validCategoryId) {
-        await existing.update({ categoryId: validCategoryId }, { transaction });
+      const updates: Partial<{ categoryId: RecordId | null; defaultUnit: string | null }> = {};
+      if (!existing.categoryId && validCategoryId) updates.categoryId = validCategoryId;
+      if (!existing.defaultUnit && preferredUnit) updates.defaultUnit = preferredUnit;
+      if (Object.keys(updates).length) {
+        await existing.update(updates, { transaction });
       }
       return existing.id;
     }
@@ -165,14 +172,19 @@ async function resolveOrCreateProduct({
       userId,
       name: candidateName,
       normalizedName,
-      defaultUnit: item.defaultUnit ?? null,
+      defaultUnit: preferredUnit,
       categoryId: validCategoryId,
     },
     transaction,
   });
 
-  if (!created && !product.categoryId && validCategoryId) {
-    await product.update({ categoryId: validCategoryId }, { transaction });
+  if (!created) {
+    const updates: Partial<{ categoryId: RecordId | null; defaultUnit: string | null }> = {};
+    if (!product.categoryId && validCategoryId) updates.categoryId = validCategoryId;
+    if (!product.defaultUnit && preferredUnit) updates.defaultUnit = preferredUnit;
+    if (Object.keys(updates).length) {
+      await product.update(updates, { transaction });
+    }
   }
 
   return product.id;
@@ -236,12 +248,25 @@ export async function saveTransactionReceiptItems({
 
     for (const [index, item] of items.entries()) {
       const rawName = item.rawName.trim();
-      const productId = await resolveOrCreateProduct({ userId, item, transaction: dbTransaction });
+      const hasExplicitPackage = Boolean(item.packageSize && item.packageUnit);
+      const computedNorm = normalizeReceiptItemQuantity({
+        quantity: item.quantity,
+        unit: item.unit,
+        packageSize: item.packageSize,
+        packageUnit: item.packageUnit,
+        rawName,
+      });
+      const productId = await resolveOrCreateProduct({
+        userId,
+        item,
+        inferredDefaultUnit: computedNorm.normalizedUnit,
+        transaction: dbTransaction,
+      });
       const { brand, normalizedBrand } = normalizeOptionalBrand({ brand: item.brand });
 
-      const normalizedQuantity =
-        item.normalizedQuantity ??
-        normalizeQuantityAndUnit({ quantity: item.quantity, unit: item.unit }).normalizedQuantity;
+      const normalizedQuantity = hasExplicitPackage
+        ? computedNorm.normalizedQuantity
+        : (item.normalizedQuantity ?? computedNorm.normalizedQuantity);
 
       const rawDiscount =
         item.discountAmount !== undefined && item.discountAmount !== null && item.discountAmount > 0

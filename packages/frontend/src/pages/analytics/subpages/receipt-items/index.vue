@@ -31,6 +31,8 @@ import {
   ArrowDownRightIcon,
   ArrowUpRightIcon,
   ChartLineIcon,
+  ChevronDownIcon,
+  ChevronUpIcon,
   CircleCheckIcon,
   FileSearchIcon,
   FileTextIcon,
@@ -41,11 +43,13 @@ import {
   PercentIcon,
   PlayIcon,
   ReceiptTextIcon,
+  SearchIcon,
   SparklesIcon,
   StoreIcon,
   TagIcon,
   TrendingDownIcon,
   TrendingUpIcon,
+  TriangleAlertIcon,
   WalletIcon,
 } from '@lucide/vue';
 import { useQuery, useQueryClient } from '@tanstack/vue-query';
@@ -53,6 +57,7 @@ import { endOfDay, format, startOfDay, subMonths } from 'date-fns';
 import { computed, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 
+import InflationTrendChart from './inflation-trend-chart.vue';
 import ReceiptItemsChart from './receipt-items-chart.vue';
 
 const { t } = useI18n();
@@ -70,9 +75,12 @@ onMounted(() => {
   }
 });
 
-type ActiveTab = 'chart' | 'products' | 'unprocessed';
-const activeTab = ref<ActiveTab>('chart');
+type ActiveTab = 'inflation' | 'chart' | 'products' | 'unprocessed';
+const activeTab = ref<ActiveTab>('inflation');
 const openTransactionModalRef = ref<InstanceType<typeof OpenTransactionModal> | null>(null);
+const showMoreFilters = ref(false);
+const overviewSearch = ref('');
+const inflationSort = ref<'change' | 'spent' | 'name'>('change');
 
 // Period & chart filters
 const selectedPeriod = ref<Period>({
@@ -179,6 +187,11 @@ const brandOptions = computed<ReceiptMultiSelectOption[]>(() =>
 
 const mainTabs = computed<PillTabItem[]>(() => [
   {
+    value: 'inflation',
+    label: t('analytics.receiptItems.tabs.inflation'),
+    icon: PercentIcon,
+  },
+  {
     value: 'chart',
     label: t('analytics.receiptItems.tabs.chart'),
     icon: ChartLineIcon,
@@ -194,6 +207,16 @@ const mainTabs = computed<PillTabItem[]>(() => [
     icon: FileSearchIcon,
   },
 ]);
+
+const activeMoreFiltersCount = computed(
+  () =>
+    (selectedCategoryIds.value.length ? 1 : 0) +
+    (selectedTagIds.value.length ? 1 : 0) +
+    (selectedBrands.value.length ? 1 : 0) +
+    (seriesBy.value !== 'store' ? 1 : 0) +
+    (granularity.value !== 'purchase' ? 1 : 0) +
+    (priceBasis.value !== 'paid' ? 1 : 0),
+);
 
 const metricTabs = computed<PillTabItem[]>(() => [
   { value: 'unitPrice', label: t('analytics.receiptItems.metrics.unitPrice') },
@@ -220,9 +243,56 @@ const analyticsParams = computed(() => ({
   granularity: granularity.value,
 }));
 
+const overviewParams = computed(() => ({
+  dateFrom: format(selectedPeriod.value.from, 'yyyy-MM-dd'),
+  dateTo: format(selectedPeriod.value.to, 'yyyy-MM-dd'),
+  metric: 'totalSpent' as ReceiptAnalyticsMetric,
+  priceBasis: 'paid' as ReceiptAnalyticsPriceBasis,
+  seriesBy: 'store' as ReceiptAnalyticsSeriesBy,
+  granularity: 'month' as ReceiptAnalyticsGranularity,
+}));
+
+const { data: overviewAnalytics, isLoading: isOverviewLoading } = useQuery({
+  queryKey: computed(() => ['receipt-analytics', 'overview', overviewParams.value]),
+  queryFn: () => loadReceiptItemsAnalytics(overviewParams.value),
+});
+
 const { data: analytics, isLoading: isAnalyticsLoading } = useQuery({
   queryKey: computed(() => ['receipt-analytics', analyticsParams.value]),
   queryFn: () => loadReceiptItemsAnalytics(analyticsParams.value),
+  enabled: computed(() => activeTab.value === 'chart'),
+});
+
+const cheapestOverallStore = computed(() => overviewAnalytics.value?.storeBasketComparison?.[0] ?? null);
+
+const biggestPriceJumpItem = computed(() => {
+  const items = overviewAnalytics.value?.inflation?.items ?? [];
+  if (!items.length) return null;
+  return [...items].toSorted((a, b) => b.changePercent - a.changePercent)[0] ?? null;
+});
+
+const filteredSharedProducts = computed(() => {
+  const rows = overviewAnalytics.value?.sharedProducts ?? [];
+  const q = overviewSearch.value.trim().toLowerCase();
+  if (!q) return rows;
+  return rows.filter(
+    (row) =>
+      row.productName.toLowerCase().includes(q) ||
+      row.stores.some((s) => s.storeName.toLowerCase().includes(q)),
+  );
+});
+
+const filteredInflationItems = computed(() => {
+  const rows = [...(overviewAnalytics.value?.inflation?.items ?? [])];
+  const q = overviewSearch.value.trim().toLowerCase();
+  const filtered = q ? rows.filter((item) => item.productName.toLowerCase().includes(q)) : rows;
+  if (inflationSort.value === 'name') {
+    return filtered.toSorted((a, b) => a.productName.localeCompare(b.productName));
+  }
+  if (inflationSort.value === 'spent') {
+    return filtered.toSorted((a, b) => b.totalSpent - a.totalSpent);
+  }
+  return filtered.toSorted((a, b) => Math.abs(b.changePercent) - Math.abs(a.changePercent));
 });
 
 const distinctStoreCount = computed(() => {
@@ -258,6 +328,7 @@ const toggleTagFilter = ({ tagId }: { tagId: string | null }) => {
 
 const selectProductFromInflation = ({ productId }: { productId: string }) => {
   selectedProductIds.value = [productId];
+  activeTab.value = 'chart';
 };
 
 const invalidateAll = async () => {
@@ -358,81 +429,562 @@ const handleProcessAll = async () => {
     <!-- Top navigation pills -->
     <PillTabs :model-value="activeTab" :items="mainTabs" @update:model-value="activeTab = $event as ActiveTab" />
 
-    <!-- TAB 1: CHART & FILTERS -->
-    <template v-if="activeTab === 'chart'">
+    <!-- TAB 1: INFLATION & STORES (zero-filter simple view) -->
+    <template v-if="activeTab === 'inflation'">
       <ReportControls v-model:period="selectedPeriod">
-        <Select v-model="seriesBy">
-          <SelectTrigger size="sm" class="w-auto min-w-[140px]">
-            <SelectValue :placeholder="$t('analytics.receiptItems.filters.seriesBy')" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="store">{{ $t('analytics.receiptItems.seriesBy.store') }}</SelectItem>
-            <SelectItem value="brand">{{ $t('analytics.receiptItems.seriesBy.brand') }}</SelectItem>
-            <SelectItem value="store_brand">{{ $t('analytics.receiptItems.seriesBy.storeBrand') }}</SelectItem>
-            <SelectItem value="total">{{ $t('analytics.receiptItems.seriesBy.total') }}</SelectItem>
-          </SelectContent>
-        </Select>
-
-        <Select v-model="granularity">
-          <SelectTrigger size="sm" class="w-auto min-w-[130px]">
-            <SelectValue :placeholder="$t('analytics.receiptItems.filters.granularity')" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="purchase">{{ $t('analytics.receiptItems.granularity.purchase') }}</SelectItem>
-            <SelectItem value="week">{{ $t('analytics.receiptItems.granularity.week') }}</SelectItem>
-            <SelectItem value="month">{{ $t('analytics.receiptItems.granularity.month') }}</SelectItem>
-          </SelectContent>
-        </Select>
+        <div class="relative w-full min-w-[200px] sm:w-64">
+          <SearchIcon class="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2" />
+          <input
+            v-model="overviewSearch"
+            type="text"
+            :placeholder="$t('analytics.receiptItems.overview.searchPlaceholder')"
+            class="border-input bg-input-background focus:border-ring focus:ring-ring/25 h-8 w-full rounded-md border pr-2.5 pl-8 text-xs focus:ring-[3px] focus:outline-hidden"
+          />
+        </div>
       </ReportControls>
 
-      <!-- Multi-select searchable entity filter bar -->
+      <template v-if="isOverviewLoading">
+        <div class="grid grid-cols-1 gap-3 @sm/receipt-items:grid-cols-2 @xl/receipt-items:grid-cols-4">
+          <div v-for="n in 4" :key="`ov-skel-${n}`" class="border-border bg-card rounded-xl border p-4">
+            <div class="bg-muted mb-2 h-3.5 w-24 animate-pulse rounded" />
+            <div class="bg-muted h-7 w-28 animate-pulse rounded" />
+          </div>
+        </div>
+        <div class="border-border bg-card rounded-xl border p-4">
+          <div class="bg-muted/50 h-56 w-full animate-pulse rounded-lg" />
+        </div>
+      </template>
+
+      <template v-else-if="overviewAnalytics">
+        <!-- Unit mismatch warning -->
+        <div
+          v-if="overviewAnalytics.unitWarnings?.length"
+          class="border-warning-text/30 bg-warning-text/10 flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 text-xs"
+        >
+          <div class="flex min-w-0 items-start gap-2.5">
+            <TriangleAlertIcon class="text-warning-text mt-0.5 size-4 shrink-0" />
+            <div class="space-y-0.5">
+              <div class="font-semibold">
+                {{
+                  $t('analytics.receiptItems.unitWarnings.title', {
+                    count: overviewAnalytics.unitWarnings.length,
+                  })
+                }}
+              </div>
+              <div class="text-muted-foreground">
+                {{
+                  overviewAnalytics.unitWarnings
+                    .slice(0, 4)
+                    .map((w) => `${w.productName} (${w.detectedUnits.join(' / ')})`)
+                    .join(', ')
+                }}
+                <span v-if="overviewAnalytics.unitWarnings.length > 4">
+                  +{{ overviewAnalytics.unitWarnings.length - 4 }}
+                </span>
+              </div>
+            </div>
+          </div>
+          <Button type="button" variant="outline" size="sm" @click="activeTab = 'products'">
+            {{ $t('analytics.receiptItems.unitWarnings.fixButton') }}
+          </Button>
+        </div>
+
+        <!-- 4 crisp KPI cards -->
+        <div class="grid grid-cols-1 gap-3 @sm/receipt-items:grid-cols-2 @xl/receipt-items:grid-cols-4">
+          <div class="border-border bg-card shadow-card rounded-xl border p-4 dark:shadow-none">
+            <div class="text-muted-foreground flex items-center justify-between text-xs font-medium">
+              <span>{{ $t('analytics.receiptItems.summary.personalInflation') }}</span>
+              <PercentIcon class="text-muted-foreground size-4" />
+            </div>
+            <div
+              class="mt-1.5 text-xl font-bold tabular-nums @xl/receipt-items:text-2xl"
+              :class="
+                overviewAnalytics.inflation
+                  ? overviewAnalytics.inflation.basketChangePercent > 0
+                    ? 'text-app-expense-color'
+                    : overviewAnalytics.inflation.basketChangePercent < 0
+                      ? 'text-app-income-color'
+                      : ''
+                  : ''
+              "
+            >
+              {{
+                overviewAnalytics.inflation
+                  ? `${overviewAnalytics.inflation.basketChangePercent > 0 ? '+' : ''}${overviewAnalytics.inflation.basketChangePercent}%`
+                  : '–'
+              }}
+            </div>
+            <div class="text-muted-foreground mt-1 text-xs tabular-nums">
+              {{
+                overviewAnalytics.inflation
+                  ? $t('analytics.receiptItems.summary.trackedProducts', {
+                      count: overviewAnalytics.inflation.trackedProductCount,
+                    })
+                  : $t('analytics.receiptItems.summary.notEnoughRepeatPurchases')
+              }}
+            </div>
+          </div>
+
+          <div class="border-border bg-card shadow-card rounded-xl border p-4 dark:shadow-none">
+            <div class="text-muted-foreground flex items-center justify-between text-xs font-medium">
+              <span>{{ $t('analytics.receiptItems.overview.cheapestStore') }}</span>
+              <StoreIcon class="text-muted-foreground size-4" />
+            </div>
+            <div class="mt-1.5 truncate text-xl font-bold @xl/receipt-items:text-2xl">
+              {{ cheapestOverallStore ? cheapestOverallStore.storeName : '–' }}
+            </div>
+            <div class="text-muted-foreground mt-1 text-xs tabular-nums">
+              {{
+                cheapestOverallStore
+                  ? $t('analytics.receiptItems.overview.cheapestStoreMeta', {
+                      wins: cheapestOverallStore.cheapestWinsCount,
+                      shared: cheapestOverallStore.sharedProductCount,
+                    })
+                  : $t('analytics.receiptItems.overview.needTwoStores')
+              }}
+            </div>
+          </div>
+
+          <button
+            type="button"
+            class="border-border bg-card shadow-card hover:bg-muted/30 rounded-xl border p-4 text-left transition-colors disabled:cursor-default disabled:hover:bg-card dark:shadow-none"
+            :disabled="!biggestPriceJumpItem"
+            @click="biggestPriceJumpItem && selectProductFromInflation({ productId: biggestPriceJumpItem.productId })"
+          >
+            <div class="text-muted-foreground flex items-center justify-between text-xs font-medium">
+              <span>{{ $t('analytics.receiptItems.overview.biggestJump') }}</span>
+              <TrendingUpIcon class="text-app-expense-color size-4" />
+            </div>
+            <div class="mt-1.5 truncate text-lg font-bold @xl/receipt-items:text-xl">
+              {{ biggestPriceJumpItem ? biggestPriceJumpItem.productName : '–' }}
+            </div>
+            <div
+              v-if="biggestPriceJumpItem"
+              class="mt-1 text-xs font-semibold tabular-nums"
+              :class="biggestPriceJumpItem.changePercent > 0 ? 'text-app-expense-color' : 'text-app-income-color'"
+            >
+              {{ `${biggestPriceJumpItem.changePercent > 0 ? '+' : ''}${biggestPriceJumpItem.changePercent}%` }}
+              <span class="text-muted-foreground ml-1 font-normal">
+                ({{ biggestPriceJumpItem.firstDate }} → {{ biggestPriceJumpItem.latestDate }})
+              </span>
+            </div>
+          </button>
+
+          <div class="border-border bg-card shadow-card rounded-xl border p-4 dark:shadow-none">
+            <div class="text-muted-foreground flex items-center justify-between text-xs font-medium">
+              <span>{{
+                overviewAnalytics.summary.totalDiscountSaved > 0
+                  ? $t('analytics.receiptItems.overview.discountsSaved')
+                  : $t('analytics.receiptItems.summary.totalSpent', { count: overviewAnalytics.summary.itemCount })
+              }}</span>
+              <WalletIcon class="text-muted-foreground size-4" />
+            </div>
+            <div class="mt-1.5 text-xl font-bold tabular-nums @xl/receipt-items:text-2xl">
+              {{
+                formatMoney({
+                  value:
+                    overviewAnalytics.summary.totalDiscountSaved > 0
+                      ? overviewAnalytics.summary.totalDiscountSaved
+                      : overviewAnalytics.summary.totalSpent,
+                  currencyCode: overviewAnalytics.summary.currencyCode,
+                })
+              }}
+            </div>
+            <div class="text-muted-foreground mt-1 text-xs tabular-nums">
+              {{
+                $t('analytics.receiptItems.summary.totalSpent', { count: overviewAnalytics.summary.itemCount })
+              }}:
+              {{
+                formatMoney({
+                  value: overviewAnalytics.summary.totalSpent,
+                  currencyCode: overviewAnalytics.summary.currencyCode,
+                })
+              }}
+            </div>
+          </div>
+        </div>
+
+        <!-- Monthly personal inflation index curve -->
+        <div class="border-border bg-card shadow-card grid gap-3 rounded-xl border p-4 dark:shadow-none">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 class="flex items-center gap-2 text-sm font-semibold">
+                <PercentIcon class="text-muted-foreground size-4" />
+                {{ $t('analytics.receiptItems.inflation.monthlyCurveTitle') }}
+              </h3>
+              <p class="text-muted-foreground text-xs">
+                {{ $t('analytics.receiptItems.inflation.monthlyCurveSubtitle') }}
+              </p>
+            </div>
+            <StatusBadge
+              v-if="overviewAnalytics.inflation"
+              :variant="
+                overviewAnalytics.inflation.basketChangePercent > 0.5
+                  ? 'destructive'
+                  : overviewAnalytics.inflation.basketChangePercent < -0.5
+                    ? 'success'
+                    : 'neutral'
+              "
+            >
+              {{
+                `${overviewAnalytics.inflation.basketChangePercent > 0 ? '+' : ''}${overviewAnalytics.inflation.basketChangePercent}%`
+              }}
+            </StatusBadge>
+          </div>
+
+          <InflationTrendChart
+            v-if="overviewAnalytics.inflation?.monthlyIndex && overviewAnalytics.inflation.monthlyIndex.length >= 2"
+            :points="overviewAnalytics.inflation.monthlyIndex"
+          />
+          <p v-else class="text-muted-foreground py-8 text-center text-xs">
+            {{ $t('analytics.receiptItems.inflation.needTwoMonths') }}
+          </p>
+        </div>
+
+        <!-- Overall Store Basket Comparison -->
+        <div class="border-border bg-card shadow-card grid gap-3 rounded-xl border p-4 dark:shadow-none">
+          <div>
+            <h3 class="flex items-center gap-2 text-sm font-semibold">
+              <StoreIcon class="text-muted-foreground size-4" />
+              {{ $t('analytics.receiptItems.overview.storeBasketTitle') }}
+            </h3>
+            <p class="text-muted-foreground text-xs">
+              {{ $t('analytics.receiptItems.overview.storeBasketSubtitle') }}
+            </p>
+          </div>
+
+          <div v-if="overviewAnalytics.storeBasketComparison?.length" class="overflow-x-auto">
+            <table class="w-full text-left text-xs">
+              <thead>
+                <tr class="border-border text-muted-foreground border-b">
+                  <th class="pr-3 pb-2 font-medium">{{ $t('analytics.receiptItems.storeComparison.store') }}</th>
+                  <th class="px-3 pb-2 text-right font-medium">{{ $t('analytics.receiptItems.overview.sharedItems') }}</th>
+                  <th class="px-3 pb-2 text-right font-medium">{{ $t('analytics.receiptItems.overview.wins') }}</th>
+                  <th class="px-3 pb-2 text-right font-medium">{{ $t('analytics.receiptItems.overview.basketIndex') }}</th>
+                  <th class="px-3 pb-2 text-right font-medium">{{ $t('analytics.receiptItems.overview.sharedSpent') }}</th>
+                  <th class="pb-2 pl-3 text-right font-medium">{{ $t('analytics.receiptItems.storeComparison.diff') }}</th>
+                </tr>
+              </thead>
+              <tbody class="divide-border/60 divide-y tabular-nums">
+                <tr
+                  v-for="(row, idx) in overviewAnalytics.storeBasketComparison"
+                  :key="row.payeeId ?? row.storeName"
+                >
+                  <td class="py-2.5 pr-3 font-medium">
+                    <div class="flex items-center gap-2">
+                      <span>{{ row.storeName }}</span>
+                      <StatusBadge v-if="idx === 0" variant="success">
+                        {{ $t('analytics.receiptItems.storeComparison.cheapest') }}
+                      </StatusBadge>
+                    </div>
+                  </td>
+                  <td class="px-3 py-2.5 text-right">{{ row.sharedProductCount }}</td>
+                  <td class="px-3 py-2.5 text-right">{{ row.cheapestWinsCount }}</td>
+                  <td class="px-3 py-2.5 text-right font-semibold">{{ row.basketIndex.toFixed(1) }}</td>
+                  <td class="px-3 py-2.5 text-right">
+                    {{ formatMoney({ value: row.totalSharedSpent, currencyCode: overviewAnalytics.summary.currencyCode }) }}
+                  </td>
+                  <td class="py-2.5 pl-3 text-right">
+                    <StatusBadge :variant="row.avgDiffVsCheapestPercent <= 0.5 ? 'success' : 'warning'">
+                      {{
+                        row.avgDiffVsCheapestPercent <= 0
+                          ? `${row.avgDiffVsCheapestPercent}%`
+                          : `+${row.avgDiffVsCheapestPercent}%`
+                      }}
+                    </StatusBadge>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p v-else class="text-muted-foreground py-6 text-center text-xs">
+            {{ $t('analytics.receiptItems.overview.needTwoStores') }}
+          </p>
+        </div>
+
+        <!-- Shared Products Matrix (across 2+ stores) -->
+        <div
+          v-if="filteredSharedProducts.length"
+          class="border-border bg-card shadow-card grid gap-3 rounded-xl border p-4 dark:shadow-none"
+        >
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 class="text-sm font-semibold">
+                {{ $t('analytics.receiptItems.overview.sharedMatrixTitle') }}
+              </h3>
+              <p class="text-muted-foreground text-xs">
+                {{ $t('analytics.receiptItems.overview.sharedMatrixSubtitle', { count: filteredSharedProducts.length }) }}
+              </p>
+            </div>
+          </div>
+
+          <div class="divide-border/60 divide-y">
+            <button
+              v-for="item in filteredSharedProducts"
+              :key="item.productId"
+              type="button"
+              class="hover:bg-muted/40 flex w-full flex-col gap-2 rounded-lg px-2 py-2.5 text-left transition-colors sm:flex-row sm:items-center sm:justify-between"
+              @click="selectProductFromInflation({ productId: item.productId })"
+            >
+              <div class="min-w-0">
+                <div class="flex items-center gap-2">
+                  <span class="truncate text-sm font-medium">{{ item.productName }}</span>
+                  <StatusBadge v-if="item.unitLabel" variant="neutral">{{ item.unitLabel }}</StatusBadge>
+                  <StatusBadge v-if="item.spreadPercent >= 10" variant="warning">
+                    ±{{ item.spreadPercent }}%
+                  </StatusBadge>
+                </div>
+                <div class="mt-1 flex flex-wrap gap-1.5">
+                  <span
+                    v-for="s in item.stores"
+                    :key="s.payeeId ?? s.storeName"
+                    :class="[
+                      'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] tabular-nums',
+                      s.isCheapest
+                        ? 'border-app-income-color/40 bg-app-income-color/10 text-app-income-color font-semibold'
+                        : 'border-border bg-muted/40 text-muted-foreground',
+                    ]"
+                  >
+                    <span>{{ s.storeName }}:</span>
+                    <span>
+                      {{
+                        formatUnitPrice({
+                          value: s.avgUnitPrice,
+                          currencyCode: overviewAnalytics.summary.currencyCode,
+                          unitLabel: item.unitLabel,
+                        })
+                      }}
+                    </span>
+                    <span v-if="!s.isCheapest && s.diffFromCheapestPercent > 0" class="opacity-75">
+                      (+{{ s.diffFromCheapestPercent }}%)
+                    </span>
+                  </span>
+                </div>
+              </div>
+              <div class="text-muted-foreground shrink-0 text-[11px] tabular-nums sm:text-right">
+                {{ formatMoney({ value: item.totalSpent, currencyCode: overviewAnalytics.summary.currencyCode }) }}
+              </div>
+            </button>
+          </div>
+        </div>
+
+        <!-- Full Personal Inflation Product Table -->
+        <div
+          v-if="overviewAnalytics.inflation && filteredInflationItems.length"
+          class="border-border bg-card shadow-card grid gap-3 rounded-xl border p-4 dark:shadow-none"
+        >
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 class="text-sm font-semibold">
+                {{ $t('analytics.receiptItems.inflation.title') }}
+              </h3>
+              <p class="text-muted-foreground text-xs tabular-nums">
+                {{
+                  $t('analytics.receiptItems.inflation.summaryLine', {
+                    increased: overviewAnalytics.inflation.increasedCount,
+                    decreased: overviewAnalytics.inflation.decreasedCount,
+                    unchanged: overviewAnalytics.inflation.unchangedCount,
+                  })
+                }}
+              </p>
+            </div>
+            <div class="flex items-center gap-1">
+              <Button
+                type="button"
+                size="sm"
+                :variant="inflationSort === 'change' ? 'secondary' : 'ghost'"
+                @click="inflationSort = 'change'"
+              >
+                {{ $t('analytics.receiptItems.inflation.sortChange') }}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                :variant="inflationSort === 'spent' ? 'secondary' : 'ghost'"
+                @click="inflationSort = 'spent'"
+              >
+                {{ $t('analytics.receiptItems.inflation.sortSpent') }}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                :variant="inflationSort === 'name' ? 'secondary' : 'ghost'"
+                @click="inflationSort = 'name'"
+              >
+                {{ $t('analytics.receiptItems.inflation.sortName') }}
+              </Button>
+            </div>
+          </div>
+
+          <div class="overflow-x-auto">
+            <table class="w-full text-left text-xs">
+              <thead>
+                <tr class="border-border text-muted-foreground border-b">
+                  <th class="pr-3 pb-2 font-medium">{{ $t('analytics.receiptItems.filters.product') }}</th>
+                  <th class="px-3 pb-2 text-right font-medium">{{ $t('analytics.receiptItems.inflation.firstAvg') }}</th>
+                  <th class="px-3 pb-2 text-right font-medium">{{ $t('analytics.receiptItems.inflation.latestAvg') }}</th>
+                  <th class="px-3 pb-2 text-right font-medium">{{ $t('analytics.receiptItems.inflation.spent') }}</th>
+                  <th class="pb-2 pl-3 text-right font-medium">{{ $t('analytics.receiptItems.inflation.change') }}</th>
+                </tr>
+              </thead>
+              <tbody class="divide-border/60 divide-y tabular-nums">
+                <tr
+                  v-for="item in filteredInflationItems"
+                  :key="item.productId"
+                  class="hover:bg-muted/40 cursor-pointer transition-colors"
+                  @click="selectProductFromInflation({ productId: item.productId })"
+                >
+                  <td class="py-2.5 pr-3 font-medium">
+                    <div class="flex items-center gap-1.5">
+                      <span>{{ item.productName }}</span>
+                      <span class="text-muted-foreground text-[11px]">({{ item.purchaseCount }})</span>
+                    </div>
+                  </td>
+                  <td class="px-3 py-2.5 text-right">
+                    <div>
+                      {{
+                        formatUnitPrice({
+                          value: item.firstPrice,
+                          currencyCode: overviewAnalytics.summary.currencyCode,
+                          unitLabel: item.unitLabel,
+                        })
+                      }}
+                    </div>
+                    <div class="text-muted-foreground text-[10px]">{{ item.firstDate }}</div>
+                  </td>
+                  <td class="px-3 py-2.5 text-right font-medium">
+                    <div>
+                      {{
+                        formatUnitPrice({
+                          value: item.latestPrice,
+                          currencyCode: overviewAnalytics.summary.currencyCode,
+                          unitLabel: item.unitLabel,
+                        })
+                      }}
+                    </div>
+                    <div class="text-muted-foreground text-[10px]">{{ item.latestDate }}</div>
+                  </td>
+                  <td class="px-3 py-2.5 text-right">
+                    {{ formatMoney({ value: item.totalSpent, currencyCode: overviewAnalytics.summary.currencyCode }) }}
+                  </td>
+                  <td class="py-2.5 pl-3 text-right">
+                    <StatusBadge
+                      :variant="
+                        item.changePercent > 0.5 ? 'destructive' : item.changePercent < -0.5 ? 'success' : 'neutral'
+                      "
+                    >
+                      {{ `${item.changePercent > 0 ? '+' : ''}${item.changePercent}%` }}
+                    </StatusBadge>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </template>
+    </template>
+
+    <!-- TAB 2: CHART & FILTERS (simplified default view with collapsible More filters) -->
+    <template v-else-if="activeTab === 'chart'">
+      <ReportControls v-model:period="selectedPeriod">
+        <Button type="button" variant="outline" size="sm" @click="showMoreFilters = !showMoreFilters">
+          <span>{{ $t('analytics.receiptItems.filters.moreFilters') }}</span>
+          <StatusBadge v-if="activeMoreFiltersCount > 0" variant="info" class="ml-1.5">
+            {{ activeMoreFiltersCount }}
+          </StatusBadge>
+          <ChevronUpIcon v-if="showMoreFilters" class="ml-1.5 size-3.5" />
+          <ChevronDownIcon v-else class="ml-1.5 size-3.5" />
+        </Button>
+      </ReportControls>
+
+      <!-- Clean default filter row: Product + Store only -->
       <div
-        class="border-border bg-card shadow-card grid grid-cols-1 gap-3 rounded-xl border p-3.5 @sm/receipt-items:grid-cols-2 @xl/receipt-items:grid-cols-5 dark:shadow-none"
+        class="border-border bg-card shadow-card grid gap-3 rounded-xl border p-3.5 dark:shadow-none"
       >
-        <ReceiptMultiSelect
-          v-model="selectedProductIds"
-          :field-label="$t('analytics.receiptItems.filters.product')"
-          :all-label="$t('analytics.receiptItems.filters.allProducts')"
-          :search-placeholder="$t('analytics.receiptItems.filters.searchProducts')"
-          :empty-label="$t('analytics.receiptItems.filters.noMatches')"
-          :options="productOptions"
-        />
+        <div class="grid grid-cols-1 gap-3 @sm/receipt-items:grid-cols-2">
+          <ReceiptMultiSelect
+            v-model="selectedProductIds"
+            :field-label="$t('analytics.receiptItems.filters.product')"
+            :all-label="$t('analytics.receiptItems.filters.allProducts')"
+            :search-placeholder="$t('analytics.receiptItems.filters.searchProducts')"
+            :empty-label="$t('analytics.receiptItems.filters.noMatches')"
+            :options="productOptions"
+          />
 
-        <ReceiptMultiSelect
-          v-model="selectedCategoryIds"
-          :field-label="$t('analytics.receiptItems.filters.category')"
-          :all-label="$t('analytics.receiptItems.filters.allCategories')"
-          :search-placeholder="$t('analytics.receiptItems.filters.searchCategories')"
-          :empty-label="$t('analytics.receiptItems.filters.noMatches')"
-          :options="categoryOptions"
-        />
+          <ReceiptMultiSelect
+            v-model="selectedPayeeIds"
+            :field-label="$t('analytics.receiptItems.filters.store')"
+            :all-label="$t('analytics.receiptItems.filters.allStores')"
+            :search-placeholder="$t('analytics.receiptItems.filters.searchStores')"
+            :empty-label="$t('analytics.receiptItems.filters.noMatches')"
+            :options="storeOptions"
+          />
+        </div>
 
-        <ReceiptMultiSelect
-          v-model="selectedTagIds"
-          :field-label="$t('analytics.receiptItems.filters.tag')"
-          :all-label="$t('analytics.receiptItems.filters.allTags')"
-          :search-placeholder="$t('analytics.receiptItems.filters.searchTags')"
-          :empty-label="$t('analytics.receiptItems.filters.noMatches')"
-          :options="tagOptions"
-        />
+        <div
+          v-if="showMoreFilters"
+          class="border-border/60 grid grid-cols-1 gap-3 border-t pt-3 @sm/receipt-items:grid-cols-2 @xl/receipt-items:grid-cols-5"
+        >
+          <ReceiptMultiSelect
+            v-model="selectedCategoryIds"
+            :field-label="$t('analytics.receiptItems.filters.category')"
+            :all-label="$t('analytics.receiptItems.filters.allCategories')"
+            :search-placeholder="$t('analytics.receiptItems.filters.searchCategories')"
+            :empty-label="$t('analytics.receiptItems.filters.noMatches')"
+            :options="categoryOptions"
+          />
 
-        <ReceiptMultiSelect
-          v-model="selectedPayeeIds"
-          :field-label="$t('analytics.receiptItems.filters.store')"
-          :all-label="$t('analytics.receiptItems.filters.allStores')"
-          :search-placeholder="$t('analytics.receiptItems.filters.searchStores')"
-          :empty-label="$t('analytics.receiptItems.filters.noMatches')"
-          :options="storeOptions"
-        />
+          <ReceiptMultiSelect
+            v-model="selectedTagIds"
+            :field-label="$t('analytics.receiptItems.filters.tag')"
+            :all-label="$t('analytics.receiptItems.filters.allTags')"
+            :search-placeholder="$t('analytics.receiptItems.filters.searchTags')"
+            :empty-label="$t('analytics.receiptItems.filters.noMatches')"
+            :options="tagOptions"
+          />
 
-        <ReceiptMultiSelect
-          v-model="selectedBrands"
-          :field-label="$t('analytics.receiptItems.filters.brand')"
-          :all-label="$t('analytics.receiptItems.filters.allBrands')"
-          :search-placeholder="$t('analytics.receiptItems.filters.searchBrands')"
-          :empty-label="$t('analytics.receiptItems.filters.noMatches')"
-          :options="brandOptions"
-        />
+          <ReceiptMultiSelect
+            v-model="selectedBrands"
+            :field-label="$t('analytics.receiptItems.filters.brand')"
+            :all-label="$t('analytics.receiptItems.filters.allBrands')"
+            :search-placeholder="$t('analytics.receiptItems.filters.searchBrands')"
+            :empty-label="$t('analytics.receiptItems.filters.noMatches')"
+            :options="brandOptions"
+          />
+
+          <div class="grid gap-1">
+            <span class="text-muted-foreground text-xs font-medium">
+              {{ $t('analytics.receiptItems.filters.seriesBy') }}
+            </span>
+            <Select v-model="seriesBy">
+              <SelectTrigger size="sm" class="w-full">
+                <SelectValue :placeholder="$t('analytics.receiptItems.filters.seriesBy')" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="store">{{ $t('analytics.receiptItems.seriesBy.store') }}</SelectItem>
+                <SelectItem value="brand">{{ $t('analytics.receiptItems.seriesBy.brand') }}</SelectItem>
+                <SelectItem value="store_brand">{{ $t('analytics.receiptItems.seriesBy.storeBrand') }}</SelectItem>
+                <SelectItem value="total">{{ $t('analytics.receiptItems.seriesBy.total') }}</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div class="grid gap-1">
+            <span class="text-muted-foreground text-xs font-medium">
+              {{ $t('analytics.receiptItems.filters.granularity') }}
+            </span>
+            <Select v-model="granularity">
+              <SelectTrigger size="sm" class="w-full">
+                <SelectValue :placeholder="$t('analytics.receiptItems.filters.granularity')" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="purchase">{{ $t('analytics.receiptItems.granularity.purchase') }}</SelectItem>
+                <SelectItem value="week">{{ $t('analytics.receiptItems.granularity.week') }}</SelectItem>
+                <SelectItem value="month">{{ $t('analytics.receiptItems.granularity.month') }}</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+        </div>
       </div>
 
       <!-- Loading skeletons -->
@@ -671,12 +1223,22 @@ const handleProcessAll = async () => {
               :items="metricTabs"
               @update:model-value="metric = $event as ReceiptAnalyticsMetric"
             />
-            <PillTabs
-              size="sm"
-              :model-value="priceBasis"
-              :items="priceBasisTabs"
-              @update:model-value="priceBasis = $event as ReceiptAnalyticsPriceBasis"
-            />
+            <div class="flex flex-wrap items-center gap-2">
+              <StatusBadge v-if="analytics?.summary.excludedFromUnitPriceCount" variant="warning">
+                {{
+                  $t('analytics.receiptItems.unitWarnings.excludedBadge', {
+                    count: analytics.summary.excludedFromUnitPriceCount,
+                  })
+                }}
+              </StatusBadge>
+              <PillTabs
+                v-if="showMoreFilters || priceBasis !== 'paid'"
+                size="sm"
+                :model-value="priceBasis"
+                :items="priceBasisTabs"
+                @update:model-value="priceBasis = $event as ReceiptAnalyticsPriceBasis"
+              />
+            </div>
           </div>
 
           <div

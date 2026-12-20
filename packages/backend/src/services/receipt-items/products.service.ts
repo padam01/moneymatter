@@ -23,6 +23,7 @@ import Transactions from '@models/transactions.model';
 import { Op, col, fn } from 'sequelize';
 
 import { normalizeOptionalBrand, normalizeProductText } from './normalize-text';
+import { normalizeReceiptItemQuantity } from './normalize-units';
 
 const toIso = ({ value }: { value: unknown }): string => (value instanceof Date ? value.toISOString() : String(value));
 
@@ -168,6 +169,26 @@ export async function updateProduct({
   await connection.sequelize.transaction(async (transaction) => {
     if (Object.keys(updates).length) {
       await product.update(updates, { transaction });
+    }
+    if (updates.defaultUnit) {
+      const existingItems = await ReceiptItems.findAll({
+        where: { userId, productId },
+        transaction,
+      });
+      for (const existingItem of existingItems) {
+        const computed = normalizeReceiptItemQuantity({
+          quantity: existingItem.quantity,
+          unit: existingItem.unit,
+          rawName: existingItem.rawName,
+        });
+        if (
+          computed.normalizedUnit === updates.defaultUnit &&
+          computed.normalizedQuantity !== null &&
+          computed.normalizedQuantity !== existingItem.normalizedQuantity
+        ) {
+          await existingItem.update({ normalizedQuantity: computed.normalizedQuantity }, { transaction });
+        }
+      }
     }
     if (validatedTagIds !== undefined) {
       await ProductTags.destroy({ where: { productId }, transaction });

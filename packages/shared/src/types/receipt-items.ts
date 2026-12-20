@@ -90,6 +90,8 @@ export interface SaveReceiptItemInput {
   brand?: string | null;
   quantity: number;
   unit?: string | null;
+  packageSize?: number | null;
+  packageUnit?: string | null;
   normalizedQuantity?: number | null;
   unitPrice: number;
   totalPrice: number;
@@ -168,6 +170,8 @@ export interface ReceiptAnalyticsSummary {
   maxUnitPrice: { value: number; date: string; storeName: string | null; brand: string | null } | null;
   priceChangePercent: number | null;
   totalDiscountSaved: number;
+  mixedUnitCount?: number;
+  excludedFromUnitPriceCount?: number;
 }
 
 export interface ReceiptStoreComparisonRow {
@@ -214,6 +218,13 @@ export interface ReceiptInflationItem {
   purchaseCount: number;
 }
 
+export interface ReceiptInflationMonthlyPoint {
+  month: string;
+  index: number;
+  changeFromBasePercent: number;
+  trackedProductCount: number;
+}
+
 export interface ReceiptInflationSummary {
   basketChangePercent: number;
   trackedProductCount: number;
@@ -221,6 +232,48 @@ export interface ReceiptInflationSummary {
   decreasedCount: number;
   unchangedCount: number;
   items: ReceiptInflationItem[];
+  monthlyIndex?: ReceiptInflationMonthlyPoint[];
+}
+
+export interface ReceiptStoreBasketRow {
+  payeeId: RecordId | null;
+  storeName: string;
+  sharedProductCount: number;
+  cheapestWinsCount: number;
+  avgDiffVsCheapestPercent: number;
+  basketIndex: number;
+  totalSharedSpent: number;
+}
+
+export interface ReceiptSharedProductStorePrice {
+  payeeId: RecordId | null;
+  storeName: string;
+  avgUnitPrice: number;
+  latestUnitPrice: number;
+  latestDate: string;
+  purchaseCount: number;
+  isCheapest: boolean;
+  diffFromCheapestPercent: number;
+}
+
+export interface ReceiptSharedProductComparison {
+  productId: RecordId;
+  productName: string;
+  unitLabel: BaseProductUnit | null;
+  cheapestStoreName: string;
+  cheapestUnitPrice: number;
+  highestUnitPrice: number;
+  spreadPercent: number;
+  totalSpent: number;
+  stores: ReceiptSharedProductStorePrice[];
+}
+
+export interface ReceiptUnitWarning {
+  productId: RecordId;
+  productName: string;
+  defaultUnit: BaseProductUnit | null;
+  detectedUnits: string[];
+  excludedItemCount: number;
 }
 
 export interface ReceiptAnalyticsResponse {
@@ -231,6 +284,9 @@ export interface ReceiptAnalyticsResponse {
   series: ReceiptAnalyticsSeries[];
   summary: ReceiptAnalyticsSummary;
   storeComparison: ReceiptStoreComparisonRow[];
+  storeBasketComparison?: ReceiptStoreBasketRow[];
+  sharedProducts?: ReceiptSharedProductComparison[];
+  unitWarnings?: ReceiptUnitWarning[];
   categoryBreakdown: ReceiptCategoryBreakdownRow[];
   tagBreakdown: ReceiptTagBreakdownRow[];
   inflation: ReceiptInflationSummary | null;

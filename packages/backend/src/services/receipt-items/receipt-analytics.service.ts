@@ -10,9 +10,14 @@ import {
   type ReceiptAnalyticsSeriesBy,
   type ReceiptCategoryBreakdownRow,
   type ReceiptInflationItem,
+  type ReceiptInflationMonthlyPoint,
   type ReceiptInflationSummary,
+  type ReceiptSharedProductComparison,
+  type ReceiptSharedProductStorePrice,
+  type ReceiptStoreBasketRow,
   type ReceiptStoreComparisonRow,
   type ReceiptTagBreakdownRow,
+  type ReceiptUnitWarning,
   type RecordId,
 } from '@bt/shared/types';
 import Categories from '@models/categories.model';
@@ -26,6 +31,7 @@ import { format, startOfMonth, startOfWeek } from 'date-fns';
 import { Op, type WhereOptions } from 'sequelize';
 
 import { normalizeProductText } from './normalize-text';
+import { normalizeReceiptItemQuantity } from './normalize-units';
 
 const roundMoney = ({ value }: { value: number }): number => Number(value.toFixed(2));
 const roundQty = ({ value }: { value: number }): number => Number(value.toFixed(4));
@@ -41,6 +47,8 @@ export interface AnalyticsNormalizedEntry {
   productId: RecordId | null;
   productName: string | null;
   productDefaultUnit: BaseProductUnit | null;
+  normalizedUnit?: BaseProductUnit | null;
+  rawUnit?: string | null;
   categoryId: RecordId | null;
   categoryName: string | null;
   categoryColor: string | null;
@@ -185,7 +193,275 @@ export function computeCategoryBreakdown({
 }
 
 /**
- * Calculates a spend-weighted personal inflation index across products purchased on at least two distinct dates.
+ * Determines the dominant comparable base unit for a product's entries and separates
+ * compatible entries from mismatched ones (e.g. `pcs` mixed into a `kg` product).
+ */
+function partitionEntriesByProductUnit<T extends AnalyticsNormalizedEntry>({
+  entries,
+  defaultUnit,
+}: {
+  entries: T[];
+  defaultUnit: BaseProductUnit | null;
+}): {
+  targetUnit: BaseProductUnit | null;
+  compatible: T[];
+  excluded: T[];
+  detectedUnits: string[];
+} {
+  const unitCounts = new Map<BaseProductUnit, number>();
+  const detectedSet = new Set<string>();
+
+  for (const entry of entries) {
+    const resolvedUnit = entry.normalizedUnit !== undefined ? entry.normalizedUnit : defaultUnit;
+    if (resolvedUnit) {
+      unitCounts.set(resolvedUnit, (unitCounts.get(resolvedUnit) ?? 0) + 1);
+      detectedSet.add(resolvedUnit);
+    } else if (entry.rawUnit?.trim()) {
+      detectedSet.add(entry.rawUnit.trim().toLowerCase());
+    }
+  }
+
+  let targetUnit = defaultUnit;
+  if (!targetUnit && unitCounts.size > 0) {
+    const ranked = [...unitCounts.entries()].toSorted((a, b) => b[1] - a[1]);
+    targetUnit = ranked[0]?.[0] ?? null;
+  }
+
+  if (!targetUnit) {
+    return {
+      targetUnit: null,
+      compatible: entries,
+      excluded: [],
+      detectedUnits: [...detectedSet].toSorted(),
+    };
+  }
+
+  const compatible: T[] = [];
+  const excluded: T[] = [];
+
+  for (const entry of entries) {
+    const resolvedUnit = entry.normalizedUnit !== undefined ? entry.normalizedUnit : defaultUnit;
+    if (resolvedUnit === null || resolvedUnit === targetUnit) {
+      if (resolvedUnit === targetUnit || entry.normalizedUnit === undefined) {
+        compatible.push(entry);
+      } else {
+        excluded.push(entry);
+      }
+    } else {
+      excluded.push(entry);
+    }
+  }
+
+  return {
+    targetUnit,
+    compatible,
+    excluded,
+    detectedUnits: [...detectedSet].toSorted(),
+  };
+}
+
+/**
+ * Compares stores across all products purchased in 2+ stores using compatible base units.
+ * Produces both a spend-weighted store ranking and a product-by-product price matrix.
+ */
+export function computeStoreBasketComparison({
+  entries,
+}: {
+  entries: AnalyticsNormalizedEntry[];
+}): {
+  storeBasketComparison: ReceiptStoreBasketRow[];
+  sharedProducts: ReceiptSharedProductComparison[];
+} {
+  const byProduct = new Map<
+    RecordId,
+    {
+      productId: RecordId;
+      productName: string;
+      productDefaultUnit: BaseProductUnit | null;
+      entries: AnalyticsNormalizedEntry[];
+    }
+  >();
+
+  for (const entry of entries) {
+    if (!entry.productId || !entry.payeeId) continue;
+    const current = byProduct.get(entry.productId);
+    if (current) {
+      current.entries.push(entry);
+    } else {
+      byProduct.set(entry.productId, {
+        productId: entry.productId,
+        productName: entry.productName ?? 'Unknown',
+        productDefaultUnit: entry.productDefaultUnit,
+        entries: [entry],
+      });
+    }
+  }
+
+  const sharedProducts: ReceiptSharedProductComparison[] = [];
+  const storeStats = new Map<
+    RecordId,
+    {
+      payeeId: RecordId;
+      storeName: string;
+      sharedProductCount: number;
+      cheapestWinsCount: number;
+      weightedRatioSum: number;
+      totalSharedSpent: number;
+    }
+  >();
+
+  for (const group of byProduct.values()) {
+    const { targetUnit, compatible } = partitionEntriesByProductUnit({
+      entries: group.entries,
+      defaultUnit: group.productDefaultUnit,
+    });
+    if (!compatible.length) continue;
+
+    const byStore = new Map<
+      RecordId,
+      {
+        payeeId: RecordId;
+        storeName: string;
+        spent: number;
+        unitSpent: number;
+        qty: number;
+        latestDate: string;
+        latestUnitSpent: number;
+        latestQty: number;
+        purchaseCount: number;
+      }
+    >();
+
+    for (const entry of compatible) {
+      if (!entry.payeeId) continue;
+      const unitSpent = entry.unitBasisSpent ?? entry.baseTotalSpent;
+      const current = byStore.get(entry.payeeId);
+      if (current) {
+        current.spent += entry.baseTotalSpent;
+        current.unitSpent += unitSpent;
+        current.qty += entry.effectiveQuantity;
+        current.purchaseCount += 1;
+        if (entry.dateStr > current.latestDate) {
+          current.latestDate = entry.dateStr;
+          current.latestUnitSpent = unitSpent;
+          current.latestQty = entry.effectiveQuantity;
+        } else if (entry.dateStr === current.latestDate) {
+          current.latestUnitSpent += unitSpent;
+          current.latestQty += entry.effectiveQuantity;
+        }
+      } else {
+        byStore.set(entry.payeeId, {
+          payeeId: entry.payeeId,
+          storeName: entry.storeName ?? 'Unknown store',
+          spent: entry.baseTotalSpent,
+          unitSpent,
+          qty: entry.effectiveQuantity,
+          latestDate: entry.dateStr,
+          latestUnitSpent: unitSpent,
+          latestQty: entry.effectiveQuantity,
+          purchaseCount: 1,
+        });
+      }
+    }
+
+    if (byStore.size < 2) continue;
+
+    const storeRowsRaw = [...byStore.values()]
+      .map((s) => ({
+        ...s,
+        avgUnitPriceRaw: s.qty > 0 ? s.unitSpent / s.qty : 0,
+        latestUnitPriceRaw: s.latestQty > 0 ? s.latestUnitSpent / s.latestQty : 0,
+      }))
+      .filter((s) => s.avgUnitPriceRaw > 0)
+      .toSorted((a, b) => a.avgUnitPriceRaw - b.avgUnitPriceRaw);
+
+    if (storeRowsRaw.length < 2) continue;
+
+    const cheapestRaw = storeRowsRaw[0]!.avgUnitPriceRaw;
+    const highestRaw = storeRowsRaw.at(-1)!.avgUnitPriceRaw;
+    const productTotalSpent = storeRowsRaw.reduce((sum, s) => sum + s.spent, 0);
+    const spreadPercent =
+      cheapestRaw > 0 ? roundPercent({ value: ((highestRaw - cheapestRaw) / cheapestRaw) * 100 }) : 0;
+
+    const stores: ReceiptSharedProductStorePrice[] = storeRowsRaw.map((s, idx) => ({
+      payeeId: s.payeeId,
+      storeName: s.storeName,
+      avgUnitPrice: roundMoney({ value: s.avgUnitPriceRaw }),
+      latestUnitPrice: roundMoney({ value: s.latestUnitPriceRaw }),
+      latestDate: s.latestDate,
+      purchaseCount: s.purchaseCount,
+      isCheapest: idx === 0 || Math.abs(s.avgUnitPriceRaw - cheapestRaw) / cheapestRaw <= 0.001,
+      diffFromCheapestPercent:
+        cheapestRaw > 0 ? roundPercent({ value: ((s.avgUnitPriceRaw - cheapestRaw) / cheapestRaw) * 100 }) : 0,
+    }));
+
+    sharedProducts.push({
+      productId: group.productId,
+      productName: group.productName,
+      unitLabel: targetUnit,
+      cheapestStoreName: storeRowsRaw[0]!.storeName,
+      cheapestUnitPrice: roundMoney({ value: cheapestRaw }),
+      highestUnitPrice: roundMoney({ value: highestRaw }),
+      spreadPercent,
+      totalSpent: roundMoney({ value: productTotalSpent }),
+      stores,
+    });
+
+    for (const s of storeRowsRaw) {
+      const ratio = cheapestRaw > 0 ? s.avgUnitPriceRaw / cheapestRaw : 1;
+      const isWinner = Math.abs(s.avgUnitPriceRaw - cheapestRaw) / cheapestRaw <= 0.001;
+      const existing = storeStats.get(s.payeeId) ?? {
+        payeeId: s.payeeId,
+        storeName: s.storeName,
+        sharedProductCount: 0,
+        cheapestWinsCount: 0,
+        weightedRatioSum: 0,
+        totalSharedSpent: 0,
+      };
+      existing.sharedProductCount += 1;
+      if (isWinner) existing.cheapestWinsCount += 1;
+      existing.weightedRatioSum += ratio * s.spent;
+      existing.totalSharedSpent += s.spent;
+      storeStats.set(s.payeeId, existing);
+    }
+  }
+
+  const storeBasketComparison: ReceiptStoreBasketRow[] = [...storeStats.values()]
+    .map((stat) => {
+      const weightedRatio = stat.totalSharedSpent > 0 ? stat.weightedRatioSum / stat.totalSharedSpent : 1;
+      const basketIndex = Number((weightedRatio * 100).toFixed(1));
+      return {
+        payeeId: stat.payeeId,
+        storeName: stat.storeName,
+        sharedProductCount: stat.sharedProductCount,
+        cheapestWinsCount: stat.cheapestWinsCount,
+        avgDiffVsCheapestPercent: roundPercent({ value: (weightedRatio - 1) * 100 }),
+        basketIndex,
+        totalSharedSpent: roundMoney({ value: stat.totalSharedSpent }),
+      };
+    })
+    .toSorted((a, b) => {
+      if (a.avgDiffVsCheapestPercent !== b.avgDiffVsCheapestPercent) {
+        return a.avgDiffVsCheapestPercent - b.avgDiffVsCheapestPercent;
+      }
+      if (b.sharedProductCount !== a.sharedProductCount) {
+        return b.sharedProductCount - a.sharedProductCount;
+      }
+      return a.storeName.localeCompare(b.storeName);
+    });
+
+  sharedProducts.sort((a, b) => {
+    if (b.spreadPercent !== a.spreadPercent) return b.spreadPercent - a.spreadPercent;
+    return b.totalSpent - a.totalSpent;
+  });
+
+  return { storeBasketComparison, sharedProducts };
+}
+
+/**
+ * Calculates a spend-weighted personal inflation index using monthly averages
+ * (falling back to distinct purchase dates when a product was only bought within one month),
+ * excluding incompatible mixed units per product.
  */
 export function computePersonalInflation({
   entries,
@@ -218,41 +494,80 @@ export function computePersonalInflation({
   }
 
   const trackedItems: ReceiptInflationItem[] = [];
+  const monthlySeriesInputs: Array<{
+    totalSpent: number;
+    monthPrices: Map<string, number>;
+    firstPrice: number;
+  }> = [];
+  const allMonthsSet = new Set<string>();
 
   for (const group of byProduct.values()) {
+    const { targetUnit, compatible } = partitionEntriesByProductUnit({
+      entries: group.entries,
+      defaultUnit: group.unitLabel,
+    });
+    if (!compatible.length) continue;
+
+    const byMonth = new Map<string, { spent: number; qty: number }>();
     const byDate = new Map<string, { spent: number; qty: number }>();
     let totalSpentRaw = 0;
 
-    for (const entry of group.entries) {
+    for (const entry of compatible) {
       totalSpentRaw += entry.baseTotalSpent;
-      const bucket = byDate.get(entry.dateStr) ?? { spent: 0, qty: 0 };
-      bucket.spent += entry.unitBasisSpent ?? entry.baseTotalSpent;
-      bucket.qty += entry.effectiveQuantity;
-      byDate.set(entry.dateStr, bucket);
+      const monthKey = entry.dateStr.slice(0, 7);
+      const unitSpent = entry.unitBasisSpent ?? entry.baseTotalSpent;
+
+      const mBucket = byMonth.get(monthKey) ?? { spent: 0, qty: 0 };
+      mBucket.spent += unitSpent;
+      mBucket.qty += entry.effectiveQuantity;
+      byMonth.set(monthKey, mBucket);
+
+      const dBucket = byDate.get(entry.dateStr) ?? { spent: 0, qty: 0 };
+      dBucket.spent += unitSpent;
+      dBucket.qty += entry.effectiveQuantity;
+      byDate.set(entry.dateStr, dBucket);
     }
 
+    const sortedMonths = [...byMonth.entries()].toSorted(([a], [b]) => a.localeCompare(b));
     const sortedDates = [...byDate.entries()].toSorted(([a], [b]) => a.localeCompare(b));
-    if (sortedDates.length < 2) continue;
 
-    const [firstDate, firstBucket] = sortedDates[0]!;
-    const [latestDate, latestBucket] = sortedDates.at(-1)!;
-    const firstPriceRaw = firstBucket.qty > 0 ? firstBucket.spent / firstBucket.qty : 0;
-    const latestPriceRaw = latestBucket.qty > 0 ? latestBucket.spent / latestBucket.qty : 0;
+    const useMonthly = sortedMonths.length >= 2;
+    if (!useMonthly && sortedDates.length < 2) continue;
+
+    const firstPeriod = useMonthly ? sortedMonths[0]! : sortedDates[0]!;
+    const latestPeriod = useMonthly ? sortedMonths.at(-1)! : sortedDates.at(-1)!;
+    const firstPriceRaw = firstPeriod[1].qty > 0 ? firstPeriod[1].spent / firstPeriod[1].qty : 0;
+    const latestPriceRaw = latestPeriod[1].qty > 0 ? latestPeriod[1].spent / latestPeriod[1].qty : 0;
     if (firstPriceRaw <= 0) continue;
 
     const changePercent = roundPercent({ value: ((latestPriceRaw - firstPriceRaw) / firstPriceRaw) * 100 });
     trackedItems.push({
       productId: group.productId,
       productName: group.productName,
-      unitLabel: group.unitLabel,
+      unitLabel: targetUnit,
       firstPrice: roundMoney({ value: firstPriceRaw }),
-      firstDate,
+      firstDate: firstPeriod[0],
       latestPrice: roundMoney({ value: latestPriceRaw }),
-      latestDate,
+      latestDate: latestPeriod[0],
       changePercent,
       totalSpent: roundMoney({ value: totalSpentRaw }),
-      purchaseCount: group.entries.length,
+      purchaseCount: compatible.length,
     });
+
+    if (useMonthly) {
+      const monthPrices = new Map<string, number>();
+      for (const [m, bucket] of sortedMonths) {
+        if (bucket.qty > 0) {
+          monthPrices.set(m, bucket.spent / bucket.qty);
+          allMonthsSet.add(m);
+        }
+      }
+      monthlySeriesInputs.push({
+        totalSpent: totalSpentRaw,
+        monthPrices,
+        firstPrice: firstPriceRaw,
+      });
+    }
   }
 
   if (!trackedItems.length) return null;
@@ -274,9 +589,46 @@ export function computePersonalInflation({
     else unchangedCount += 1;
   }
 
-  const items = [...trackedItems]
-    .toSorted((a, b) => Math.abs(b.changePercent) - Math.abs(a.changePercent))
-    .slice(0, 10);
+  // Monthly basket index (carry forward last observed monthly avg price; base = 100 at first month)
+  const sortedAllMonths = [...allMonthsSet].toSorted((a, b) => a.localeCompare(b));
+  const monthlyIndex: ReceiptInflationMonthlyPoint[] = [];
+  if (sortedAllMonths.length >= 2 && monthlySeriesInputs.length > 0) {
+    const lastPrice = new Map<number, number>();
+    let baseRawIndex: number | null = null;
+
+    for (const month of sortedAllMonths) {
+      let weightedSum = 0;
+      let weightTotal = 0;
+      let activeCount = 0;
+
+      for (const [idx, product] of monthlySeriesInputs.entries()) {
+        const observed = product.monthPrices.get(month);
+        if (observed !== undefined) {
+          lastPrice.set(idx, observed);
+        }
+        const currentPrice = lastPrice.get(idx);
+        if (currentPrice !== undefined && product.firstPrice > 0) {
+          weightedSum += product.totalSpent * (currentPrice / product.firstPrice) * 100;
+          weightTotal += product.totalSpent;
+          activeCount += 1;
+        }
+      }
+
+      if (weightTotal > 0) {
+        const rawIndex = weightedSum / weightTotal;
+        if (baseRawIndex === null) baseRawIndex = rawIndex;
+        const normalizedIndex = Number(((rawIndex / baseRawIndex) * 100).toFixed(1));
+        monthlyIndex.push({
+          month,
+          index: normalizedIndex,
+          changeFromBasePercent: roundPercent({ value: normalizedIndex - 100 }),
+          trackedProductCount: activeCount,
+        });
+      }
+    }
+  }
+
+  const items = [...trackedItems].toSorted((a, b) => Math.abs(b.changePercent) - Math.abs(a.changePercent));
 
   return {
     basketChangePercent,
@@ -285,6 +637,7 @@ export function computePersonalInflation({
     decreasedCount,
     unchangedCount,
     items,
+    monthlyIndex,
   };
 }
 
@@ -514,8 +867,34 @@ export async function getReceiptItemsAnalytics({
       ? row.discountAmount.toNumber() * fxRate
       : Math.max(0, baseOriginalTotalSpent - baseTotalSpent);
     const unitBasisSpent = priceBasis === 'original' ? baseOriginalTotalSpent : baseTotalSpent;
-    const effectiveQuantity =
-      row.normalizedQuantity && row.normalizedQuantity > 0 ? row.normalizedQuantity : row.quantity;
+    const inferred = normalizeReceiptItemQuantity({
+      quantity: row.quantity,
+      unit: row.unit,
+      rawName: row.rawName,
+    });
+    const productDefaultUnit = isBaseUnit({ unit: row.product?.defaultUnit })
+      ? (row.product!.defaultUnit as BaseProductUnit)
+      : null;
+    const useStoredPackageQuantity =
+      Boolean(row.normalizedQuantity && row.normalizedQuantity > 0) &&
+      inferred.normalizedUnit === 'pcs' &&
+      productDefaultUnit !== null &&
+      productDefaultUnit !== 'pcs';
+    const useInferred =
+      !useStoredPackageQuantity &&
+      inferred.normalizedQuantity !== null &&
+      inferred.normalizedUnit !== null &&
+      (!row.normalizedQuantity || inferred.normalizedUnit !== 'pcs');
+    const effectiveQuantity = useInferred
+      ? inferred.normalizedQuantity!
+      : row.normalizedQuantity && row.normalizedQuantity > 0
+        ? row.normalizedQuantity
+        : row.quantity;
+    const normalizedUnit: BaseProductUnit | null = useStoredPackageQuantity
+      ? productDefaultUnit
+      : useInferred
+        ? inferred.normalizedUnit
+        : inferred.normalizedUnit ?? (row.normalizedQuantity ? productDefaultUnit : null);
     const effectiveUnitPrice = effectiveQuantity > 0 ? unitBasisSpent / effectiveQuantity : unitBasisSpent;
     const txDate = tx.time instanceof Date ? tx.time : new Date(tx.time);
 
@@ -528,9 +907,9 @@ export async function getReceiptItemsAnalytics({
       storeName: tx.payee?.name ?? null,
       productId: row.productId ?? null,
       productName: row.product?.name ?? null,
-      productDefaultUnit: isBaseUnit({ unit: row.product?.defaultUnit })
-        ? (row.product!.defaultUnit as BaseProductUnit)
-        : null,
+      productDefaultUnit,
+      normalizedUnit,
+      rawUnit: row.unit,
       categoryId: row.product?.categoryId ?? null,
       categoryName: row.product?.category?.name ?? null,
       categoryColor: row.product?.category?.color ?? null,
@@ -543,6 +922,52 @@ export async function getReceiptItemsAnalytics({
     };
   });
 
+  // Detect mixed/incompatible units per product group
+  const unitWarnings: ReceiptUnitWarning[] = [];
+  const entriesByProductForWarnings = new Map<
+    RecordId,
+    { productName: string; defaultUnit: BaseProductUnit | null; entries: typeof normalizedRows }
+  >();
+  for (const entry of normalizedRows) {
+    if (!entry.productId) continue;
+    const group = entriesByProductForWarnings.get(entry.productId) ?? {
+      productName: entry.productName ?? 'Unknown',
+      defaultUnit: entry.productDefaultUnit,
+      entries: [],
+    };
+    group.entries.push(entry);
+    entriesByProductForWarnings.set(entry.productId, group);
+  }
+  let excludedFromUnitPriceCount = 0;
+  for (const [productId, group] of entriesByProductForWarnings.entries()) {
+    const { targetUnit, excluded, detectedUnits } = partitionEntriesByProductUnit({
+      entries: group.entries,
+      defaultUnit: group.defaultUnit,
+    });
+    if (excluded.length > 0 || detectedUnits.length > 1) {
+      excludedFromUnitPriceCount += excluded.length;
+      unitWarnings.push({
+        productId,
+        productName: group.productName,
+        defaultUnit: targetUnit,
+        detectedUnits,
+        excludedItemCount: excluded.length,
+      });
+    }
+  }
+  unitWarnings.sort((a, b) => b.excludedItemCount - a.excludedItemCount || a.productName.localeCompare(b.productName));
+
+  // For single-product unit price comparison, drop incompatible rows so apples are compared with apples
+  const singleProductPartition =
+    productIds?.length === 1
+      ? partitionEntriesByProductUnit({
+          entries: normalizedRows,
+          defaultUnit: normalizedRows[0]?.productDefaultUnit ?? null,
+        })
+      : null;
+  const compatibleSeriesRows =
+    metric === 'unitPrice' && singleProductPartition ? singleProductPartition.compatible : normalizedRows;
+
   // Build series
   const seriesMap = new Map<
     string,
@@ -553,7 +978,7 @@ export async function getReceiptItemsAnalytics({
     }
   >();
 
-  for (const entry of normalizedRows) {
+  for (const entry of compatibleSeriesRows) {
     const { key, label } = resolveSeriesKeyAndLabel({
       seriesBy,
       payeeId: entry.tx.payeeId ?? null,
@@ -629,23 +1054,27 @@ export async function getReceiptItemsAnalytics({
   const totalQuantity = roundQty({ value: normalizedRows.reduce((sum, entry) => sum + entry.effectiveQuantity, 0) });
 
   const units = new Set(
-    normalizedRows.map((entry) => entry.row.product?.defaultUnit).filter((unit) => isBaseUnit({ unit })),
+    compatibleSeriesRows.map((entry) => entry.row.product?.defaultUnit).filter((unit) => isBaseUnit({ unit })),
   );
-  const unitLabel = units.size === 1 ? ([...units][0] as BaseProductUnit) : null;
+  const unitLabel =
+    units.size === 1
+      ? ([...units][0] as BaseProductUnit)
+      : singleProductPartition?.targetUnit ?? null;
 
-  let minEntry = normalizedRows[0] ?? null;
-  let maxEntry = normalizedRows[0] ?? null;
-  for (const entry of normalizedRows) {
+  const priceStatsRows = singleProductPartition ? singleProductPartition.compatible : compatibleSeriesRows;
+  let minEntry = priceStatsRows[0] ?? null;
+  let maxEntry = priceStatsRows[0] ?? null;
+  for (const entry of priceStatsRows) {
     if (minEntry && entry.effectiveUnitPrice < minEntry.effectiveUnitPrice) minEntry = entry;
     if (maxEntry && entry.effectiveUnitPrice > maxEntry.effectiveUnitPrice) maxEntry = entry;
   }
 
-  const firstEntry = normalizedRows[0] ?? null;
-  const lastEntry = normalizedRows.at(-1) ?? null;
+  const firstEntry = priceStatsRows[0] ?? null;
+  const lastEntry = priceStatsRows.at(-1) ?? null;
   const latestUnitPrice = lastEntry ? roundMoney({ value: lastEntry.effectiveUnitPrice }) : null;
 
   const priceChangePercent =
-    normalizedRows.length >= 2 && firstEntry && lastEntry && firstEntry.effectiveUnitPrice > 0
+    priceStatsRows.length >= 2 && firstEntry && lastEntry && firstEntry.effectiveUnitPrice > 0
       ? Number(
           (
             ((lastEntry.effectiveUnitPrice - firstEntry.effectiveUnitPrice) / firstEntry.effectiveUnitPrice) *
@@ -658,7 +1087,8 @@ export async function getReceiptItemsAnalytics({
   const totalDiscountSaved = roundMoney({
     value: normalizedRows.reduce((sum, entry) => sum + entry.baseDiscountSaved, 0),
   });
-  const storeComparison = computeStoreComparison({ entries: normalizedRows });
+  const storeComparison = computeStoreComparison({ entries: priceStatsRows });
+  const { storeBasketComparison, sharedProducts } = computeStoreBasketComparison({ entries: normalizedRows });
   const categoryBreakdown = computeCategoryBreakdown({ entries: normalizedRows, grandTotalSpent: rawTotalSpent });
   const tagBreakdown = computeTagBreakdown({ entries: normalizedRows, grandTotalSpent: rawTotalSpent });
   const inflation = computePersonalInflation({ entries: normalizedRows });
@@ -694,8 +1124,13 @@ export async function getReceiptItemsAnalytics({
         : null,
       priceChangePercent,
       totalDiscountSaved,
+      mixedUnitCount: unitWarnings.length,
+      excludedFromUnitPriceCount,
     },
     storeComparison,
+    storeBasketComparison,
+    sharedProducts,
+    unitWarnings,
     categoryBreakdown,
     tagBreakdown,
     inflation,

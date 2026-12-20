@@ -154,9 +154,31 @@
     "receiptItems": {
       "subtitle": "Відстежуйте зміни цін за одиницю та витрати за магазинами й брендами",
       "tabs": {
+        "inflation": "Інфляція і магазини",
         "chart": "Графік і аналіз",
         "products": "Групи товарів ({count})",
         "unprocessed": "Необроблені чеки ({count})"
+      },
+      "overview": {
+        "searchPlaceholder": "Пошук товарів або магазинів...",
+        "cheapestStore": "Найдешевший магазин",
+        "cheapestStoreMeta": "Найдешевше у {wins} із {shared} спільних товарів",
+        "needTwoStores": "Купуйте той самий товар у 2+ магазинах для порівняння кошика.",
+        "biggestJump": "Найбільший стрибок ціни",
+        "discountsSaved": "Заощаджено на знижках",
+        "storeBasketTitle": "Загальне порівняння магазинів",
+        "storeBasketSubtitle": "Зважений індекс цін по товарах, куплених у 2+ магазинах (однакові одиниці)",
+        "sharedItems": "Спільні товари",
+        "wins": "Перемог за ціною",
+        "basketIndex": "Індекс",
+        "sharedSpent": "Спільні витрати",
+        "sharedMatrixTitle": "Ціни за магазинами (спільні товари)",
+        "sharedMatrixSubtitle": "Порівняння {count} товарів — натисніть рядок, щоб відкрити графік"
+      },
+      "unitWarnings": {
+        "title": "Виявлено змішані одиниці у {count} групах товарів — несумісні позиції виключено з розрахунків",
+        "fixButton": "Виправити одиниці",
+        "excludedBadge": "Виключено несумісних одиниць: {count}"
       },
       "filters": {
         "product": "Група товарів",
@@ -180,7 +202,8 @@
         "seriesBy": "Розбивка графіка",
         "granularity": "Період",
         "dateFrom": "Від дати",
-        "dateTo": "До дати"
+        "dateTo": "До дати",
+        "moreFilters": "Більше фільтрів"
       },
       "metrics": {
         "unitPrice": "Ціна за одиницю",
@@ -244,7 +267,19 @@
       },
       "inflation": {
         "title": "Кошик особистої інфляції",
-        "summaryLine": "{increased} зросло · {decreased} знизилось · {unchanged} стабільно"
+        "summaryLine": "{increased} зросло · {decreased} знизилось · {unchanged} стабільно",
+        "monthlyCurveTitle": "Місячний індекс особистої інфляції",
+        "monthlyCurveSubtitle": "База = 100 у першому місяці за середньомісячною ціною за одиницю (менше шуму від разових акцій)",
+        "needTwoMonths": "Потрібні повторні покупки щонайменше у 2 різних місяцях для побудови графіка.",
+        "vsStart": "До початку",
+        "trackedLabel": "Товарів у кошику",
+        "sortChange": "За %",
+        "sortSpent": "За витратами",
+        "sortName": "За назвою",
+        "firstAvg": "Початкова",
+        "latestAvg": "Остання",
+        "spent": "Витрачено",
+        "change": "Зміна"
       },
       "products": {
         "searchPlaceholder": "Пошук груп товарів...",

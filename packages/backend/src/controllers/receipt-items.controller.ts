@@ -55,6 +55,8 @@ const saveItemSchema = z.object({
   brand: z.string().trim().max(120).nullable().optional(),
   quantity: z.number().positive(),
   unit: z.string().trim().max(32).nullable().optional(),
+  packageSize: z.number().positive().nullable().optional(),
+  packageUnit: z.string().trim().max(32).nullable().optional(),
   normalizedQuantity: z.number().positive().nullable().optional(),
   unitPrice: z.number().nonnegative(),
   totalPrice: z.number().nonnegative(),

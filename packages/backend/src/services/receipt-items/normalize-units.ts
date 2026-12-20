@@ -81,6 +81,82 @@ const lookupUnit = ({ unit }: { unit: string | null | undefined }): UnitConversi
   return UNIT_MAP[cleaned] ?? null;
 };
 
+const PACKAGE_SIZE_REGEX =
+  /(?:^|[\s(/,;-])(?:(\d+)\s*[x×]\s*)?(\d+(?:[.,]\d+)?)\s*(kg|dkg|dag|g|gr|mg|l|lt|ltr|dl|cl|ml|lb|lbs|oz)(?=$|[\s)/,;.-])/i;
+
+/**
+ * Extracts a per-item package size from raw receipt text such as "Tejföl 450g",
+ * "Tej 1,5 l", or multipacks like "Sör 6x0,5l". Ignores percentages and bare numbers.
+ */
+export function extractPackageSizeFromName({
+  rawName,
+}: {
+  rawName: string | null | undefined;
+}): { packageSize: number; packageUnit: string } | null {
+  if (!rawName) return null;
+  const match = rawName.match(PACKAGE_SIZE_REGEX);
+  if (!match) return null;
+
+  const multiplierRaw = match[1] ? Number(match[1]) : 1;
+  const sizeRaw = Number((match[2] ?? '').replace(',', '.'));
+  const unitRaw = (match[3] ?? '').toLowerCase();
+
+  if (!Number.isFinite(multiplierRaw) || multiplierRaw <= 0 || !Number.isFinite(sizeRaw) || sizeRaw <= 0) {
+    return null;
+  }
+  if (!lookupUnit({ unit: unitRaw })) {
+    return null;
+  }
+
+  return {
+    packageSize: Number((multiplierRaw * sizeRaw).toFixed(4)),
+    packageUnit: unitRaw,
+  };
+}
+
+/**
+ * Normalizes a receipt item's quantity using explicit unit/package size first,
+ * falling back to extracting package size from `rawName` when the unit is empty or count-based.
+ */
+export function normalizeReceiptItemQuantity({
+  quantity,
+  unit,
+  packageSize,
+  packageUnit,
+  rawName,
+}: {
+  quantity: number;
+  unit: string | null | undefined;
+  packageSize?: number | null;
+  packageUnit?: string | null;
+  rawName?: string | null;
+}): {
+  normalizedQuantity: number | null;
+  normalizedUnit: BaseProductUnit | null;
+} {
+  const explicit = normalizeQuantityAndUnit({ quantity, unit, packageSize, packageUnit });
+  if (explicit.normalizedUnit && explicit.normalizedUnit !== 'pcs') {
+    return explicit;
+  }
+
+  if (!packageSize && !packageUnit && rawName) {
+    const parsed = extractPackageSizeFromName({ rawName });
+    if (parsed) {
+      const fromName = normalizeQuantityAndUnit({
+        quantity,
+        unit,
+        packageSize: parsed.packageSize,
+        packageUnit: parsed.packageUnit,
+      });
+      if (fromName.normalizedUnit && fromName.normalizedUnit !== 'pcs') {
+        return fromName;
+      }
+    }
+  }
+
+  return explicit;
+}
+
 /**
  * Converts a line item's quantity (and optional package size like "500 g") into
  * a comparable base unit (`kg`, `l`, or `db`).

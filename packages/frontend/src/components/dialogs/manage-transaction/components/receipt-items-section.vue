@@ -36,6 +36,57 @@ import FormRow from './form-row.vue';
 const NEW_GROUP_SENTINEL = '__new__';
 const NONE_SENTINEL = '__none__';
 
+const QUICK_UNITS = ['db', 'pcs', 'kg', 'dkg', 'g', 'l', 'dl', 'ml'] as const;
+const PACKAGE_UNITS = ['g', 'dkg', 'kg', 'ml', 'dl', 'l'] as const;
+
+const UNIT_FACTORS: Record<string, { baseUnit: BaseProductUnit; factor: number }> = {
+  kg: { baseUnit: 'kg', factor: 1 },
+  dkg: { baseUnit: 'kg', factor: 0.01 },
+  dag: { baseUnit: 'kg', factor: 0.01 },
+  g: { baseUnit: 'kg', factor: 0.001 },
+  gr: { baseUnit: 'kg', factor: 0.001 },
+  mg: { baseUnit: 'kg', factor: 0.000001 },
+  lb: { baseUnit: 'kg', factor: 0.45359237 },
+  lbs: { baseUnit: 'kg', factor: 0.45359237 },
+  oz: { baseUnit: 'kg', factor: 0.02834952 },
+  l: { baseUnit: 'l', factor: 1 },
+  lt: { baseUnit: 'l', factor: 1 },
+  ltr: { baseUnit: 'l', factor: 1 },
+  dl: { baseUnit: 'l', factor: 0.1 },
+  cl: { baseUnit: 'l', factor: 0.01 },
+  ml: { baseUnit: 'l', factor: 0.001 },
+  db: { baseUnit: 'pcs', factor: 1 },
+  pcs: { baseUnit: 'pcs', factor: 1 },
+  pc: { baseUnit: 'pcs', factor: 1 },
+  cs: { baseUnit: 'pcs', factor: 1 },
+  csomag: { baseUnit: 'pcs', factor: 1 },
+  pack: { baseUnit: 'pcs', factor: 1 },
+  box: { baseUnit: 'pcs', factor: 1 },
+  bag: { baseUnit: 'pcs', factor: 1 },
+  can: { baseUnit: 'pcs', factor: 1 },
+  bottle: { baseUnit: 'pcs', factor: 1 },
+};
+
+const PACKAGE_SIZE_REGEX =
+  /(?:^|[\s(/,;-])(?:(\d+)\s*[x×]\s*)?(\d+(?:[.,]\d+)?)\s*(kg|dkg|dag|g|gr|l|lt|dl|cl|ml)(?=$|[\s)/,;.-])/i;
+
+function parsePackageFromName(rawName: string): { size: number; unit: string } | null {
+  const match = rawName.match(PACKAGE_SIZE_REGEX);
+  if (!match) return null;
+  const mult = match[1] ? Number(match[1]) : 1;
+  const size = Number((match[2] ?? '').replace(',', '.'));
+  const rawUnit = (match[3] ?? '').toLowerCase();
+  if (!Number.isFinite(mult) || mult <= 0 || !Number.isFinite(size) || size <= 0) return null;
+  const normalizedUnit = rawUnit === 'gr' ? 'g' : rawUnit === 'dag' ? 'dkg' : rawUnit === 'lt' ? 'l' : rawUnit;
+  return { size: Number((mult * size).toFixed(4)), unit: normalizedUnit };
+}
+
+function isCountUnit(unit: string): boolean {
+  const cleaned = unit.trim().toLowerCase();
+  if (!cleaned) return true;
+  return UNIT_FACTORS[cleaned]?.baseUnit === 'pcs';
+}
+
 const props = defineProps<{
   transactionId: string;
   disabled?: boolean;
@@ -51,12 +102,14 @@ interface EditableItem {
   brand: string;
   quantity: number;
   unit: string;
+  packageSize: number | null;
+  packageUnit: string;
   normalizedQuantity: number | null;
   unitPrice: number;
   totalPrice: number;
   originalTotalPrice: number | null;
   discountAmount: number | null;
-  showDiscount: boolean;
+  showDetails: boolean;
   matchSource?: 'alias' | 'product' | 'new';
 }
 
@@ -108,6 +161,88 @@ const draftSum = computed(() =>
   Number(draftItems.value.reduce((sum, item) => sum + (Number(item.totalPrice) || 0), 0).toFixed(2)),
 );
 
+const productById = computed(() => new Map((products.value ?? []).map((p) => [p.id, p])));
+
+const computeItemPreview = (
+  item: EditableItem,
+): { normalizedQty: number; unit: BaseProductUnit; unitPrice: number } | null => {
+  const qty = Number(item.quantity);
+  const total = Number(item.totalPrice);
+  if (!Number.isFinite(qty) || qty <= 0 || !Number.isFinite(total) || total <= 0) return null;
+
+  const pkgSize = Number(item.packageSize);
+  const pkgUnitKey = item.packageUnit.trim().toLowerCase();
+  const lineConv = UNIT_FACTORS[item.unit.trim().toLowerCase()];
+  const pkgConv = UNIT_FACTORS[pkgUnitKey];
+
+  if (
+    Number.isFinite(pkgSize) &&
+    pkgSize > 0 &&
+    pkgConv &&
+    pkgConv.baseUnit !== 'pcs' &&
+    (!lineConv || lineConv.baseUnit === 'pcs')
+  ) {
+    const normalizedQty = qty * pkgSize * pkgConv.factor;
+    return {
+      normalizedQty: Number(normalizedQty.toFixed(4)),
+      unit: pkgConv.baseUnit,
+      unitPrice: total / normalizedQty,
+    };
+  }
+
+  if (lineConv) {
+    const normalizedQty = qty * lineConv.factor;
+    return {
+      normalizedQty: Number(normalizedQty.toFixed(4)),
+      unit: lineConv.baseUnit,
+      unitPrice: total / normalizedQty,
+    };
+  }
+
+  if (item.normalizedQuantity && item.normalizedQuantity > 0) {
+    const prodUnit =
+      item.productId !== NEW_GROUP_SENTINEL
+        ? (productById.value.get(item.productId)?.defaultUnit as BaseProductUnit | null)
+        : item.defaultUnit !== NONE_SENTINEL
+          ? (item.defaultUnit as BaseProductUnit)
+          : null;
+    if (prodUnit && BASE_PRODUCT_UNITS.includes(prodUnit)) {
+      return {
+        normalizedQty: item.normalizedQuantity,
+        unit: prodUnit,
+        unitPrice: total / item.normalizedQuantity,
+      };
+    }
+  }
+
+  return null;
+};
+
+const formatPreviewPrice = (price: number): string =>
+  new Intl.NumberFormat(undefined, { maximumFractionDigits: price >= 100 ? 0 : 2 }).format(price);
+
+const handleRawNameBlur = (item: EditableItem) => {
+  if (!item.packageSize && isCountUnit(item.unit)) {
+    const parsed = parsePackageFromName(item.rawName);
+    if (parsed) {
+      item.packageSize = parsed.size;
+      item.packageUnit = parsed.unit;
+    }
+  }
+};
+
+const handleQuickUnitChange = (item: EditableItem, nextUnit: string) => {
+  item.unit = nextUnit;
+  if (!isCountUnit(nextUnit)) {
+    item.packageSize = null;
+  }
+};
+
+const getSelectedProductDefaultUnit = (item: EditableItem): string | null => {
+  if (item.productId === NEW_GROUP_SENTINEL) return null;
+  return productById.value.get(item.productId)?.defaultUnit ?? null;
+};
+
 watch(
   attachments,
   (list) => {
@@ -123,23 +258,44 @@ watch(isDialogOpen, (open) => {
   if (!open) return;
   mismatchWarning.value = null;
   syncTransaction.value = userSettings.value?.receiptItems?.autoSyncTransactionCategories ?? true;
-  draftItems.value = (savedItems.value ?? []).map((item) => ({
-    key: item.id,
-    rawName: item.rawName,
-    productId: item.productId ?? NEW_GROUP_SENTINEL,
-    newProductName: '',
-    defaultUnit: NONE_SENTINEL,
-    categoryId: null,
-    brand: item.brand ?? '',
-    quantity: item.quantity,
-    unit: item.unit ?? '',
-    normalizedQuantity: item.normalizedQuantity,
-    unitPrice: item.unitPrice,
-    totalPrice: item.totalPrice,
-    originalTotalPrice: item.originalTotalPrice,
-    discountAmount: item.discountAmount,
-    showDiscount: Boolean(item.discountAmount || item.originalTotalPrice),
-  }));
+  draftItems.value = (savedItems.value ?? []).map((item) => {
+    const parsedFromName = isCountUnit(item.unit ?? '') ? parsePackageFromName(item.rawName) : null;
+    const savedProdUnit = item.productId ? productById.value.get(item.productId)?.defaultUnit : null;
+    const hasNormalizedMassVol =
+      Boolean(item.normalizedQuantity && item.normalizedQuantity > 0) &&
+      isCountUnit(item.unit ?? '') &&
+      Boolean(savedProdUnit && savedProdUnit !== 'pcs');
+    return {
+      key: item.id,
+      rawName: item.rawName,
+      productId: item.productId ?? NEW_GROUP_SENTINEL,
+      newProductName: '',
+      defaultUnit: NONE_SENTINEL,
+      categoryId: null,
+      brand: item.brand ?? '',
+      quantity: item.quantity,
+      unit: item.unit ?? 'db',
+      packageSize:
+        parsedFromName?.size ??
+        (hasNormalizedMassVol && item.quantity > 0
+          ? Number(
+              (
+                (item.normalizedQuantity! / item.quantity) *
+                (savedProdUnit === 'kg' ? 1000 : savedProdUnit === 'l' ? 1000 : 1)
+              ).toFixed(2),
+            )
+          : null),
+      packageUnit:
+        parsedFromName?.unit ??
+        (hasNormalizedMassVol ? (savedProdUnit === 'kg' ? 'g' : savedProdUnit === 'l' ? 'ml' : 'g') : 'g'),
+      normalizedQuantity: item.normalizedQuantity,
+      unitPrice: item.unitPrice,
+      totalPrice: item.totalPrice,
+      originalTotalPrice: item.originalTotalPrice,
+      discountAmount: item.discountAmount,
+      showDetails: Boolean(item.discountAmount || item.originalTotalPrice || item.brand),
+    };
+  });
 });
 
 const addEmptyRow = () => {
@@ -152,13 +308,15 @@ const addEmptyRow = () => {
     categoryId: null,
     brand: '',
     quantity: 1,
-    unit: 'pcs',
+    unit: 'db',
+    packageSize: null,
+    packageUnit: 'g',
     normalizedQuantity: null,
     unitPrice: 0,
     totalPrice: 0,
     originalTotalPrice: null,
     discountAmount: null,
-    showDiscount: false,
+    showDetails: false,
   });
 };
 
@@ -172,24 +330,29 @@ const handleExtract = async () => {
   mismatchWarning.value = null;
   try {
     const result = await extractAttachmentReceiptItems({ attachmentId: selectedAttachmentId.value });
-    draftItems.value = result.items.map((item, idx) => ({
-      key: `ai-${Date.now()}-${idx}`,
-      rawName: item.rawName,
-      productId: item.suggestedProductId ?? NEW_GROUP_SENTINEL,
-      newProductName: item.suggestedProductId ? '' : item.suggestedProductName,
-      defaultUnit: item.normalizedUnit ?? NONE_SENTINEL,
-      categoryId: item.suggestedCategoryId ?? null,
-      brand: item.brand ?? '',
-      quantity: item.quantity,
-      unit: item.unit ?? '',
-      normalizedQuantity: item.normalizedQuantity,
-      unitPrice: item.unitPrice,
-      totalPrice: item.totalPrice,
-      originalTotalPrice: item.originalTotalPrice,
-      discountAmount: item.discountAmount,
-      showDiscount: Boolean(item.discountAmount || item.originalTotalPrice),
-      matchSource: item.matchSource,
-    }));
+    draftItems.value = result.items.map((item, idx) => {
+      const parsedFromName = isCountUnit(item.unit ?? '') ? parsePackageFromName(item.rawName) : null;
+      return {
+        key: `ai-${Date.now()}-${idx}`,
+        rawName: item.rawName,
+        productId: item.suggestedProductId ?? NEW_GROUP_SENTINEL,
+        newProductName: item.suggestedProductId ? '' : item.suggestedProductName,
+        defaultUnit: item.normalizedUnit ?? NONE_SENTINEL,
+        categoryId: item.suggestedCategoryId ?? null,
+        brand: item.brand ?? '',
+        quantity: item.quantity,
+        unit: item.unit ?? 'db',
+        packageSize: parsedFromName?.size ?? null,
+        packageUnit: parsedFromName?.unit ?? 'g',
+        normalizedQuantity: item.normalizedQuantity,
+        unitPrice: item.unitPrice,
+        totalPrice: item.totalPrice,
+        originalTotalPrice: item.originalTotalPrice,
+        discountAmount: item.discountAmount,
+        showDetails: Boolean(item.discountAmount || item.originalTotalPrice),
+        matchSource: item.matchSource,
+      };
+    });
 
     if (result.totalMismatch && result.transactionTotal !== null) {
       mismatchWarning.value = { itemsTotal: result.itemsTotal, transactionTotal: result.transactionTotal };
@@ -231,17 +394,26 @@ const handleSave = async () => {
             : null;
       const origUnit = origTotal !== null ? Number((origTotal / qty).toFixed(4)) : null;
 
+      const hasPackage =
+        item.packageSize !== null &&
+        Number.isFinite(Number(item.packageSize)) &&
+        Number(item.packageSize) > 0 &&
+        Boolean(item.packageUnit.trim());
+      const preview = computeItemPreview(item);
+
       return {
         rawName: item.rawName.trim(),
         productId: resolvedProductId,
         newProductName: resolvedProductId ? null : item.newProductName.trim() || item.rawName.trim(),
-        defaultUnit: resolvedDefaultUnit,
+        defaultUnit: resolvedDefaultUnit ?? preview?.unit ?? null,
         categoryId: item.categoryId,
         brand: item.brand.trim() || null,
         quantity: qty,
         unit: item.unit.trim() || null,
-        normalizedQuantity: item.normalizedQuantity,
-        unitPrice: Number(item.unitPrice) || (qty > 0 ? paidTotal / qty : paidTotal),
+        packageSize: hasPackage && isCountUnit(item.unit) ? Number(item.packageSize) : null,
+        packageUnit: hasPackage && isCountUnit(item.unit) ? item.packageUnit.trim() : null,
+        normalizedQuantity: preview?.normalizedQty ?? null,
+        unitPrice: qty > 0 ? Number((paidTotal / qty).toFixed(4)) : paidTotal,
         totalPrice: paidTotal,
         originalUnitPrice: origUnit,
         originalTotalPrice: origTotal,
@@ -353,8 +525,8 @@ const handleSave = async () => {
           :key="item.key"
           class="border-border bg-card/60 space-y-2.5 rounded-xl border p-3 shadow-xs dark:shadow-none"
         >
-          <!-- Row 1: Primary item name + total price + discount toggle + delete -->
-          <div class="flex items-center gap-2">
+          <!-- Row 1: Name + total price + live unit-price preview + details toggle + delete -->
+          <div class="flex flex-wrap items-center gap-2 sm:flex-nowrap">
             <span
               v-if="item.matchSource"
               class="size-2 shrink-0 rounded-full"
@@ -370,7 +542,8 @@ const handleSave = async () => {
               v-model="item.rawName"
               type="text"
               :placeholder="$t('dialogs.manageTransaction.form.receiptItems.placeholders.rawName')"
-              class="border-input bg-input-background focus:border-ring focus:ring-ring/25 h-9 min-w-0 flex-1 rounded-md border px-2.5 text-sm font-medium focus:ring-[3px] focus:outline-hidden"
+              class="border-input bg-input-background focus:border-ring focus:ring-ring/25 h-9 min-w-[160px] flex-1 rounded-md border px-2.5 text-sm font-medium focus:ring-[3px] focus:outline-hidden"
+              @blur="handleRawNameBlur(item)"
             />
             <input
               v-model.number="item.totalPrice"
@@ -380,13 +553,20 @@ const handleSave = async () => {
               :placeholder="$t('dialogs.manageTransaction.form.receiptItems.placeholders.totalPrice')"
               class="border-input bg-input-background focus:border-ring focus:ring-ring/25 h-9 w-28 shrink-0 [appearance:textfield] rounded-md border px-2.5 text-right text-sm font-semibold tabular-nums focus:ring-[3px] focus:outline-hidden [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
             />
+            <span
+              v-if="computeItemPreview(item)"
+              class="bg-muted text-muted-foreground hidden shrink-0 rounded-md px-2 py-1 text-[11px] font-medium tabular-nums sm:inline-block"
+              :title="$t('dialogs.manageTransaction.form.receiptItems.unitPricePreviewHint')"
+            >
+              ≈ {{ formatPreviewPrice(computeItemPreview(item)!.unitPrice) }}/{{ computeItemPreview(item)!.unit }}
+            </span>
             <Button
               type="button"
-              :variant="item.showDiscount ? 'secondary' : 'ghost'"
+              :variant="item.showDetails ? 'secondary' : 'ghost'"
               size="icon-sm"
               class="shrink-0"
-              :title="$t('dialogs.manageTransaction.form.receiptItems.placeholders.discountToggle')"
-              @click="item.showDiscount = !item.showDiscount"
+              :title="$t('dialogs.manageTransaction.form.receiptItems.placeholders.moreDetailsToggle')"
+              @click="item.showDetails = !item.showDetails"
             >
               <PercentIcon class="size-3.5" />
             </Button>
@@ -395,8 +575,93 @@ const handleSave = async () => {
             </Button>
           </div>
 
-          <!-- Optional discount & original shelf price row -->
-          <div v-if="item.showDiscount" class="grid grid-cols-2 gap-2.5 @sm:grid-cols-4">
+          <!-- Row 2: Product group + quick qty / unit / optional pack size -->
+          <div class="grid grid-cols-1 gap-2 @md:grid-cols-12">
+            <div class="flex min-w-0 items-center gap-1.5 @md:col-span-6">
+              <Select v-model="item.productId">
+                <SelectTrigger size="sm" :class="item.productId === NEW_GROUP_SENTINEL ? 'w-36 shrink-0' : 'min-w-0 flex-1'">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem :value="NEW_GROUP_SENTINEL">
+                    {{ $t('dialogs.manageTransaction.form.receiptItems.newGroupOption') }}
+                  </SelectItem>
+                  <SelectItem v-for="product in products ?? []" :key="product.id" :value="product.id">
+                    {{ product.name }}{{ product.defaultUnit ? ` (${product.defaultUnit})` : '' }}
+                  </SelectItem>
+                </SelectContent>
+              </Select>
+              <input
+                v-if="item.productId === NEW_GROUP_SENTINEL"
+                v-model="item.newProductName"
+                type="text"
+                :placeholder="$t('dialogs.manageTransaction.form.receiptItems.placeholders.newProduct')"
+                class="border-input bg-input-background focus:border-ring focus:ring-ring/25 h-9 min-w-0 flex-1 rounded-md border px-2.5 text-sm focus:ring-[3px] focus:outline-hidden"
+              />
+              <StatusBadge v-else-if="getSelectedProductDefaultUnit(item)" variant="neutral" class="shrink-0">
+                {{ getSelectedProductDefaultUnit(item) }}
+              </StatusBadge>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-1.5 @md:col-span-6 @md:justify-end">
+              <input
+                v-model.number="item.quantity"
+                type="number"
+                step="any"
+                min="0"
+                :aria-label="$t('dialogs.manageTransaction.form.receiptItems.placeholders.quantity')"
+                :placeholder="$t('dialogs.manageTransaction.form.receiptItems.placeholders.quantity')"
+                class="border-input bg-input-background focus:border-ring focus:ring-ring/25 h-9 w-20 [appearance:textfield] rounded-md border px-2 text-right text-sm tabular-nums focus:ring-[3px] focus:outline-hidden [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+              />
+              <select
+                :value="QUICK_UNITS.includes(item.unit as (typeof QUICK_UNITS)[number]) ? item.unit : 'custom'"
+                class="border-input bg-input-background focus:border-ring focus:ring-ring/25 h-9 rounded-md border px-2 text-sm [color-scheme:dark] focus:ring-[3px] focus:outline-hidden"
+                @change="handleQuickUnitChange(item, ($event.target as HTMLSelectElement).value === 'custom' ? '' : ($event.target as HTMLSelectElement).value)"
+              >
+                <option v-for="u in QUICK_UNITS" :key="u" :value="u">{{ u }}</option>
+                <option value="custom">{{ $t('dialogs.manageTransaction.form.receiptItems.customUnit') }}</option>
+              </select>
+              <input
+                v-if="!QUICK_UNITS.includes(item.unit as (typeof QUICK_UNITS)[number])"
+                v-model="item.unit"
+                type="text"
+                :placeholder="$t('dialogs.manageTransaction.form.receiptItems.placeholders.unit')"
+                class="border-input bg-input-background focus:border-ring focus:ring-ring/25 h-9 w-20 rounded-md border px-2 text-sm focus:ring-[3px] focus:outline-hidden"
+              />
+              <template v-if="isCountUnit(item.unit)">
+                <span class="text-muted-foreground text-xs">×</span>
+                <input
+                  v-model.number="item.packageSize"
+                  type="number"
+                  step="any"
+                  min="0"
+                  :placeholder="$t('dialogs.manageTransaction.form.receiptItems.placeholders.packSize')"
+                  class="border-input bg-input-background focus:border-ring focus:ring-ring/25 h-9 w-20 [appearance:textfield] rounded-md border px-2 text-right text-sm tabular-nums focus:ring-[3px] focus:outline-hidden [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                />
+                <select
+                  v-model="item.packageUnit"
+                  class="border-input bg-input-background focus:border-ring focus:ring-ring/25 h-9 rounded-md border px-2 text-sm [color-scheme:dark] focus:ring-[3px] focus:outline-hidden"
+                >
+                  <option v-for="pu in PACKAGE_UNITS" :key="pu" :value="pu">{{ pu }}</option>
+                </select>
+              </template>
+            </div>
+          </div>
+
+          <!-- Collapsible Row 3: Brand, discount, original shelf price, and base-unit override for new groups -->
+          <div v-if="item.showDetails" class="border-border/50 grid grid-cols-2 gap-2.5 border-t pt-2.5 @sm:grid-cols-4">
+            <div class="grid gap-1">
+              <span class="text-muted-foreground text-[11px] font-medium">
+                {{ $t('dialogs.manageTransaction.form.receiptItems.placeholders.brand') }}
+              </span>
+              <input
+                v-model="item.brand"
+                type="text"
+                list="receipt-known-brands"
+                :placeholder="$t('dialogs.manageTransaction.form.receiptItems.placeholders.brand')"
+                class="border-input bg-input-background focus:border-ring focus:ring-ring/25 h-8 w-full rounded-md border px-2 text-xs focus:ring-[3px] focus:outline-hidden"
+              />
+            </div>
             <div class="grid gap-1">
               <span class="text-muted-foreground text-[11px] font-medium">
                 {{ $t('dialogs.manageTransaction.form.receiptItems.placeholders.originalTotalPrice') }}
@@ -423,92 +688,19 @@ const handleSave = async () => {
                 class="border-input bg-input-background focus:border-ring focus:ring-ring/25 h-8 w-full [appearance:textfield] rounded-md border px-2 text-right text-xs tabular-nums focus:ring-[3px] focus:outline-hidden [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
               />
             </div>
-          </div>
-
-          <!-- Row 2: Product group, brand, qty / unit / base unit -->
-          <div class="grid grid-cols-2 gap-2.5 @md:grid-cols-12">
-            <div class="col-span-2 grid gap-1 @md:col-span-5">
+            <div v-if="item.productId === NEW_GROUP_SENTINEL" class="grid gap-1">
               <span class="text-muted-foreground text-[11px] font-medium">
-                {{ $t('dialogs.manageTransaction.form.receiptItems.placeholders.newProduct') }}
+                {{ $t('dialogs.manageTransaction.form.receiptItems.placeholders.baseUnit') }}
               </span>
-              <div class="flex items-center gap-1.5">
-                <Select v-model="item.productId">
-                  <SelectTrigger size="sm" :class="item.productId === NEW_GROUP_SENTINEL ? 'w-36 shrink-0' : 'w-full'">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem :value="NEW_GROUP_SENTINEL">
-                      {{ $t('dialogs.manageTransaction.form.receiptItems.newGroupOption') }}
-                    </SelectItem>
-                    <SelectItem v-for="product in products ?? []" :key="product.id" :value="product.id">
-                      {{ product.name }}
-                    </SelectItem>
-                  </SelectContent>
-                </Select>
-                <input
-                  v-if="item.productId === NEW_GROUP_SENTINEL"
-                  v-model="item.newProductName"
-                  type="text"
-                  :placeholder="$t('dialogs.manageTransaction.form.receiptItems.placeholders.newProduct')"
-                  class="border-input bg-input-background focus:border-ring focus:ring-ring/25 h-9 min-w-0 flex-1 rounded-md border px-2.5 text-sm focus:ring-[3px] focus:outline-hidden"
-                />
-              </div>
-            </div>
-
-            <div class="col-span-2 grid gap-1 @sm:col-span-1 @md:col-span-3">
-              <span class="text-muted-foreground text-[11px] font-medium">
-                {{ $t('dialogs.manageTransaction.form.receiptItems.placeholders.brand') }}
-              </span>
-              <input
-                v-model="item.brand"
-                type="text"
-                list="receipt-known-brands"
-                :placeholder="$t('dialogs.manageTransaction.form.receiptItems.placeholders.brand')"
-                class="border-input bg-input-background focus:border-ring focus:ring-ring/25 h-9 w-full rounded-md border px-2.5 text-sm focus:ring-[3px] focus:outline-hidden"
-              />
-            </div>
-
-            <div class="col-span-2 grid grid-cols-3 gap-2 @md:col-span-4">
-              <div class="grid gap-1">
-                <span class="text-muted-foreground truncate text-[11px] font-medium">
-                  {{ $t('dialogs.manageTransaction.form.receiptItems.placeholders.quantity') }}
-                </span>
-                <input
-                  v-model.number="item.quantity"
-                  type="number"
-                  step="any"
-                  min="0"
-                  :placeholder="$t('dialogs.manageTransaction.form.receiptItems.placeholders.quantity')"
-                  class="border-input bg-input-background focus:border-ring focus:ring-ring/25 h-9 w-full [appearance:textfield] rounded-md border px-2 text-sm tabular-nums focus:ring-[3px] focus:outline-hidden [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
-                />
-              </div>
-
-              <div class="grid gap-1">
-                <span class="text-muted-foreground truncate text-[11px] font-medium">
-                  {{ $t('dialogs.manageTransaction.form.receiptItems.placeholders.unit') }}
-                </span>
-                <input
-                  v-model="item.unit"
-                  type="text"
-                  :placeholder="$t('dialogs.manageTransaction.form.receiptItems.placeholders.unit')"
-                  class="border-input bg-input-background focus:border-ring focus:ring-ring/25 h-9 w-full rounded-md border px-2 text-sm focus:ring-[3px] focus:outline-hidden"
-                />
-              </div>
-
-              <div class="grid gap-1">
-                <span class="text-muted-foreground truncate text-[11px] font-medium">
-                  {{ $t('dialogs.manageTransaction.form.receiptItems.placeholders.baseUnit') }}
-                </span>
-                <Select v-model="item.defaultUnit" :disabled="item.productId !== NEW_GROUP_SENTINEL">
-                  <SelectTrigger size="sm" class="w-full px-2">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem :value="NONE_SENTINEL">-</SelectItem>
-                    <SelectItem v-for="u in BASE_PRODUCT_UNITS" :key="u" :value="u">{{ u }}</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
+              <Select v-model="item.defaultUnit">
+                <SelectTrigger size="sm" class="h-8 w-full px-2 text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem :value="NONE_SENTINEL">-</SelectItem>
+                  <SelectItem v-for="u in BASE_PRODUCT_UNITS" :key="u" :value="u">{{ u }}</SelectItem>
+                </SelectContent>
+              </Select>
             </div>
           </div>
         </div>

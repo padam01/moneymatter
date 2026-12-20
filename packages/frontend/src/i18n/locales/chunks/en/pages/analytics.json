@@ -154,9 +154,31 @@
     "receiptItems": {
       "subtitle": "Track product unit price changes and spending by store and brand",
       "tabs": {
+        "inflation": "Inflation & Stores",
         "chart": "Chart & Analysis",
         "products": "Product Groups ({count})",
         "unprocessed": "Unprocessed Receipts ({count})"
+      },
+      "overview": {
+        "searchPlaceholder": "Search products or stores...",
+        "cheapestStore": "Cheapest store overall",
+        "cheapestStoreMeta": "Cheapest on {wins} of {shared} shared items",
+        "needTwoStores": "Buy the same product at 2+ stores to compare baskets.",
+        "biggestJump": "Biggest price jump",
+        "discountsSaved": "Saved via discounts",
+        "storeBasketTitle": "Overall store comparison",
+        "storeBasketSubtitle": "Spend-weighted price index across products bought at 2 or more stores (same unit only)",
+        "sharedItems": "Shared items",
+        "wins": "Cheapest wins",
+        "basketIndex": "Index",
+        "sharedSpent": "Shared spend",
+        "sharedMatrixTitle": "Price by store (shared products)",
+        "sharedMatrixSubtitle": "{count} products compared side-by-side — click any row to open its chart"
+      },
+      "unitWarnings": {
+        "title": "Mixed units detected on {count} product group(s) — incompatible items excluded from unit-price math",
+        "fixButton": "Fix units",
+        "excludedBadge": "{count} mismatched unit(s) excluded"
       },
       "filters": {
         "product": "Product group",
@@ -180,7 +202,8 @@
         "seriesBy": "Group series by",
         "granularity": "Interval",
         "dateFrom": "From date",
-        "dateTo": "To date"
+        "dateTo": "To date",
+        "moreFilters": "More filters"
       },
       "metrics": {
         "unitPrice": "Unit price",
@@ -244,7 +267,19 @@
       },
       "inflation": {
         "title": "Personal inflation basket",
-        "summaryLine": "{increased} up · {decreased} down · {unchanged} stable"
+        "summaryLine": "{increased} up · {decreased} down · {unchanged} stable",
+        "monthlyCurveTitle": "Monthly personal inflation index",
+        "monthlyCurveSubtitle": "Base = 100 at the first month using monthly average unit prices (reduces single-promo noise)",
+        "needTwoMonths": "Need repeat purchases in at least 2 different months to draw the index curve.",
+        "vsStart": "vs Start",
+        "trackedLabel": "Tracked items",
+        "sortChange": "By %",
+        "sortSpent": "By spend",
+        "sortName": "By name",
+        "firstAvg": "First avg",
+        "latestAvg": "Latest avg",
+        "spent": "Spent",
+        "change": "Change"
       },
       "products": {
         "searchPlaceholder": "Search product groups...",
