@@ -3,6 +3,7 @@ import { loadPayeeLookup, loadPayees } from '@/api/payees';
 import {
   extractAttachmentReceiptItems,
   loadBrands,
+  loadPendingEmailReceipts,
   loadProducts,
   loadReceiptItemsAnalytics,
   loadUnprocessedReceiptAttachments,
@@ -14,6 +15,7 @@ import { PillTabs, type PillTabItem } from '@/components/lib/ui/pill-tabs';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/lib/ui/select';
 import { StatusBadge } from '@/components/lib/ui/status-badge';
 import { useNotificationCenter } from '@/components/notification-center';
+import EmailReceiptInbox from '@/components/receipt-items/email-receipt-inbox.vue';
 import OpenTransactionModal from '@/components/receipt-items/open-transaction-modal.vue';
 import ProductGroupsManager from '@/components/receipt-items/product-groups-manager.vue';
 import ReceiptMultiSelect, { type ReceiptMultiSelectOption } from '@/components/receipt-items/receipt-multi-select.vue';
@@ -39,6 +41,7 @@ import {
   FileTextIcon,
   FolderTreeIcon,
   ImageIcon,
+  InboxIcon,
   LoaderCircleIcon,
   PackageIcon,
   PercentIcon,
@@ -76,7 +79,7 @@ onMounted(() => {
   }
 });
 
-type ActiveTab = 'inflation' | 'chart' | 'products' | 'unprocessed';
+type ActiveTab = 'inflation' | 'chart' | 'products' | 'inbox' | 'unprocessed';
 const activeTab = ref<ActiveTab>('inflation');
 const openTransactionModalRef = ref<InstanceType<typeof OpenTransactionModal> | null>(null);
 const showMoreFilters = ref(false);
@@ -125,6 +128,11 @@ const { data: brands } = useQuery({
 const { data: unprocessed } = useQuery({
   queryKey: ['receipt-unprocessed-attachments'],
   queryFn: () => loadUnprocessedReceiptAttachments(),
+});
+
+const { data: pendingEmailInbox } = useQuery({
+  queryKey: ['email-receipt-inbox', 'pending'],
+  queryFn: () => loadPendingEmailReceipts({ status: 'pending' }),
 });
 
 const hasSpecificProduct = computed(() => selectedProductIds.value.length > 0);
@@ -201,6 +209,11 @@ const mainTabs = computed<PillTabItem[]>(() => [
     value: 'products',
     label: t('analytics.receiptItems.tabs.products', { count: allProducts.value?.length ?? 0 }),
     icon: PackageIcon,
+  },
+  {
+    value: 'inbox',
+    label: t('analytics.receiptItems.tabs.inbox', { count: pendingEmailInbox.value?.length ?? 0 }),
+    icon: InboxIcon,
   },
   {
     value: 'unprocessed',
@@ -1583,7 +1596,14 @@ const handleProcessAll = async () => {
       </div>
     </template>
 
-    <!-- TAB 3: UNPROCESSED OLD RECEIPTS -->
+    <!-- TAB: EMAIL RECEIPT INBOX (OPTION A) -->
+    <template v-else-if="activeTab === 'inbox'">
+      <div class="border-border bg-card shadow-card rounded-xl border p-4 dark:shadow-none">
+        <EmailReceiptInbox @open-transaction="(id) => openTransactionModalRef?.openTransaction({ transactionId: id })" />
+      </div>
+    </template>
+
+    <!-- TAB: UNPROCESSED OLD RECEIPTS -->
     <template v-else>
       <div class="border-border bg-card shadow-card grid gap-4 rounded-xl border p-4 dark:shadow-none">
         <div class="flex flex-wrap items-center justify-between gap-3">

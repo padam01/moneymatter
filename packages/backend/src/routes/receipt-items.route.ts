@@ -1,9 +1,14 @@
 import {
+  attachPendingEmailReceiptController,
   brandItemsController,
   deleteProductAliasController,
   deleteProductController,
+  dismissAllPendingEmailReceiptsController,
+  dismissPendingEmailReceiptController,
   extractAttachmentItemsController,
+  getPendingEmailReceiptFileController,
   listBrandsController,
+  listPendingEmailReceiptsController,
   listProductsController,
   listTransactionReceiptItemsController,
   listUnprocessedAttachmentsController,
@@ -13,6 +18,7 @@ import {
   receiptItemsAnalyticsController,
   renameBrandController,
   saveTransactionReceiptItemsController,
+  searchEmailInboxTransactionsController,
   seedReceiptCategoriesController,
   syncAllTransactionsCategoriesController,
   syncTransactionCategoriesController,
@@ -54,5 +60,12 @@ router.post('/brands/merge', authenticateSession, mergeBrandsController);
 router.get('/brands/:normalizedBrand/items', authenticateSession, brandItemsController);
 
 router.get('/analytics', authenticateSession, receiptItemsAnalyticsController);
+
+router.get('/email-inbox', authenticateSession, listPendingEmailReceiptsController);
+router.get('/email-inbox/transactions', authenticateSession, searchEmailInboxTransactionsController);
+router.post('/email-inbox/dismiss-all', authenticateSession, dismissAllPendingEmailReceiptsController);
+router.get('/email-inbox/:id/file', authenticateSession, getPendingEmailReceiptFileController);
+router.post('/email-inbox/:id/attach', authenticateSession, attachPendingEmailReceiptController);
+router.post('/email-inbox/:id/dismiss', authenticateSession, dismissPendingEmailReceiptController);
 
 export default router;

@@ -1,24 +1,15 @@
-import {
-  ACCOUNT_STATUSES,
-  ACCOUNT_TYPES,
-  ATTACHMENTS_MAX_PER_TRANSACTION,
-  ATTACHMENT_MAX_FILE_BYTES,
-  PAYMENT_TYPES,
-  TRANSACTION_TRANSFER_NATURE,
-  TRANSACTION_TYPES,
-} from '@bt/shared/types';
-import { Money } from '@common/types/money';
-import { NotFoundError, Unauthorized, ValidationError } from '@js/errors';
-import Accounts from '@models/accounts.model';
-import TransactionAttachments from '@models/transaction-attachments.model';
+import { ATTACHMENT_MAX_FILE_BYTES } from '@bt/shared/types';
+import { Unauthorized, ValidationError } from '@js/errors';
+import { logger } from '@js/utils/logger';
+import PendingEmailReceipts from '@models/pending-email-receipts.model';
 import TransactionWebhooks from '@models/transaction-webhooks.model';
 import Transactions from '@models/transactions.model';
-import { detectMimeType, sanitizeFilename, uploadAttachment } from '@services/attachments/attachments.service';
-import { autoExtractReceiptItemsForAttachment } from '@services/receipt-items/receipt-items.service';
-import { createTransaction } from '@services/transactions/create-transaction';
+import { detectMimeType, sanitizeFilename } from '@services/attachments/attachments.service';
+import { deleteObject, putObject } from '@services/attachments/storage';
 import crypto from 'node:crypto';
-import { Op } from 'sequelize';
+import { v7 as uuidv7 } from 'uuid';
 
+import { emailInboxStorageKey } from './email-receipt-inbox.service';
 import {
   extractFromText,
   hashToken,
@@ -28,8 +19,9 @@ import {
 } from './ingest-notification.service';
 
 export interface IngestWebhookReceiptResult {
-  status: 'attached' | 'created' | 'duplicate';
-  transactionId: string;
+  status: 'queued' | 'duplicate';
+  receiptId: string | null;
+  transactionId: string | null;
   attachmentId: string | null;
   matchedExisting: boolean;
   isPlanned: boolean;
@@ -59,9 +51,12 @@ const buildExternalRef = ({
 
 /**
  * Public token-authenticated receipt/invoice upload endpoint designed for a lightweight
- * external IMAP watcher (or iOS Shortcut). Validates magic bytes, deduplicates by email
- * messageId/content hash, attaches to a matching expense within ±5 days when the amount
- * matches, or otherwise creates a planned placeholder transaction without altering synced balances.
+ * external IMAP watcher (or iOS Shortcut).
+ *
+ * Safety-first inbox design (Option A): NEVER auto-attaches to an existing transaction and
+ * NEVER creates a 0-amount planned placeholder transaction in the ledger. Every unique
+ * file lands in `PendingEmailReceipts` for preview and 1-click manual approval inside
+ * Analytics -> Receipt Items -> Email Inbox.
  */
 export const ingestWebhookReceipt = async ({
   rawToken,
@@ -73,7 +68,6 @@ export const ingestWebhookReceipt = async ({
   date,
   amountParam,
   currencyParam,
-  autoExtract,
 }: {
   rawToken: string;
   bytes: Buffer;
@@ -117,22 +111,44 @@ export const ingestWebhookReceipt = async ({
 
   const externalReference = buildExternalRef({ messageId, filename, bytes });
 
-  // Idempotency guard: skip duplicate email attachments
-  const existingByRef = await Transactions.findOne({
+  // Deduplicate across both the Email Inbox (pending, attached, or dismissed) and legacy Transactions rows.
+  const existingInbox = await PendingEmailReceipts.findOne({
     where: { userId: webhook.userId, externalReference },
-    attributes: ['id', 'isPlanned'],
+    attributes: ['id', 'attachedTransactionId', 'attachedAttachmentId'],
   });
-  if (existingByRef) {
+  if (existingInbox) {
     webhook.lastTriggeredAt = new Date();
     webhook.lastStatus = 'receipt_duplicate';
     webhook.lastPayloadSummary = `${filename} (duplicate)`.slice(0, 480);
     await webhook.save();
     return {
       status: 'duplicate',
-      transactionId: existingByRef.id,
+      receiptId: existingInbox.id,
+      transactionId: existingInbox.attachedTransactionId ?? null,
+      attachmentId: existingInbox.attachedAttachmentId ?? null,
+      matchedExisting: Boolean(existingInbox.attachedTransactionId),
+      isPlanned: false,
+      mimeType,
+      filename,
+    };
+  }
+
+  const existingLegacyTx = await Transactions.findOne({
+    where: { userId: webhook.userId, externalReference },
+    attributes: ['id'],
+  });
+  if (existingLegacyTx) {
+    webhook.lastTriggeredAt = new Date();
+    webhook.lastStatus = 'receipt_duplicate';
+    webhook.lastPayloadSummary = `${filename} (duplicate)`.slice(0, 480);
+    await webhook.save();
+    return {
+      status: 'duplicate',
+      receiptId: null,
+      transactionId: existingLegacyTx.id,
       attachmentId: null,
       matchedExisting: true,
-      isPlanned: Boolean(existingByRef.isPlanned),
+      isPlanned: false,
       mimeType,
       filename,
     };
@@ -149,146 +165,51 @@ export const ingestWebhookReceipt = async ({
     parsedAmount = parsedFromSubject.amount;
   }
   const absAmount = parsedAmount !== null && parsedAmount !== 0 ? Math.abs(parsedAmount) : null;
+  const parsedCurrencyCode = normalizeCurrency(currencyParam) ?? parsedFromSubject.currencyCode ?? null;
+  const emailDate = date && !Number.isNaN(Date.parse(date)) ? new Date(date) : new Date();
 
-  const txTime = date && !Number.isNaN(Date.parse(date)) ? new Date(date) : new Date();
+  const id = uuidv7();
+  const key = emailInboxStorageKey({ userId: webhook.userId, id });
+  await putObject({ key, body: bytes, contentType: mimeType });
 
-  const defaultAccount = webhook.defaultAccountId
-    ? await Accounts.findOne({ where: { id: webhook.defaultAccountId, userId: webhook.userId } })
-    : await Accounts.findOne({
-        where: { userId: webhook.userId, status: ACCOUNT_STATUSES.active },
-        order: [['id', 'ASC']],
-      });
-
-  if (!defaultAccount) {
-    throw new NotFoundError({ message: 'No active target account found for webhook' });
-  }
-
-  const currencyCode =
-    normalizeCurrency(currencyParam) ?? parsedFromSubject.currencyCode ?? defaultAccount.currencyCode;
-
-  // Try matching an existing expense transaction within ±5 days when amount is known
-  let matchedTx: Transactions | null = null;
-  if (absAmount !== null) {
-    const windowStart = new Date(txTime.getTime() - 5 * 86_400_000);
-    const windowEnd = new Date(txTime.getTime() + 5 * 86_400_000);
-    const candidates = await Transactions.findAll({
-      where: {
-        userId: webhook.userId,
-        transactionType: TRANSACTION_TYPES.expense,
-        time: { [Op.gte]: windowStart, [Op.lte]: windowEnd },
-      },
-      attributes: ['id', 'amount', 'currencyCode', 'isPlanned', 'time'],
-      order: [['time', 'DESC']],
-      limit: 50,
-    });
-
-    const tol = Math.max(0.5, absAmount * 0.01);
-    for (const candidate of candidates) {
-      const sameCurrency = candidate.currencyCode.toUpperCase() === currencyCode.toUpperCase();
-      if (!sameCurrency) continue;
-      if (Math.abs(Math.abs(candidate.amount.toNumber()) - absAmount) <= tol) {
-        const attCount = await TransactionAttachments.count({ where: { transactionId: candidate.id } });
-        if (attCount < ATTACHMENTS_MAX_PER_TRANSACTION) {
-          matchedTx = candidate;
-          break;
-        }
-      }
-    }
-  }
-
-  if (matchedTx) {
-    const attachment = await uploadAttachment({
+  try {
+    await PendingEmailReceipts.create({
+      id,
       userId: webhook.userId,
-      transactionId: matchedTx.id,
+      webhookId: webhook.id,
+      status: 'pending',
+      externalReference,
       filename,
-      bytes,
-    });
-
-    if (autoExtract !== false) {
-      void autoExtractReceiptItemsForAttachment({
-        userId: webhook.userId,
-        attachmentId: attachment.id,
-        transactionId: matchedTx.id,
-      });
-    }
-
-    webhook.lastTriggeredAt = new Date();
-    webhook.lastStatus = 'receipt_attached';
-    webhook.lastPayloadSummary = `${filename} -> attached (${absAmount ?? '?'} ${currencyCode})`.slice(0, 480);
-    await webhook.save();
-
-    return {
-      status: 'attached',
-      transactionId: matchedTx.id,
-      attachmentId: attachment.id,
-      matchedExisting: true,
-      isPlanned: Boolean(matchedTx.isPlanned),
       mimeType,
-      filename,
-    };
-  }
-
-  // Otherwise create a safe planned placeholder transaction so balances aren't corrupted
-  const isSyncedAccount = defaultAccount.type !== ACCOUNT_TYPES.system;
-  const saveAsPlanned = absAmount === null ? true : isSyncedAccount && webhook.saveAsPlannedOnSynced;
-  const isCrossCurrency = currencyCode.toUpperCase() !== defaultAccount.currencyCode.toUpperCase();
-
-  const noteParts = [
-    '[Email Receipt]',
-    subject?.trim(),
-    sender?.trim() ? `(${sender.trim()})` : null,
-    !subject?.trim() ? filename : null,
-  ].filter(Boolean);
-
-  const [createdTx] = await createTransaction({
-    userId: webhook.userId,
-    accountId: defaultAccount.id,
-    amount: Money.fromDecimal(absAmount ?? 0),
-    transactionType: TRANSACTION_TYPES.expense,
-    paymentType: PAYMENT_TYPES.bankTransfer,
-    transferNature: TRANSACTION_TRANSFER_NATURE.not_transfer,
-    time: txTime,
-    note: noteParts.join(' ').slice(0, 480),
-    rawMerchantName: sender?.trim() || parsedFromSubject.merchant || null,
-    externalReference,
-    isPlanned: saveAsPlanned,
-    ...(isCrossCurrency
-      ? {
-          originalAmount: Money.fromDecimal(absAmount ?? 0),
-          originalCurrencyCode: currencyCode.toUpperCase(),
-        }
-      : {}),
-  });
-
-  const attachment = await uploadAttachment({
-    userId: webhook.userId,
-    transactionId: createdTx.id,
-    filename,
-    bytes,
-  });
-
-  if (autoExtract !== false) {
-    void autoExtractReceiptItemsForAttachment({
-      userId: webhook.userId,
-      attachmentId: attachment.id,
-      transactionId: createdTx.id,
+      size: bytes.length,
+      storageKey: key,
+      subject: subject?.trim().slice(0, 500) || null,
+      sender: sender?.trim().slice(0, 300) || null,
+      emailDate,
+      parsedAmount: absAmount,
+      parsedCurrencyCode,
     });
+  } catch (error) {
+    await deleteObject({ key }).catch((cleanupErr) => {
+      logger.error(cleanupErr as Error, { context: 'failed to remove inbox blob after insert failure' });
+    });
+    throw error;
   }
 
   webhook.lastTriggeredAt = new Date();
-  webhook.lastStatus = 'receipt_created';
-  webhook.lastPayloadSummary = `${filename}${absAmount !== null ? ` (${absAmount} ${currencyCode})` : ' (pending amount)'}`.slice(
-    0,
-    480,
-  );
+  webhook.lastStatus = 'receipt_queued';
+  webhook.lastPayloadSummary = `${filename} -> inbox${absAmount !== null ? ` (${absAmount} ${parsedCurrencyCode ?? ''})` : ''}`
+    .trim()
+    .slice(0, 480);
   await webhook.save();
 
   return {
-    status: 'created',
-    transactionId: createdTx.id,
-    attachmentId: attachment.id,
+    status: 'queued',
+    receiptId: id,
+    transactionId: null,
+    attachmentId: null,
     matchedExisting: false,
-    isPlanned: saveAsPlanned,
+    isPlanned: false,
     mimeType,
     filename,
   };

@@ -1,9 +1,15 @@
 import { api } from '@/api/_api';
+import { fetchBinaryDownload } from '@/api/_binary-download';
 import type {
+  AttachEmailReceiptResult,
+  AttachmentMimeType,
   BaseProductUnit,
   BatchSyncReceiptsResult,
   BrandSummary,
+  EmailReceiptCandidateMatch,
+  EmailReceiptStatus,
   ExtractReceiptItemsResult,
+  PendingEmailReceiptModel,
   ProductDetailItem,
   ProductDetailsResponse,
   ProductSummary,
@@ -189,3 +195,50 @@ export const syncReceiptTransaction = async ({
 
 export const syncAllReceiptTransactions = async (): Promise<BatchSyncReceiptsResult> =>
   api.post('/receipt-items/transactions/sync-all-categories');
+
+export const loadPendingEmailReceipts = async ({
+  status = 'pending',
+}: {
+  status?: EmailReceiptStatus | 'all';
+} = {}): Promise<PendingEmailReceiptModel[]> => api.get('/receipt-items/email-inbox', { status });
+
+export const searchEmailInboxTransactions = async ({
+  query,
+}: {
+  query?: string;
+} = {}): Promise<EmailReceiptCandidateMatch[]> =>
+  api.get('/receipt-items/email-inbox/transactions', { q: query?.trim() || undefined });
+
+export const loadPendingEmailReceiptFile = async ({
+  id,
+  mimeType,
+}: {
+  id: string;
+  mimeType: AttachmentMimeType;
+}): Promise<Blob> => {
+  const { blob } = await fetchBinaryDownload({
+    path: `/receipt-items/email-inbox/${id}/file`,
+    method: 'GET',
+    accept: `${mimeType}, application/json`,
+    feature: 'email-receipt-inbox',
+  });
+
+  return blob.type === mimeType ? blob : new Blob([blob], { type: mimeType });
+};
+
+export const attachPendingEmailReceipt = async ({
+  id,
+  transactionId,
+  triggerExtract = false,
+}: {
+  id: string;
+  transactionId: string;
+  triggerExtract?: boolean;
+}): Promise<AttachEmailReceiptResult> =>
+  api.post(`/receipt-items/email-inbox/${id}/attach`, { transactionId, triggerExtract });
+
+export const dismissPendingEmailReceipt = async ({ id }: { id: string }): Promise<PendingEmailReceiptModel> =>
+  api.post(`/receipt-items/email-inbox/${id}/dismiss`);
+
+export const dismissAllPendingEmailReceipts = async (): Promise<{ dismissed: number }> =>
+  api.post('/receipt-items/email-inbox/dismiss-all');

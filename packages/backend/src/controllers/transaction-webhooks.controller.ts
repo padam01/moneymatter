@@ -113,7 +113,7 @@ export const handleReceiptWebhook = async (req: Request, res: Response) => {
       autoExtract: queryStr('autoExtract') === '0' ? false : true,
     });
 
-    return res.status(result.status === 'created' ? 201 : 200).json(result);
+    return res.status(result.status === 'queued' ? 201 : 200).json(result);
   } catch (error) {
     return errorHandler(res, error as Error);
   }

@@ -1,3 +1,4 @@
+import type { AttachmentMimeType } from './attachments';
 import type { RecordId } from './record-id';
 
 export const ITEMS_EXTRACTION_STATUSES = ['pending', 'completed', 'failed'] as const;
@@ -355,4 +356,44 @@ export interface SeedReceiptCategoriesResult {
   createdCount: number;
   existingCount: number;
   createdNames: string[];
+}
+
+export const EMAIL_RECEIPT_STATUSES = ['pending', 'attached', 'dismissed'] as const;
+export type EmailReceiptStatus = (typeof EMAIL_RECEIPT_STATUSES)[number];
+
+export interface EmailReceiptCandidateMatch {
+  transactionId: RecordId;
+  time: string;
+  amount: number;
+  currencyCode: string;
+  payeeName: string | null;
+  accountName: string | null;
+  note: string | null;
+  attachmentCount: number;
+  score: number;
+  matchReasons: Array<'exact_amount' | 'near_amount' | 'store_match' | 'date_close'>;
+}
+
+export interface PendingEmailReceiptModel {
+  id: RecordId;
+  status: EmailReceiptStatus;
+  filename: string;
+  mimeType: AttachmentMimeType;
+  size: number;
+  subject: string | null;
+  sender: string | null;
+  emailDate: string;
+  parsedAmount: number | null;
+  parsedCurrencyCode: string | null;
+  attachedTransactionId: RecordId | null;
+  attachedAttachmentId: RecordId | null;
+  processedAt: string | null;
+  createdAt: string;
+  candidates: EmailReceiptCandidateMatch[];
+}
+
+export interface AttachEmailReceiptResult {
+  receipt: PendingEmailReceiptModel;
+  transactionId: RecordId;
+  attachmentId: RecordId;
 }

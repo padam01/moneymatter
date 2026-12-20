@@ -1,5 +1,4 @@
-import {
-  API_ERROR_CODES,
+import { API_ERROR_CODES,
   BASE_PRODUCT_UNITS,
   FEATURES,
   RECEIPT_ANALYTICS_GRANULARITIES,
@@ -9,6 +8,7 @@ import {
 } from '@bt/shared/types';
 import { recordId } from '@common/lib/zod/custom-types';
 import { createController } from '@controllers/helpers/controller-factory';
+import { streamToResponse } from '@controllers/helpers/stream-to-response';
 import { ForbiddenError } from '@js/errors';
 import { getRequestFeatureAccess } from '@middlewares/entitlements';
 import {
@@ -36,6 +36,14 @@ import {
   syncAllTransactionsFromReceiptItems,
   syncTransactionFromReceiptItems,
 } from '@services/receipt-items/sync-transaction-from-items.service';
+import {
+  attachPendingEmailReceipt,
+  dismissAllPendingEmailReceipts,
+  dismissPendingEmailReceipt,
+  getPendingEmailReceiptFile,
+  listPendingEmailReceipts,
+  searchEmailInboxTransactions,
+} from '@services/webhooks/email-receipt-inbox.service';
 import { z } from 'zod';
 
 const transactionParamsSchema = z.object({
@@ -337,5 +345,100 @@ export const syncTransactionCategoriesController = createController(
 
 export const syncAllTransactionsCategoriesController = createController(emptySchema, async ({ user }) => {
   const data = await syncAllTransactionsFromReceiptItems({ userId: user.id });
+  return { data };
+});
+
+const listEmailInboxSchema = z.object({
+  query: z.object({
+    status: z.enum(['pending', 'attached', 'dismissed', 'all']).optional(),
+  }),
+});
+
+const searchEmailInboxTxSchema = z.object({
+  query: z.object({
+    q: z.string().trim().max(120).optional(),
+  }),
+});
+
+const emailReceiptParamsSchema = z.object({
+  params: z.object({ id: recordId() }),
+});
+
+const attachEmailReceiptSchema = z.object({
+  params: z.object({ id: recordId() }),
+  body: z.object({
+    transactionId: recordId(),
+    triggerExtract: z.boolean().optional(),
+  }),
+});
+
+export const listPendingEmailReceiptsController = createController(
+  listEmailInboxSchema,
+  async ({ user, query }) => {
+    const data = await listPendingEmailReceipts({
+      userId: user.id,
+      status: query.status ?? 'pending',
+    });
+    return { data };
+  },
+);
+
+export const searchEmailInboxTransactionsController = createController(
+  searchEmailInboxTxSchema,
+  async ({ user, query }) => {
+    const data = await searchEmailInboxTransactions({
+      userId: user.id,
+      query: query.q,
+    });
+    return { data };
+  },
+);
+
+export const getPendingEmailReceiptFileController = createController(
+  emailReceiptParamsSchema,
+  async ({ user, params, res }) => {
+    const { receipt, stream } = await getPendingEmailReceiptFile({ userId: user.id, id: params.id });
+
+    res.setHeader('Content-Type', receipt.mimeType);
+    res.setHeader('Content-Length', String(receipt.size));
+    res.setHeader('Content-Disposition', `inline; filename*=UTF-8''${encodeURIComponent(receipt.filename)}`);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'private, max-age=300');
+
+    await streamToResponse({
+      res,
+      stream,
+      failure: {
+        message: 'Email receipt preview stream failed',
+        code: 'EMAIL_RECEIPT_STREAM_FAILED',
+        context: { receiptId: params.id },
+      },
+    });
+  },
+);
+
+export const attachPendingEmailReceiptController = createController(
+  attachEmailReceiptSchema,
+  async ({ user, params, body }) => {
+    const data = await attachPendingEmailReceipt({
+      userId: user.id,
+      id: params.id,
+      transactionId: body.transactionId,
+      triggerExtract: body.triggerExtract ?? false,
+    });
+    return { data };
+  },
+);
+
+export const dismissPendingEmailReceiptController = createController(
+  emailReceiptParamsSchema,
+  async ({ user, params }) => {
+    const data = await dismissPendingEmailReceipt({ userId: user.id, id: params.id });
+    return { data };
+  },
+);
+
+export const dismissAllPendingEmailReceiptsController = createController(emptySchema, async ({ user }) => {
+  const data = await dismissAllPendingEmailReceipts({ userId: user.id });
   return { data };
 });

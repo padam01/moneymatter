@@ -354,7 +354,13 @@ def scan_account(
             print(f"[account={account.label}] No emails found in lookback window.")
             return 0, 0, 0
 
-        msg_ids = data[0].split()[-max_messages:]
+        raw_ids = data[0].split()
+        msg_ids = raw_ids[-max_messages:] if max_messages > 0 else raw_ids
+        if max_messages <= 0 and len(msg_ids) > 200:
+            print(
+                f"[account={account.label}] [warn] IMAP_MAX_MESSAGES={max_messages} disables the limit; "
+                f"scanning all {len(msg_ids)} matching email(s) since {since_date}."
+            )
         print(f"[account={account.label}] Scanning {len(msg_ids)} recent email(s) sequentially...")
 
         for num in reversed(msg_ids):
