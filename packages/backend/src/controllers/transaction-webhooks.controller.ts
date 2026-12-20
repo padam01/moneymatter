@@ -1,3 +1,4 @@
+import { ATTACHMENT_FILENAME_HEADER } from '@bt/shared/types';
 import { errorHandler } from '@controllers/helpers';
 import { createController } from '@controllers/helpers/controller-factory';
 import {
@@ -8,6 +9,7 @@ import {
   rotateTransactionWebhookToken,
   updateTransactionWebhook,
 } from '@services/webhooks/ingest-notification.service';
+import { ingestWebhookReceipt } from '@services/webhooks/ingest-receipt.service';
 import { generateScriptableWidgetJs } from '@services/webhooks/scriptable-template.service';
 import { getWidgetSummaryByToken } from '@services/webhooks/widget-summary.service';
 import type { Request, Response } from 'express';
@@ -76,6 +78,41 @@ export const handleIngestWebhook = async (req: Request, res: Response) => {
       rawToken,
       rawBody: req.body,
     });
+    return res.status(result.status === 'created' ? 201 : 200).json(result);
+  } catch (error) {
+    return errorHandler(res, error as Error);
+  }
+};
+
+const safeDecodeHeader = (val: string | undefined): string | undefined => {
+  if (!val) return undefined;
+  try {
+    return decodeURIComponent(val);
+  } catch {
+    return val;
+  }
+};
+
+/** Public token-authenticated receipt/invoice upload endpoint (used by the standalone Python IMAP watcher). */
+export const handleReceiptWebhook = async (req: Request, res: Response) => {
+  try {
+    const rawToken = typeof req.params.token === 'string' ? req.params.token : '';
+    const queryStr = (key: string): string | undefined =>
+      typeof req.query[key] === 'string' ? (req.query[key] as string) : undefined;
+
+    const result = await ingestWebhookReceipt({
+      rawToken,
+      bytes: Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0),
+      filename: safeDecodeHeader(req.get(ATTACHMENT_FILENAME_HEADER)) ?? queryStr('filename'),
+      subject: safeDecodeHeader(req.get('X-Email-Subject')) ?? queryStr('subject'),
+      sender: safeDecodeHeader(req.get('X-Email-Sender')) ?? queryStr('sender'),
+      messageId: safeDecodeHeader(req.get('X-Email-Message-Id')) ?? queryStr('messageId'),
+      date: safeDecodeHeader(req.get('X-Email-Date')) ?? queryStr('date'),
+      amountParam: queryStr('amount'),
+      currencyParam: queryStr('currency'),
+      autoExtract: queryStr('autoExtract') === '0' ? false : true,
+    });
+
     return res.status(result.status === 'created' ? 201 : 200).json(result);
   } catch (error) {
     return errorHandler(res, error as Error);

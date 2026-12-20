@@ -21,7 +21,7 @@ import { createTransaction } from '@services/transactions/create-transaction';
 import crypto from 'node:crypto';
 import { Op } from 'sequelize';
 
-const hashToken = (token: string): string => crypto.createHash('sha256').update(token).digest('hex');
+export const hashToken = (token: string): string => crypto.createHash('sha256').update(token).digest('hex');
 
 const generateSecretToken = (): { rawToken: string; tokenHash: string; tokenPrefix: string } => {
   const rawToken = crypto.randomBytes(24).toString('base64url');
@@ -178,7 +178,7 @@ const CURRENCY_ALIASES: Record<string, string> = {
   ron: 'RON',
 };
 
-const normalizeCurrency = (raw?: string | null): string | null => {
+export const normalizeCurrency = (raw?: string | null): string | null => {
   if (!raw) return null;
   const key = raw.trim().toLowerCase();
   const aliased = CURRENCY_ALIASES[key];
@@ -187,7 +187,7 @@ const normalizeCurrency = (raw?: string | null): string | null => {
   return null;
 };
 
-const parseLocalizedNumber = (raw: string): number | null => {
+export const parseLocalizedNumber = (raw: string): number | null => {
   let cleaned = raw.replace(/[\s\u00A0\u202F]/g, '').replace(/[−–]/g, '-');
   const sign = cleaned.startsWith('-') ? -1 : 1;
   cleaned = cleaned.replace(/^[+-]/, '');
@@ -273,7 +273,7 @@ const EXPENSE_KEYWORDS = [
   'debit',
 ];
 
-const extractFromText = (
+export const extractFromText = (
   text: string,
 ): {
   amount: number | null;
@@ -334,7 +334,7 @@ const extractFromText = (
   return { amount, currencyCode, merchant, transactionType };
 };
 
-const safeTokenEqual = (hashA: string, hashB: string): boolean => {
+export const safeTokenEqual = (hashA: string, hashB: string): boolean => {
   const bufA = Buffer.from(hashA, 'hex');
   const bufB = Buffer.from(hashB, 'hex');
   if (bufA.length !== bufB.length) return false;

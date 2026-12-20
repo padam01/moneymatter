@@ -1,7 +1,9 @@
+import { ATTACHMENT_MAX_FILE_BYTES } from '@bt/shared/types';
 import {
   createTransactionWebhookController,
   deleteTransactionWebhookController,
   handleIngestWebhook,
+  handleReceiptWebhook,
   handleScriptableWidget,
   handleSummaryWebhook,
   listTransactionWebhooksController,
@@ -41,6 +43,20 @@ router.post('/apple', cloudOnly, billingWebhookRateLimit, handleAppleWebhook);
  * and bank/notification forwarders. Accepts JSON or plain text.
  */
 router.post('/ingest/:token', webhookIngestRateLimit, express.text({ type: 'text/plain', limit: '64kb' }), handleIngestWebhook);
+
+/**
+ * Public token-authenticated raw-binary upload endpoint for receipts/invoices (PDF, JPEG, PNG, WebP).
+ * Designed for the standalone Python IMAP watcher (scripts/imap-receipt-watcher).
+ */
+router.post(
+  '/receipt/:token',
+  webhookIngestRateLimit,
+  express.raw({
+    type: ['application/pdf', 'image/jpeg', 'image/png', 'image/webp', 'application/octet-stream'],
+    limit: ATTACHMENT_MAX_FILE_BYTES,
+  }),
+  handleReceiptWebhook,
+);
 
 /**
  * Public token-authenticated read-only JSON summary endpoint for Apple Shortcuts,
