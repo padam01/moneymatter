@@ -8,6 +8,7 @@ import {
   rotateTransactionWebhookToken,
   updateTransactionWebhook,
 } from '@services/webhooks/ingest-notification.service';
+import { generateScriptableWidgetJs } from '@services/webhooks/scriptable-template.service';
 import { getWidgetSummaryByToken } from '@services/webhooks/widget-summary.service';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
@@ -93,6 +94,42 @@ export const handleSummaryWebhook = async (req: Request, res: Response) => {
       timezoneParam,
     });
     return res.status(200).json(summary);
+  } catch (error) {
+    return errorHandler(res, error as Error);
+  }
+};
+
+/** Serves a ready-to-run Scriptable iOS widget JS file tailored to the caller's token & style params. */
+export const handleScriptableWidget = async (req: Request, res: Response) => {
+  try {
+    const rawToken = typeof req.params.token === 'string' ? req.params.token : '';
+    const forwardedProto = req.headers['x-forwarded-proto'];
+    const proto =
+      typeof forwardedProto === 'string'
+        ? forwardedProto.split(',')[0]!.trim()
+        : req.protocol || 'https';
+    const forwardedHost = req.headers['x-forwarded-host'];
+    const host =
+      typeof forwardedHost === 'string'
+        ? forwardedHost.split(',')[0]!.trim()
+        : req.get('host') || 'localhost';
+    const origin = `${proto}://${host}`;
+
+    const js = await generateScriptableWidgetJs({
+      rawToken,
+      origin,
+      themeParam: typeof req.query.theme === 'string' ? req.query.theme : undefined,
+      layoutParam: typeof req.query.layout === 'string' ? req.query.layout : undefined,
+      fieldsParam: typeof req.query.fields === 'string' ? req.query.fields : undefined,
+      timezoneParam: typeof req.query.tz === 'string' ? req.query.tz : undefined,
+    });
+
+    res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-store');
+    if (req.query.download === '1') {
+      res.setHeader('Content-Disposition', 'attachment; filename="MoneyMatterWidget.js"');
+    }
+    return res.status(200).send(js);
   } catch (error) {
     return errorHandler(res, error as Error);
   }

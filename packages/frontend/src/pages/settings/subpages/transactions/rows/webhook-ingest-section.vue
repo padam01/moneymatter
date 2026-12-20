@@ -39,7 +39,20 @@ const isCreating = ref(false);
 const revealedUrl = ref<string | null>(null);
 const revealedSummaryUrl = ref<string | null>(null);
 const revealedName = ref<string | null>(null);
+const widgetTheme = ref<'dark' | 'purple' | 'emerald' | 'light'>('dark');
+const widgetLayout = ref<'auto' | 'grid' | 'list'>('auto');
 const copiedKey = ref<string | null>(null);
+
+const revealedScriptableUrl = computed(() => {
+  if (!revealedSummaryUrl.value) return null;
+  const base = revealedSummaryUrl.value.replace('/webhooks/summary/', '/webhooks/scriptable/');
+  return `${base}?theme=${widgetTheme.value}&layout=${widgetLayout.value}`;
+});
+
+const revealedScriptableLoader = computed(() => {
+  if (!revealedScriptableUrl.value) return '';
+  return `// MoneyMatter auto-updating widget loader\nconst code = await new Request("${revealedScriptableUrl.value}").loadString();\nawait eval(code);`;
+});
 
 const { data: webhooksData, isPending } = useQuery({
   queryKey: ['transaction-webhooks'],
@@ -247,7 +260,7 @@ const formatTimestamp = (iso: string | null): string => {
         </div>
       </div>
 
-      <div v-if="revealedSummaryUrl" class="space-y-1">
+      <div v-if="revealedSummaryUrl" class="space-y-2">
         <div class="text-xs font-medium">GET — {{ t('settings.general.webhookIngest.summaryUrlLabel') }}</div>
         <div class="flex flex-wrap items-center gap-2">
           <code class="bg-background/80 flex-1 overflow-x-auto rounded border px-2.5 py-1.5 text-xs break-all">
@@ -258,6 +271,44 @@ const formatTimestamp = (iso: string | null): string => {
             <CopyIcon v-else class="mr-1 size-3.5" />
             {{ t('settings.general.webhookIngest.copy') }}
           </Button>
+        </div>
+
+        <div class="border-border/50 space-y-2 border-t pt-2">
+          <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span class="font-medium">Scriptable Auto-Sync Loader (2 lines)</span>
+            <div class="flex items-center gap-2">
+              <select
+                v-model="widgetTheme"
+                class="border-input bg-background text-foreground h-7 rounded-md border px-2 text-xs"
+              >
+                <option value="dark">Dark</option>
+                <option value="purple">Purple</option>
+                <option value="emerald">Emerald</option>
+                <option value="light">Light</option>
+              </select>
+              <select
+                v-model="widgetLayout"
+                class="border-input bg-background text-foreground h-7 rounded-md border px-2 text-xs"
+              >
+                <option value="auto">Auto</option>
+                <option value="grid">Grid (2×2)</option>
+                <option value="list">List</option>
+              </select>
+            </div>
+          </div>
+          <pre class="bg-background/80 overflow-x-auto rounded border p-2 text-[11px]">{{ revealedScriptableLoader }}</pre>
+          <div class="flex flex-wrap gap-2">
+            <Button size="sm" variant="outline" @click="copyText(revealedScriptableLoader, 'scriptable-loader')">
+              <CheckIcon v-if="copiedKey === 'scriptable-loader'" class="mr-1 size-3.5 text-emerald-500" />
+              <CopyIcon v-else class="mr-1 size-3.5" />
+              Copy 2-line loader
+            </Button>
+            <Button v-if="revealedScriptableUrl" size="sm" variant="outline" as-child>
+              <a :href="`${revealedScriptableUrl}&download=1`" download="MoneyMatterWidget.js">
+                Download .js
+              </a>
+            </Button>
+          </div>
         </div>
       </div>
     </div>

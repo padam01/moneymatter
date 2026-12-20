@@ -2,6 +2,7 @@ import {
   createTransactionWebhookController,
   deleteTransactionWebhookController,
   handleIngestWebhook,
+  handleScriptableWidget,
   handleSummaryWebhook,
   listTransactionWebhooksController,
   rotateTransactionWebhookTokenController,
@@ -46,6 +47,12 @@ router.post('/ingest/:token', webhookIngestRateLimit, express.text({ type: 'text
  * Scriptable, Widgy, or any universal widget consumer. Supports ?fields=a,b&tz=Europe/Budapest.
  */
 router.get('/summary/:token', webhookIngestRateLimit, handleSummaryWebhook);
+
+/**
+ * Serves a dynamic, ready-to-run iOS Scriptable widget JS script with the user's
+ * token, style (?theme=dark|purple|emerald|light&layout=auto|grid|list), and optional ?download=1.
+ */
+router.get('/scriptable/:token', webhookIngestRateLimit, handleScriptableWidget);
 
 /** Authenticated CRUD routes to manage transaction ingest webhooks. */
 router.get('/ingest-configs', authenticateSession, listTransactionWebhooksController);
