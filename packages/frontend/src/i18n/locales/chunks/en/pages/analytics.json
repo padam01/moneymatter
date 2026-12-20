@@ -39,6 +39,8 @@
       "showDismissed": "Show {count} dismissed",
       "hideDismissed": "Hide dismissed",
       "resetDismissed": "Reset",
+      "dismissAll": "Dismiss all",
+      "showingOf": "showing {shown} of {total}",
       "allDuplicatesDismissed": "All potential duplicates have been dismissed.",
       "deleteTx": "Delete transaction",
       "confirmDelete": "Delete this transaction?",

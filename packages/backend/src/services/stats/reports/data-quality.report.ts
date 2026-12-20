@@ -240,7 +240,7 @@ export const getDataQualityReport = async ({
   const totalCheckedTx = Math.max(1, allNonTransferTxs.length);
   const penalty =
     counts.uncategorized * 4 +
-    counts.potentialDuplicates * 3 +
+    Math.min(25, counts.potentialDuplicates * 3) +
     counts.unlinkedPortfolioTransfers * 3 +
     Math.min(25, Math.round((counts.noPayee / totalCheckedTx) * 40)) +
     Math.min(20, counts.incompleteProducts * 1) +
@@ -262,8 +262,8 @@ export const getDataQualityReport = async ({
     counts,
     uncategorizedTransactions: uncategorizedAll.slice(0, 50).map((tx) => mapTx(tx, timezone)),
     noPayeeExpenses: noPayeeAll.slice(0, 50).map((tx) => mapTx(tx, timezone)),
-    largeNoReceiptExpenses: largeNoReceiptAll.slice(0, 40).map((tx) => mapTx(tx, timezone)),
-    potentialDuplicates: duplicatePairs.slice(0, 25),
+    largeNoReceiptExpenses: largeNoReceiptAll.slice(0, 100).map((tx) => mapTx(tx, timezone)),
+    potentialDuplicates: duplicatePairs.slice(0, 300),
     incompleteProducts,
     unlinkedPortfolioTransfers,
   };

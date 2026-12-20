@@ -39,6 +39,8 @@
       "showDismissed": "Показати приховані ({count})",
       "hideDismissed": "Сховати відхилені",
       "resetDismissed": "Скинути",
+      "dismissAll": "Відхилити всі",
+      "showingOf": "показано {shown} із {total}",
       "allDuplicatesDismissed": "Усі можливі дублікати відхилено.",
       "deleteTx": "Видалити транзакцію",
       "confirmDelete": "Видалити цю транзакцію?",

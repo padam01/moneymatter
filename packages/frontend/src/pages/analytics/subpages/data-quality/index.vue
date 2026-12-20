@@ -93,6 +93,14 @@ const visibleDuplicatePairs = computed(() => {
   return all.filter((pair) => !dismissedSet.value.has(pairKey(pair)));
 });
 
+const activeDuplicateCount = computed(() => {
+  const all = data.value?.potentialDuplicates ?? [];
+  const remainingShown = all.filter((pair) => !dismissedSet.value.has(pairKey(pair))).length;
+  const totalInDb = data.value?.counts.potentialDuplicates ?? all.length;
+  const truncatedBeyondLoaded = Math.max(0, totalInDb - all.length);
+  return remainingShown + truncatedBeyondLoaded;
+});
+
 const hiddenDuplicateCount = computed(() => {
   const all = data.value?.potentialDuplicates ?? [];
   return all.filter((pair) => dismissedSet.value.has(pairKey(pair))).length;
@@ -100,8 +108,10 @@ const hiddenDuplicateCount = computed(() => {
 
 const adjustedScore = computed(() => {
   if (!data.value) return 0;
-  // Give back +3 per dismissed false-positive duplicate pair (capped at 100)
-  return Math.min(100, data.value.score + hiddenDuplicateCount.value * 3);
+  // Cap duplicate penalty relief at the 25-point max duplicate penalty.
+  const originalDupPenalty = Math.min(25, data.value.counts.potentialDuplicates * 3);
+  const nextDupPenalty = Math.min(25, activeDuplicateCount.value * 3);
+  return Math.min(100, data.value.score + Math.max(0, originalDupPenalty - nextDupPenalty));
 });
 
 const adjustedTotalIssues = computed(() => {
@@ -119,7 +129,7 @@ const scoreColor = computed(() => {
 const summaryCards = computed(() => {
   if (!data.value) return [];
   const c = data.value.counts;
-  const activeDuplicates = Math.max(0, c.potentialDuplicates - hiddenDuplicateCount.value);
+  const activeDuplicates = activeDuplicateCount.value;
   return [
     { key: 'uncategorized' as const, count: c.uncategorized, label: t('analytics.dataQuality.sections.uncategorized'), icon: AlertTriangleIcon },
     { key: 'noPayee' as const, count: c.noPayee, label: t('analytics.dataQuality.sections.noPayee'), icon: StoreIcon },
@@ -195,6 +205,14 @@ const restoreDuplicatePair = (pair: DataQualityDuplicatePair) => {
 const resetDismissedDuplicates = () => {
   dismissedDuplicateKeys.value = [];
   showDismissedDuplicates.value = false;
+};
+
+const dismissAllVisibleDuplicates = () => {
+  const next = new Set(dismissedDuplicateKeys.value);
+  for (const pair of data.value?.potentialDuplicates ?? []) {
+    next.add(pairKey(pair));
+  }
+  dismissedDuplicateKeys.value = [...next];
 };
 
 const handleDeleteDuplicateTx = async (txId: string) => {
@@ -287,6 +305,15 @@ const addTagToProduct = async (product: DataQualityProductItem, event: Event) =>
           <Button size="sm" variant="outline" :disabled="isFetching" @click="refetch()">
             <RefreshCwIcon :class="cn('mr-1 size-3.5', isFetching && 'animate-spin')" />
             {{ t('analytics.dataQuality.refresh') }}
+          </Button>
+          <Button
+            v-if="hiddenDuplicateCount > 0"
+            size="sm"
+            variant="outline"
+            @click="resetDismissedDuplicates"
+          >
+            <RotateCcwIcon class="mr-1 size-3.5" />
+            {{ t('analytics.dataQuality.resetDismissed') }}
           </Button>
         </div>
       </div>
@@ -455,12 +482,27 @@ const addTagToProduct = async (product: DataQualityProductItem, event: Event) =>
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 class="text-sm font-semibold">
-              {{ t('analytics.dataQuality.sections.duplicates') }} ({{ visibleDuplicatePairs.length }})
+              {{ t('analytics.dataQuality.sections.duplicates') }} ({{ activeDuplicateCount }})
             </h3>
-            <p class="text-muted-foreground text-xs">{{ t('analytics.dataQuality.hints.duplicates') }}</p>
+            <p class="text-muted-foreground text-xs">
+              {{ t('analytics.dataQuality.hints.duplicates') }}
+              <span v-if="data.counts.potentialDuplicates > data.potentialDuplicates.length" class="ml-1 opacity-80">
+                ({{ t('analytics.dataQuality.showingOf', { shown: data.potentialDuplicates.length, total: data.counts.potentialDuplicates }) }})
+              </span>
+            </p>
           </div>
-          <div v-if="hiddenDuplicateCount > 0" class="flex items-center gap-2">
+          <div class="flex flex-wrap items-center gap-2">
             <Button
+              v-if="visibleDuplicatePairs.length > 0 && !showDismissedDuplicates"
+              size="sm"
+              variant="outline"
+              @click="dismissAllVisibleDuplicates"
+            >
+              <CheckCircle2Icon class="mr-1 size-3.5 text-emerald-500" />
+              {{ t('analytics.dataQuality.dismissAll') }}
+            </Button>
+            <Button
+              v-if="hiddenDuplicateCount > 0"
               size="sm"
               variant="outline"
               @click="showDismissedDuplicates = !showDismissedDuplicates"
@@ -472,7 +514,12 @@ const addTagToProduct = async (product: DataQualityProductItem, event: Event) =>
                   : t('analytics.dataQuality.showDismissed', { count: hiddenDuplicateCount })
               }}
             </Button>
-            <Button size="sm" variant="outline" @click="resetDismissedDuplicates">
+            <Button
+              v-if="hiddenDuplicateCount > 0"
+              size="sm"
+              variant="outline"
+              @click="resetDismissedDuplicates"
+            >
               <RotateCcwIcon class="mr-1 size-3.5" />
               {{ t('analytics.dataQuality.resetDismissed') }}
             </Button>

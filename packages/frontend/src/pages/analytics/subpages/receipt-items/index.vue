@@ -219,6 +219,21 @@ const activeMoreFiltersCount = computed(
     (priceBasis.value !== 'paid' ? 1 : 0),
 );
 
+const resetChartFilters = () => {
+  selectedProductIds.value = [];
+  selectedCategoryIds.value = [];
+  selectedTagIds.value = [];
+  selectedPayeeIds.value = [];
+  selectedBrands.value = [];
+  seriesBy.value = 'store';
+  granularity.value = 'purchase';
+  priceBasis.value = 'paid';
+  selectedPeriod.value = {
+    from: startOfDay(subMonths(new Date(), 6)),
+    to: endOfDay(new Date()),
+  };
+};
+
 const metricTabs = computed<PillTabItem[]>(() => [
   { value: 'unitPrice', label: t('analytics.receiptItems.metrics.unitPrice') },
   { value: 'totalSpent', label: t('analytics.receiptItems.metrics.totalSpent') },
@@ -894,6 +909,9 @@ const handleProcessAll = async () => {
     <!-- TAB 2: CHART & FILTERS (simplified default view with collapsible More filters) -->
     <template v-else-if="activeTab === 'chart'">
       <ReportControls v-model:period="selectedPeriod">
+        <Button type="button" variant="ghost" size="sm" @click="resetChartFilters">
+          {{ $t('analytics.dataQuality.resetDismissed') }}
+        </Button>
         <Button type="button" variant="outline" size="sm" @click="showMoreFilters = !showMoreFilters">
           <span>{{ $t('analytics.receiptItems.filters.moreFilters') }}</span>
           <StatusBadge v-if="activeMoreFiltersCount > 0" variant="info" class="ml-1.5">
@@ -1231,7 +1249,7 @@ const handleProcessAll = async () => {
               @update:model-value="metric = $event as ReceiptAnalyticsMetric"
             />
             <div class="flex flex-wrap items-center gap-2">
-              <StatusBadge v-if="analytics?.summary.excludedFromUnitPriceCount" variant="warning">
+              <StatusBadge v-if="metric === 'unitPrice' && analytics?.summary.excludedFromUnitPriceCount" variant="warning">
                 {{
                   $t('analytics.receiptItems.unitWarnings.excludedBadge', {
                     count: analytics.summary.excludedFromUnitPriceCount,

@@ -52,7 +52,10 @@ const triggerText = computed(() => {
   }
 
   if (from.getMonth() === 0 && from.getDate() === 1 && to.getMonth() === 11 && to.getDate() === 31) {
-    return `${from.getFullYear()}`;
+    if (from.getFullYear() === to.getFullYear()) {
+      return `${from.getFullYear()}`;
+    }
+    return `${from.getFullYear()} – ${to.getFullYear()}`;
   }
 
   if (isSameMonth(from, to)) {
