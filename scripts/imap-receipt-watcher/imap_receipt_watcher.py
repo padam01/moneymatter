@@ -43,7 +43,7 @@ MAX_FILE_BYTES = 10 * 1024 * 1024  # 10 MB (matches MoneyMatter backend)
 DEFAULT_MIN_IMAGE_BYTES = 25 * 1024  # 25 KB (skips email logos, icons, and signatures)
 DEFAULT_FILTER_KEYWORDS = "szamla,nyugta,blokk,e-nyugta,bizonylat,invoice,receipt"
 DEFAULT_EXCLUDE_FILENAME_KEYWORDS = (
-    "aszf,altalanos,szerzodes,feltetel,elallas,tajekoztato,adatlap,garancia,"
+    "aszf,_asf_,asf_,asf-,altalanos,szerzodes,feltetel,elallas,tajekoztato,adatlap,garancia,"
     "jegy-,jegy_,ticket,boarding,terms,conditions,privacy,adatvedel,withdrawal,"
     "policy,brochure,katalogus,hasznalati,utmutato"
 )
