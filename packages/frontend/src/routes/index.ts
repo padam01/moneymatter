@@ -200,6 +200,11 @@ const routes: RouteRecordRaw[] = [
             component: () => import('@/pages/analytics/subpages/wrapped/index.vue'),
           },
           {
+            path: 'data-quality',
+            name: ROUTES_NAMES.analyticsDataQuality,
+            component: () => import('@/pages/analytics/subpages/data-quality/index.vue'),
+          },
+          {
             path: 'investment-calculator',
             name: ROUTES_NAMES.analyticsInvestmentCalculator,
             component: () => import('@/pages/analytics/subpages/investment-calculator/index.vue'),

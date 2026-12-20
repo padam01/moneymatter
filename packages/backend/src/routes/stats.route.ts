@@ -23,5 +23,6 @@ router.get('/cumulative', statsController.getCumulativeData);
 router.get('/earliest-transaction-date', statsController.getEarliestTransactionDate);
 router.get('/daily-calendar', statsController.getDailyCalendar);
 router.get('/wrapped', statsController.getWrapped);
+router.get('/data-quality', statsController.getDataQuality);
 
 export default router;

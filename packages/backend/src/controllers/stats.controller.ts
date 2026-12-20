@@ -22,6 +22,7 @@ import { getCashFlowReport } from '@services/stats/reports/cash-flow.report';
 import { getCombinedBalanceHistoryReport } from '@services/stats/reports/combined-balance-history.report';
 import { getCumulativeDataReport } from '@services/stats/reports/cumulative-data.report';
 import { getDailyCalendarReport } from '@services/stats/reports/daily-calendar.report';
+import { getDataQualityReport } from '@services/stats/reports/data-quality.report';
 import { getEarliestTransactionDateReport } from '@services/stats/reports/earliest-transaction-date.report';
 import { getWrappedReport } from '@services/stats/reports/wrapped.report';
 import { getExpensesAmountForPeriodReport } from '@services/stats/reports/expenses-amount-for-period.report';
@@ -308,6 +309,20 @@ export const getWrapped = createController(wrappedSchema, async ({ user, query, 
   data: await getWrappedReport({
     userId: user.id,
     year: query.year,
+    timezone: await requestTimezone({ req }),
+  }),
+}));
+
+const dataQualitySchema = z.object({
+  query: z.object({
+    receiptThreshold: z.coerce.number().min(0).max(100_000_000).optional(),
+  }),
+});
+
+export const getDataQuality = createController(dataQualitySchema, async ({ user, query, req }) => ({
+  data: await getDataQualityReport({
+    userId: user.id,
+    receiptThreshold: query.receiptThreshold,
     timezone: await requestTimezone({ req }),
   }),
 }));

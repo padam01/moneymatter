@@ -1,0 +1,270 @@
+import {
+  type DataQualityDuplicatePair,
+  type DataQualityProductItem,
+  type DataQualityResponse,
+  type DataQualityTransferItem,
+  type DataQualityTxItem,
+  type ProductMissingField,
+  TRANSACTION_TRANSFER_NATURE,
+  TRANSACTION_TYPES,
+} from '@bt/shared/types';
+import { toZonedDateString } from '@common/utils/date';
+import Accounts from '@models/accounts.model';
+import Categories from '@models/categories.model';
+import PortfolioTransfers from '@models/investments/portfolio-transfers.model';
+import Portfolios from '@models/investments/portfolios.model';
+import ProductTags from '@models/product-tags.model';
+import Products from '@models/products.model';
+import ReceiptItems from '@models/receipt-items.model';
+import Transactions from '@models/transactions.model';
+import { getBaseCurrency } from '@models/users-currencies.model';
+import { Op } from 'sequelize';
+
+interface GetDataQualityParams {
+  userId: number;
+  receiptThreshold?: number;
+  timezone?: string;
+}
+
+const mapTx = (tx: Transactions, timezone: string): DataQualityTxItem => ({
+  id: tx.id,
+  date: toZonedDateString({ date: new Date(tx.time), timezone }),
+  amount: Math.abs(tx.amount.toNumber()),
+  refAmount: Math.abs(tx.refAmount.toNumber()),
+  currencyCode: tx.currencyCode,
+  note: tx.note ?? '',
+  categoryId: tx.categoryId ?? null,
+  categoryName: tx.category?.name ?? null,
+  accountId: tx.accountId,
+  accountName: tx.account?.name ?? null,
+  transactionType: tx.transactionType === TRANSACTION_TYPES.income ? 'income' : 'expense',
+});
+
+/**
+ * Runs a read-only ledger & receipt data quality audit for the current user.
+ * Surfaces actionable gaps: uncategorized rows, missing payees, large expenses
+ * without receipt items, potential duplicates, incomplete products, and
+ * unlinked external portfolio cash transfers.
+ */
+export const getDataQualityReport = async ({
+  userId,
+  receiptThreshold = 20000,
+  timezone = 'UTC',
+}: GetDataQualityParams): Promise<DataQualityResponse> => {
+  const [baseCurrency, allNonTransferTxs, receiptTxIdsRaw, products, productTags, portfolios] = await Promise.all([
+    getBaseCurrency({ userId }),
+    Transactions.findAll({
+      where: {
+        userId,
+        transferNature: TRANSACTION_TRANSFER_NATURE.not_transfer,
+        transactionType: { [Op.in]: [TRANSACTION_TYPES.expense, TRANSACTION_TYPES.income] },
+        isPlanned: false,
+      },
+      include: [
+        { model: Categories, attributes: ['id', 'name'], required: false },
+        { model: Accounts, attributes: ['id', 'name'], required: false },
+      ],
+      attributes: [
+        'id',
+        'time',
+        'amount',
+        'refAmount',
+        'currencyCode',
+        'note',
+        'categoryId',
+        'accountId',
+        'payeeId',
+        'transactionType',
+      ],
+      order: [['time', 'DESC']],
+    }),
+    ReceiptItems.findAll({
+      where: { userId },
+      attributes: ['transactionId'],
+      group: ['transactionId'],
+      raw: true,
+    }),
+    Products.findAll({
+      where: { userId },
+      attributes: ['id', 'name', 'defaultUnit', 'categoryId'],
+      order: [['name', 'ASC']],
+    }),
+    ProductTags.findAll({
+      attributes: ['productId', 'tagId'],
+      raw: true,
+    }),
+    Portfolios.findAll({
+      where: { userId },
+      attributes: ['id', 'name'],
+    }),
+  ]);
+
+  const currencyCode = baseCurrency?.currencyCode ?? 'HUF';
+  const txWithReceiptSet = new Set<string>(receiptTxIdsRaw.map((r) => String(r.transactionId)));
+
+  const tagIdsByProduct = new Map<string, string[]>();
+  for (const pt of productTags) {
+    const pid = String(pt.productId);
+    const list = tagIdsByProduct.get(pid) ?? [];
+    list.push(String(pt.tagId));
+    tagIdsByProduct.set(pid, list);
+  }
+
+  // 1. Uncategorized transactions
+  const uncategorizedAll = allNonTransferTxs.filter(
+    (tx) => !tx.categoryId || (tx.category?.name ?? '').toLowerCase().includes('uncategorized'),
+  );
+
+  // 2. Expenses without payee
+  const noPayeeAll = allNonTransferTxs
+    .filter((tx) => tx.transactionType === TRANSACTION_TYPES.expense && !tx.payeeId)
+    .sort((a, b) => Math.abs(b.refAmount.toNumber()) - Math.abs(a.refAmount.toNumber()));
+
+  // 3. Large expenses without receipt line items
+  const largeNoReceiptAll = allNonTransferTxs
+    .filter(
+      (tx) =>
+        tx.transactionType === TRANSACTION_TYPES.expense &&
+        Math.abs(tx.refAmount.toNumber()) >= receiptThreshold &&
+        !txWithReceiptSet.has(tx.id),
+    )
+    .sort((a, b) => Math.abs(b.refAmount.toNumber()) - Math.abs(a.refAmount.toNumber()));
+
+  // 4. Potential duplicates: same accountId, transactionType, and amount within ±2 days
+  const duplicatePairs: DataQualityDuplicatePair[] = [];
+  const usedPairKeys = new Set<string>();
+  const byBucket = new Map<string, Transactions[]>();
+
+  for (const tx of allNonTransferTxs) {
+    const roundedAmt = Math.abs(tx.amount.toNumber()).toFixed(2);
+    const key = `${tx.accountId}|${tx.transactionType}|${roundedAmt}`;
+    const bucket = byBucket.get(key) ?? [];
+    bucket.push(tx);
+    byBucket.set(key, bucket);
+  }
+
+  for (const bucket of byBucket.values()) {
+    if (bucket.length < 2) continue;
+    const sorted = [...bucket].sort((a, b) => new Date(a.time).getTime() - new Date(b.time).getTime());
+    for (let i = 0; i < sorted.length - 1; i++) {
+      const a = sorted[i]!;
+      const b = sorted[i + 1]!;
+      const diffMs = Math.abs(new Date(b.time).getTime() - new Date(a.time).getTime());
+      const diffDays = Math.round(diffMs / 86_400_000);
+      if (diffDays <= 2) {
+        const pairKey = `${a.id}|${b.id}`;
+        if (!usedPairKeys.has(pairKey)) {
+          usedPairKeys.add(pairKey);
+          duplicatePairs.push({
+            dateDiffDays: diffDays,
+            amount: Math.abs(a.amount.toNumber()),
+            currencyCode: a.currencyCode,
+            transactions: [mapTx(a, timezone), mapTx(b, timezone)],
+          });
+        }
+      }
+    }
+  }
+
+  // 5. Incomplete products (missing category, defaultUnit, or tags)
+  const incompleteProducts: DataQualityProductItem[] = [];
+  for (const p of products) {
+    const tagIds = tagIdsByProduct.get(p.id) ?? [];
+    const missing: ProductMissingField[] = [];
+    if (!p.categoryId) missing.push('category');
+    if (!p.defaultUnit) missing.push('unit');
+    if (tagIds.length === 0) missing.push('tag');
+    if (missing.length > 0) {
+      incompleteProducts.push({
+        id: p.id,
+        name: p.name,
+        defaultUnit: p.defaultUnit ?? null,
+        categoryId: p.categoryId ?? null,
+        tagIds,
+        missing,
+      });
+    }
+  }
+
+  // 6. Unlinked external portfolio cash transfers
+  const portfolioNameMap = new Map<string, string>();
+  const portfolioIds: string[] = [];
+  for (const pf of portfolios) {
+    portfolioNameMap.set(pf.id, pf.name);
+    portfolioIds.push(pf.id);
+  }
+
+  const unlinkedPortfolioTransfers: DataQualityTransferItem[] = [];
+  if (portfolioIds.length > 0) {
+    const transferRows = await PortfolioTransfers.findAll({
+      where: {
+        userId,
+        isAdjustment: false,
+        transactionId: null,
+        [Op.or]: [
+          { toPortfolioId: { [Op.in]: portfolioIds }, fromPortfolioId: null },
+          { fromPortfolioId: { [Op.in]: portfolioIds }, toPortfolioId: null },
+        ],
+      },
+      attributes: ['id', 'date', 'amount', 'currencyCode', 'fromPortfolioId', 'toPortfolioId', 'description'],
+      order: [['date', 'DESC']],
+    });
+
+    for (const tr of transferRows) {
+      const isDeposit = Boolean(tr.toPortfolioId && !tr.fromPortfolioId);
+      const portfolioId = (isDeposit ? tr.toPortfolioId : tr.fromPortfolioId) ?? '';
+      unlinkedPortfolioTransfers.push({
+        id: tr.id,
+        date: tr.date,
+        amount: Math.abs(tr.amount.toNumber()),
+        currencyCode: tr.currencyCode,
+        direction: isDeposit ? 'deposit' : 'withdrawal',
+        portfolioId,
+        portfolioName: portfolioNameMap.get(portfolioId) ?? 'Portfolio',
+        description: tr.description ?? null,
+      });
+    }
+  }
+
+  const counts = {
+    uncategorized: uncategorizedAll.length,
+    noPayee: noPayeeAll.length,
+    largeNoReceipt: largeNoReceiptAll.length,
+    potentialDuplicates: duplicatePairs.length,
+    incompleteProducts: incompleteProducts.length,
+    unlinkedPortfolioTransfers: unlinkedPortfolioTransfers.length,
+  };
+
+  // Weighted health score (0-100): big receipt gaps are informational (light penalty),
+  // uncategorized / duplicates / unlinked transfers / incomplete products weigh more.
+  const totalCheckedTx = Math.max(1, allNonTransferTxs.length);
+  const penalty =
+    counts.uncategorized * 4 +
+    counts.potentialDuplicates * 3 +
+    counts.unlinkedPortfolioTransfers * 3 +
+    Math.min(25, Math.round((counts.noPayee / totalCheckedTx) * 40)) +
+    Math.min(20, counts.incompleteProducts * 1) +
+    Math.min(10, Math.round((counts.largeNoReceipt / totalCheckedTx) * 15));
+
+  const score = Math.max(0, Math.min(100, 100 - penalty));
+  const totalIssues =
+    counts.uncategorized +
+    counts.noPayee +
+    counts.potentialDuplicates +
+    counts.incompleteProducts +
+    counts.unlinkedPortfolioTransfers;
+
+  return {
+    score,
+    currencyCode,
+    receiptThreshold,
+    totalIssues,
+    counts,
+    uncategorizedTransactions: uncategorizedAll.slice(0, 50).map((tx) => mapTx(tx, timezone)),
+    noPayeeExpenses: noPayeeAll.slice(0, 50).map((tx) => mapTx(tx, timezone)),
+    largeNoReceiptExpenses: largeNoReceiptAll.slice(0, 40).map((tx) => mapTx(tx, timezone)),
+    potentialDuplicates: duplicatePairs.slice(0, 25),
+    incompleteProducts,
+    unlinkedPortfolioTransfers,
+  };
+};

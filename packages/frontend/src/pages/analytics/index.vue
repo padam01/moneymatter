@@ -162,6 +162,7 @@ import {
   PanelLeftCloseIcon,
   PanelLeftOpenIcon,
   PiggyBankIcon,
+  ShieldCheckIcon,
   SparklesIcon,
   TableIcon,
   TrendingUpIcon,
@@ -280,6 +281,13 @@ const sections = computed<NavSection[]>(() => [
         description: t('analytics.wrapped.subtitle'),
         to: { name: ROUTES_NAMES.analyticsWrapped },
         icon: SparklesIcon,
+      },
+      {
+        name: 'data-quality',
+        label: t('analytics.navigation.dataQuality'),
+        description: t('analytics.dataQuality.subtitle'),
+        to: { name: ROUTES_NAMES.analyticsDataQuality },
+        icon: ShieldCheckIcon,
       },
       {
         name: 'net-worth-history',

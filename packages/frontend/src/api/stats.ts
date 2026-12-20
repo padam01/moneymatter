@@ -23,6 +23,7 @@ import type {
   GetCumulativeResponse,
   DailyCalendarResponse,
   WrappedResponse,
+  DataQualityResponse,
 } from '@bt/shared/types';
 import { format } from 'date-fns';
 
@@ -475,4 +476,8 @@ export const getDailyCalendar = async ({
 
 export const getWrapped = async ({ year }: { year: number }): Promise<WrappedResponse> => {
   return api.get('/stats/wrapped', { year });
+};
+
+export const getDataQuality = async ({ receiptThreshold }: { receiptThreshold?: number } = {}): Promise<DataQualityResponse> => {
+  return api.get('/stats/data-quality', receiptThreshold !== undefined ? { receiptThreshold } : undefined);
 };

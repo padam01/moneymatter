@@ -36,6 +36,7 @@ export const ROUTES_NAMES = Object.freeze({
   analyticsReceiptItems: `${ROUTER_LAYOUTS.dashboard}.analytics.receipt-items`,
   analyticsPaymentCalendar: `${ROUTER_LAYOUTS.dashboard}.analytics.payment-calendar`,
   analyticsWrapped: `${ROUTER_LAYOUTS.dashboard}.analytics.wrapped`,
+  analyticsDataQuality: `${ROUTER_LAYOUTS.dashboard}.analytics.data-quality`,
   loans: `${ROUTER_LAYOUTS.dashboard}.loans`,
   loanDetail: `${ROUTER_LAYOUTS.dashboard}.loan-detail`,
   investments: `${ROUTER_LAYOUTS.dashboard}.investments`,

@@ -17,7 +17,46 @@
       "fire": "FIRE",
       "receiptItems": "Receipt Items",
       "paymentCalendar": "Payment Calendar",
-      "wrapped": "Year Wrapped"
+      "wrapped": "Year Wrapped",
+      "dataQuality": "Data Quality"
+    },
+    "dataQuality": {
+      "subtitle": "Find missing payees, incomplete products, potential duplicates, and unlinked transfers",
+      "scoreTitle": "Ledger Health Score",
+      "scoreSubtitle": "{count} actionable items found across your ledger and products",
+      "receiptThresholdLabel": "Receipt threshold",
+      "refresh": "Refresh",
+      "loadError": "Failed to load data quality audit.",
+      "openProductGroups": "Product groups",
+      "openTransactions": "Transactions",
+      "unnamedTx": "Transaction",
+      "pickUnit": "Set unit...",
+      "pickTag": "Add tag...",
+      "productUpdated": "Product updated",
+      "productUpdateFailed": "Failed to update product",
+      "allCleanTitle": "Everything looks spotless!",
+      "allCleanDescription": "No missing payees, duplicates, incomplete products, or unlinked transfers found.",
+      "missing": {
+        "category": "Missing category",
+        "unit": "Missing unit",
+        "tag": "Missing tag"
+      },
+      "sections": {
+        "uncategorized": "Uncategorized",
+        "noPayee": "No payee",
+        "products": "Incomplete products",
+        "transfers": "Unlinked transfers",
+        "duplicates": "Potential duplicates",
+        "noReceipt": "No receipt"
+      },
+      "hints": {
+        "uncategorized": "Transactions without a category or still filed under Uncategorized.",
+        "noPayee": "Expenses without a linked merchant — affects Top Merchants and Year Wrapped.",
+        "products": "Product groups missing a category, base unit, or Need/Want tag. Fix units and tags inline below.",
+        "transfers": "External portfolio cash deposits/withdrawals not yet linked to a bank transaction.",
+        "duplicates": "Same account, type, and amount within 2 days — check for double entries.",
+        "noReceipt": "Expenses at or above {threshold} without extracted receipt line items."
+      }
     },
     "paymentCalendar": {
       "subtitle": "Daily income, spending, and net cash flow heatmap with weekly totals",
