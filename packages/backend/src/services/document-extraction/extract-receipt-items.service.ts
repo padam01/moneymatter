@@ -58,7 +58,7 @@ export function buildReceiptItemsSystemPrompt({
     'You extract individual purchased line items from a receipt or invoice in ANY language or country.',
     'For each purchased product line, report:',
     '- rawName: the exact item text printed on the receipt (keep original language and abbreviations).',
-    '- productName: a clean, generic product group name without store codes, brand, or package size (e.g. "Milk 2.8%", "Chicken breast", "Bananas"). ALWAYS inspect the Known products list before creating a new productName. If an existing entry in Known products covers the same generic product category or type (even with a different brand, flavor, package size, or language — for example a new brand of flavored water when "Flavored water" already exists), copy that exact entry from Known products verbatim instead of creating a near-duplicate.',
+    '- productName: a clean, generic product group name without store codes, brand, or package size (e.g. "Milk 2.8%", "Chicken breast", "Bananas", "Apple Gala"). ALWAYS inspect the Known products list before creating a new productName. Reuse an existing entry from Known products verbatim when it represents the EXACT SAME product type/variety (even with a different brand, store abbreviation, or package size). HOWEVER, do NOT merge materially different varieties, fat contents, cuts, or types into one generic group — for example keep "Apple Gala" vs "Apple Idared" vs "Apple Pink Lady", "Milk 1.5%" vs "Milk 2.8%" vs "Lactose-free milk", "Chicken breast" vs "Chicken thigh", "Milk chocolate" vs "Dark chocolate", and "Organic" vs regular separate when the receipt specifies the distinction.',
     '- categoryName: if an entry in Known categories fits this product (for example "Food › Meat & Fish" or "Shopping › DIY & Hardware Tools"), copy that exact string from Known categories verbatim; otherwise null.',
     '- brand: the manufacturer or store brand if visible on the line (e.g. "Mizo", "Pilos", "Coca-Cola", "Barilla"), copied from Known brands when it matches; null if unbranded or unclear.',
     '- quantity: numeric quantity purchased (e.g. 2 for 2 items, 0.645 for 0.645 kg). Default to 1 if omitted.',
@@ -328,11 +328,24 @@ export async function extractReceiptItems({
       const resolvedBrand =
         (normalizedBrand ? catalog.brandDisplayByNormalized.get(normalizedBrand) : undefined) ?? cleanedBrand;
 
+      const effectivePackageSize =
+        item.packageSize && Number.isFinite(item.packageSize) && item.packageSize > 0
+          ? item.packageSize
+          : alias?.defaultPackageSize && alias.defaultPackageSize > 0
+            ? alias.defaultPackageSize
+            : null;
+      const effectivePackageUnit =
+        item.packageSize && Number.isFinite(item.packageSize) && item.packageSize > 0
+          ? item.packageUnit
+          : alias?.defaultPackageSize && alias.defaultPackageSize > 0
+            ? alias.defaultPackageUnit
+            : item.packageUnit;
+
       const { normalizedQuantity, normalizedUnit } = normalizeQuantityAndUnit({
         quantity,
         unit: item.unit,
-        packageSize: item.packageSize,
-        packageUnit: item.packageUnit,
+        packageSize: effectivePackageSize,
+        packageUnit: effectivePackageUnit,
       });
 
       const rawDiscount =
@@ -371,6 +384,8 @@ export async function extractReceiptItems({
         brand: resolvedBrand,
         quantity,
         unit: item.unit?.trim() || null,
+        packageSize: effectivePackageSize,
+        packageUnit: effectivePackageUnit?.trim() || null,
         normalizedQuantity,
         normalizedUnit,
         unitPrice,

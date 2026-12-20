@@ -376,6 +376,8 @@ const processSingleAttachment = async ({ attachment }: { attachment: Unprocessed
         brand: item.brand,
         quantity: item.quantity,
         unit: item.unit,
+        packageSize: item.packageSize ?? null,
+        packageUnit: item.packageUnit ?? null,
         normalizedQuantity: item.normalizedQuantity,
         unitPrice: item.unitPrice,
         totalPrice: item.totalPrice,

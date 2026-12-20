@@ -197,6 +197,8 @@ async function upsertProductAlias({
   rawName,
   brand,
   normalizedBrand,
+  packageSize,
+  packageUnit,
   transaction,
 }: {
   userId: number;
@@ -205,10 +207,19 @@ async function upsertProductAlias({
   rawName: string;
   brand: string | null;
   normalizedBrand: string | null;
+  packageSize?: number | null;
+  packageUnit?: string | null;
   transaction: Transaction;
 }): Promise<void> {
   const normalizedName = normalizeProductText({ raw: rawName });
   if (!normalizedName) return;
+
+  const hasPackage =
+    packageSize !== undefined &&
+    packageSize !== null &&
+    Number.isFinite(packageSize) &&
+    packageSize > 0 &&
+    Boolean(packageUnit?.trim());
 
   const existing = await ProductAliases.findOne({
     where: { userId, normalizedName, payeeId },
@@ -216,10 +227,34 @@ async function upsertProductAlias({
   });
 
   if (existing) {
-    await existing.update({ productId, rawName, brand, normalizedBrand }, { transaction });
+    await existing.update(
+      {
+        productId,
+        rawName,
+        brand,
+        normalizedBrand,
+        ...(hasPackage
+          ? {
+              defaultPackageSize: packageSize,
+              defaultPackageUnit: packageUnit!.trim().toLowerCase(),
+            }
+          : {}),
+      },
+      { transaction },
+    );
   } else {
     await ProductAliases.create(
-      { userId, productId, payeeId, rawName, normalizedName, brand, normalizedBrand },
+      {
+        userId,
+        productId,
+        payeeId,
+        rawName,
+        normalizedName,
+        brand,
+        normalizedBrand,
+        defaultPackageSize: hasPackage ? packageSize : null,
+        defaultPackageUnit: hasPackage ? packageUnit!.trim().toLowerCase() : null,
+      },
       { transaction },
     );
   }
@@ -339,6 +374,8 @@ export async function saveTransactionReceiptItems({
           rawName,
           brand,
           normalizedBrand,
+          packageSize: item.packageSize,
+          packageUnit: item.packageUnit,
           transaction: dbTransaction,
         });
       }
@@ -411,6 +448,8 @@ export async function autoExtractReceiptItemsForAttachment({
         brand: item.brand,
         quantity: item.quantity,
         unit: item.unit,
+        packageSize: item.packageSize ?? null,
+        packageUnit: item.packageUnit ?? null,
         normalizedQuantity: item.normalizedQuantity,
         unitPrice: item.unitPrice,
         totalPrice: item.totalPrice,

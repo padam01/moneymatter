@@ -62,6 +62,22 @@ export default class ProductAliases extends Model {
   })
   declare normalizedBrand: string | null;
 
+  @Column({
+    type: DataType.DECIMAL(18, 4),
+    allowNull: true,
+    get(this: ProductAliases): number | null {
+      const raw = this.getDataValue('defaultPackageSize');
+      return raw == null ? null : Number(raw);
+    },
+  })
+  declare defaultPackageSize: number | null;
+
+  @Column({
+    type: DataType.STRING(32),
+    allowNull: true,
+  })
+  declare defaultPackageUnit: string | null;
+
   declare createdAt: Date;
 
   @BelongsTo(() => Users)

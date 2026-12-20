@@ -38,6 +38,18 @@ const NONE_SENTINEL = '__none__';
 
 const QUICK_UNITS = ['db', 'pcs', 'kg', 'dkg', 'g', 'l', 'dl', 'ml'] as const;
 const PACKAGE_UNITS = ['g', 'dkg', 'kg', 'ml', 'dl', 'l'] as const;
+const QUICK_PACK_PRESETS: Array<{ label: string; size: number; unit: string }> = [
+  { label: '80g', size: 80, unit: 'g' },
+  { label: '90g', size: 90, unit: 'g' },
+  { label: '100g', size: 100, unit: 'g' },
+  { label: '150g', size: 150, unit: 'g' },
+  { label: '200g', size: 200, unit: 'g' },
+  { label: '330g', size: 330, unit: 'g' },
+  { label: '450g', size: 450, unit: 'g' },
+  { label: '500g', size: 500, unit: 'g' },
+  { label: '1l', size: 1, unit: 'l' },
+  { label: '1.5l', size: 1.5, unit: 'l' },
+];
 
 const UNIT_FACTORS: Record<string, { baseUnit: BaseProductUnit; factor: number }> = {
   kg: { baseUnit: 'kg', factor: 1 },
@@ -238,6 +250,11 @@ const handleQuickUnitChange = (item: EditableItem, nextUnit: string) => {
   }
 };
 
+const applyQuickPackPreset = (item: EditableItem, preset: { size: number; unit: string }) => {
+  item.packageSize = preset.size;
+  item.packageUnit = preset.unit;
+};
+
 const getSelectedProductDefaultUnit = (item: EditableItem): string | null => {
   if (item.productId === NEW_GROUP_SENTINEL) return null;
   return productById.value.get(item.productId)?.defaultUnit ?? null;
@@ -332,6 +349,8 @@ const handleExtract = async () => {
     const result = await extractAttachmentReceiptItems({ attachmentId: selectedAttachmentId.value });
     draftItems.value = result.items.map((item, idx) => {
       const parsedFromName = isCountUnit(item.unit ?? '') ? parsePackageFromName(item.rawName) : null;
+      const aiOrAliasSize = item.packageSize && item.packageSize > 0 ? item.packageSize : null;
+      const aiOrAliasUnit = aiOrAliasSize ? (item.packageUnit ?? 'g') : null;
       return {
         key: `ai-${Date.now()}-${idx}`,
         rawName: item.rawName,
@@ -342,8 +361,8 @@ const handleExtract = async () => {
         brand: item.brand ?? '',
         quantity: item.quantity,
         unit: item.unit ?? 'db',
-        packageSize: parsedFromName?.size ?? null,
-        packageUnit: parsedFromName?.unit ?? 'g',
+        packageSize: aiOrAliasSize ?? parsedFromName?.size ?? null,
+        packageUnit: aiOrAliasUnit ?? parsedFromName?.unit ?? 'g',
         normalizedQuantity: item.normalizedQuantity,
         unitPrice: item.unitPrice,
         totalPrice: item.totalPrice,
@@ -646,6 +665,22 @@ const handleSave = async () => {
                 </select>
               </template>
             </div>
+          </div>
+
+          <!-- 1-click quick pack size chips when item is counted by pcs/db without a size yet -->
+          <div
+            v-if="isCountUnit(item.unit) && !item.packageSize"
+            class="flex flex-wrap items-center gap-1 pt-0.5"
+          >
+            <button
+              v-for="preset in QUICK_PACK_PRESETS"
+              :key="preset.label"
+              type="button"
+              class="border-border bg-muted/40 text-muted-foreground hover:border-primary/50 hover:bg-primary/10 hover:text-foreground rounded-md border px-1.5 py-0.5 text-[10px] font-medium tabular-nums transition-colors"
+              @click="applyQuickPackPreset(item, preset)"
+            >
+              {{ preset.label }}
+            </button>
           </div>
 
           <!-- Collapsible Row 3: Brand, discount, original shelf price, and base-unit override for new groups -->

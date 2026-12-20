@@ -446,6 +446,8 @@ export async function getProductDetails({
     rawName: alias.rawName,
     payeeName: alias.payee?.name ?? null,
     brand: alias.brand,
+    defaultPackageSize: alias.defaultPackageSize,
+    defaultPackageUnit: alias.defaultPackageUnit,
   }));
 
   const items = itemRows.map((item) => serializeDetailItem({ item }));
@@ -610,6 +612,8 @@ export async function updateReceiptItem({
   brand,
   quantity,
   unit,
+  packageSize,
+  packageUnit,
   normalizedQuantity,
   unitPrice,
   totalPrice,
@@ -623,6 +627,8 @@ export async function updateReceiptItem({
   brand?: string | null;
   quantity?: number;
   unit?: string | null;
+  packageSize?: number | null;
+  packageUnit?: string | null;
   normalizedQuantity?: number | null;
   unitPrice?: number;
   totalPrice?: number;
@@ -680,9 +686,29 @@ export async function updateReceiptItem({
     updates.normalizedBrand = cleaned.normalizedBrand;
   }
 
+  const hasPackage =
+    packageSize !== undefined &&
+    packageSize !== null &&
+    Number.isFinite(packageSize) &&
+    packageSize > 0 &&
+    Boolean(packageUnit?.trim());
+
   if (quantity !== undefined) updates.quantity = quantity;
   if (unit !== undefined) updates.unit = unit?.trim() || null;
-  if (normalizedQuantity !== undefined) updates.normalizedQuantity = normalizedQuantity;
+  if (normalizedQuantity !== undefined) {
+    updates.normalizedQuantity = normalizedQuantity;
+  } else if (hasPackage) {
+    const computed = normalizeReceiptItemQuantity({
+      quantity: quantity ?? item.quantity,
+      unit: unit !== undefined ? unit : item.unit,
+      packageSize,
+      packageUnit,
+      rawName: item.rawName,
+    });
+    if (computed.normalizedQuantity !== null) {
+      updates.normalizedQuantity = computed.normalizedQuantity;
+    }
+  }
   if (unitPrice !== undefined) updates.unitPrice = Money.fromDecimal(unitPrice);
   if (totalPrice !== undefined) updates.totalPrice = Money.fromDecimal(totalPrice);
   if (originalUnitPrice !== undefined) {
@@ -698,7 +724,13 @@ export async function updateReceiptItem({
   await connection.sequelize.transaction(async (transaction) => {
     await item.update(updates, { transaction });
 
-    if (productId !== undefined && productId !== null && productId !== previousProductId && item.rawName.trim()) {
+    const effectiveProductId = productId !== undefined ? productId : previousProductId;
+    const shouldTeachAlias =
+      effectiveProductId !== null &&
+      item.rawName.trim().length > 0 &&
+      ((productId !== undefined && productId !== previousProductId) || hasPackage);
+
+    if (shouldTeachAlias) {
       const normalizedName = normalizeProductText({ raw: item.rawName });
       if (normalizedName) {
         const payeeId = item.transaction.payeeId ?? null;
@@ -714,10 +746,16 @@ export async function updateReceiptItem({
         if (existingAlias) {
           await existingAlias.update(
             {
-              productId,
+              productId: effectiveProductId,
               rawName: item.rawName,
               brand: nextBrand,
               normalizedBrand: nextNormalizedBrand,
+              ...(hasPackage
+                ? {
+                    defaultPackageSize: packageSize,
+                    defaultPackageUnit: packageUnit!.trim().toLowerCase(),
+                  }
+                : {}),
             },
             { transaction },
           );
@@ -725,12 +763,14 @@ export async function updateReceiptItem({
           await ProductAliases.create(
             {
               userId,
-              productId,
+              productId: effectiveProductId,
               payeeId,
               rawName: item.rawName,
               normalizedName,
               brand: nextBrand,
               normalizedBrand: nextNormalizedBrand,
+              defaultPackageSize: hasPackage ? packageSize : null,
+              defaultPackageUnit: hasPackage ? packageUnit!.trim().toLowerCase() : null,
             },
             { transaction },
           );

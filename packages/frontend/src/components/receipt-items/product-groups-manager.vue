@@ -45,6 +45,43 @@ import ReceiptMultiSelect, { type ReceiptMultiSelectOption } from './receipt-mul
 
 const NONE_SENTINEL = '__none__';
 
+const MASS_QUICK_PACKS: Array<{ label: string; size: number; unit: string }> = [
+  { label: '80g', size: 80, unit: 'g' },
+  { label: '90g', size: 90, unit: 'g' },
+  { label: '100g', size: 100, unit: 'g' },
+  { label: '150g', size: 150, unit: 'g' },
+  { label: '200g', size: 200, unit: 'g' },
+  { label: '330g', size: 330, unit: 'g' },
+  { label: '450g', size: 450, unit: 'g' },
+  { label: '500g', size: 500, unit: 'g' },
+];
+const VOLUME_QUICK_PACKS: Array<{ label: string; size: number; unit: string }> = [
+  { label: '250ml', size: 250, unit: 'ml' },
+  { label: '330ml', size: 330, unit: 'ml' },
+  { label: '500ml', size: 500, unit: 'ml' },
+  { label: '1l', size: 1, unit: 'l' },
+  { label: '1.5l', size: 1.5, unit: 'l' },
+  { label: '2l', size: 2, unit: 'l' },
+];
+
+const isCountItemUnit = (unit: string | null | undefined): boolean => {
+  const cleaned = (unit ?? '').trim().toLowerCase();
+  return !cleaned || ['db', 'pcs', 'pc', 'piece', 'cs', 'csomag', 'pack', 'box', 'bag', 'can', 'bottle'].includes(cleaned);
+};
+
+const quickPacksForProduct = (defaultUnit: string | null) =>
+  defaultUnit === 'l' ? VOLUME_QUICK_PACKS : MASS_QUICK_PACKS;
+
+const needsQuickPack = (item: ProductDetailItem, defaultUnit: string | null): boolean => {
+  if (!isCountItemUnit(item.unit)) return false;
+  if (defaultUnit !== 'kg' && defaultUnit !== 'l') return false;
+  // Already normalized to a fractional/different weight or volume than raw quantity
+  if (item.normalizedQuantity !== null && item.normalizedQuantity > 0 && item.normalizedQuantity !== item.quantity) {
+    return false;
+  }
+  return true;
+};
+
 const { t } = useI18n();
 const { addErrorNotification, addSuccessNotification } = useNotificationCenter();
 const queryClient = useQueryClient();
@@ -300,6 +337,33 @@ const handleSaveItem = async ({ item }: { item: ProductDetailItem }) => {
       brand: editingItemBrand.value.trim() || null,
     });
     editingItemId.value = null;
+    await invalidateAll();
+    addSuccessNotification(t('analytics.receiptItems.notifications.itemUpdated'));
+  } catch (error) {
+    addErrorNotification(
+      error instanceof Error ? error.message : t('analytics.receiptItems.notifications.itemUpdateFailed'),
+    );
+  } finally {
+    isSavingItem.value = false;
+  }
+};
+
+const handleQuickSetPackageSize = async ({
+  item,
+  size,
+  unit,
+}: {
+  item: ProductDetailItem;
+  size: number;
+  unit: string;
+}) => {
+  isSavingItem.value = true;
+  try {
+    await updateReceiptItem({
+      itemId: item.id,
+      packageSize: size,
+      packageUnit: unit,
+    });
     await invalidateAll();
     addSuccessNotification(t('analytics.receiptItems.notifications.itemUpdated'));
   } catch (error) {
@@ -589,6 +653,9 @@ const handleMerge = async () => {
                   <span>
                     {{ alias.rawName }}
                     <span v-if="alias.payeeName" class="opacity-70">· {{ alias.payeeName }}</span>
+                    <span v-if="alias.defaultPackageSize && alias.defaultPackageUnit" class="font-semibold opacity-90">
+                      · {{ alias.defaultPackageSize }}{{ alias.defaultPackageUnit }}
+                    </span>
                   </span>
                   <button
                     type="button"
@@ -663,6 +730,21 @@ const handleMerge = async () => {
                         {{ item.date }}
                         <span v-if="item.storeName"> · {{ item.storeName }}</span>
                         <span v-if="item.brand"> · {{ item.brand }}</span>
+                      </div>
+                      <div
+                        v-if="needsQuickPack(item, product.defaultUnit)"
+                        class="mt-1.5 flex flex-wrap items-center gap-1"
+                      >
+                        <button
+                          v-for="preset in quickPacksForProduct(product.defaultUnit)"
+                          :key="preset.label"
+                          type="button"
+                          :disabled="isSavingItem"
+                          class="border-border bg-background text-muted-foreground hover:border-primary/50 hover:bg-primary/10 hover:text-foreground rounded border px-1.5 py-0.5 text-[10px] font-medium tabular-nums transition-colors disabled:opacity-50"
+                          @click="handleQuickSetPackageSize({ item, size: preset.size, unit: preset.unit })"
+                        >
+                          {{ preset.label }}
+                        </button>
                       </div>
                     </div>
                     <div class="flex items-center gap-2">

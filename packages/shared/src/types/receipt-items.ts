@@ -27,6 +27,8 @@ export interface ProductAliasModel {
   normalizedName: string;
   brand: string | null;
   normalizedBrand: string | null;
+  defaultPackageSize?: number | null;
+  defaultPackageUnit?: string | null;
   createdAt: string;
 }
 
@@ -41,6 +43,8 @@ export interface ReceiptItemModel {
   brand: string | null;
   quantity: number;
   unit: string | null;
+  packageSize?: number | null;
+  packageUnit?: string | null;
   normalizedQuantity: number | null;
   unitPrice: number;
   totalPrice: number;
@@ -61,6 +65,8 @@ export interface ExtractedReceiptItem {
   brand: string | null;
   quantity: number;
   unit: string | null;
+  packageSize?: number | null;
+  packageUnit?: string | null;
   normalizedQuantity: number | null;
   normalizedUnit: BaseProductUnit | null;
   unitPrice: number;
@@ -297,6 +303,8 @@ export interface ProductDetailAlias {
   rawName: string;
   payeeName: string | null;
   brand: string | null;
+  defaultPackageSize?: number | null;
+  defaultPackageUnit?: string | null;
 }
 
 export interface ProductDetailItem {
@@ -310,6 +318,8 @@ export interface ProductDetailItem {
   productName: string | null;
   quantity: number;
   unit: string | null;
+  packageSize?: number | null;
+  packageUnit?: string | null;
   normalizedQuantity: number | null;
   unitPrice: number;
   totalPrice: number;

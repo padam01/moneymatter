@@ -124,11 +124,16 @@ export const updateReceiptItem = async ({
   itemId,
   productId,
   brand,
+  packageSize,
+  packageUnit,
 }: {
   itemId: string;
   productId?: string | null;
   brand?: string | null;
-}): Promise<ProductDetailItem> => api.patch(`/receipt-items/items/${itemId}`, { productId, brand });
+  packageSize?: number | null;
+  packageUnit?: string | null;
+}): Promise<ProductDetailItem> =>
+  api.patch(`/receipt-items/items/${itemId}`, { productId, brand, packageSize, packageUnit });
 
 export interface LoadReceiptAnalyticsParams {
   productIds?: string[];
