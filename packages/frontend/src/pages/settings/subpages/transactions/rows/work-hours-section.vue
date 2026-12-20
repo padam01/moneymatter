@@ -65,7 +65,7 @@ const previewText = computed(() =>
             type="number"
             min="1"
             step="100"
-            class="border-input bg-background text-foreground h-9 rounded-md border px-2.5 text-sm font-normal"
+            class="border-input bg-background text-foreground h-9 rounded-md border px-2.5 text-sm font-normal focus:ring-primary focus:ring-1 focus:outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
           />
         </label>
         <label class="flex flex-col gap-1 text-xs font-medium">
@@ -76,7 +76,7 @@ const previewText = computed(() =>
             min="1"
             max="24"
             step="0.5"
-            class="border-input bg-background text-foreground h-9 rounded-md border px-2.5 text-sm font-normal"
+            class="border-input bg-background text-foreground h-9 rounded-md border px-2.5 text-sm font-normal focus:ring-primary focus:ring-1 focus:outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
           />
         </label>
       </div>
@@ -89,7 +89,7 @@ const previewText = computed(() =>
             type="number"
             min="1"
             step="1000"
-            class="border-input bg-background text-foreground h-9 rounded-md border px-2.5 text-sm font-normal"
+            class="border-input bg-background text-foreground h-9 rounded-md border px-2.5 text-sm font-normal focus:ring-primary focus:ring-1 focus:outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
           />
         </label>
         <label class="flex flex-col gap-1 text-xs font-medium">
@@ -99,7 +99,7 @@ const previewText = computed(() =>
             type="number"
             min="1"
             step="1"
-            class="border-input bg-background text-foreground h-9 rounded-md border px-2.5 text-sm font-normal"
+            class="border-input bg-background text-foreground h-9 rounded-md border px-2.5 text-sm font-normal focus:ring-primary focus:ring-1 focus:outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
           />
         </label>
         <label class="flex flex-col gap-1 text-xs font-medium">
@@ -110,7 +110,7 @@ const previewText = computed(() =>
             min="1"
             max="24"
             step="0.5"
-            class="border-input bg-background text-foreground h-9 rounded-md border px-2.5 text-sm font-normal"
+            class="border-input bg-background text-foreground h-9 rounded-md border px-2.5 text-sm font-normal focus:ring-primary focus:ring-1 focus:outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
           />
         </label>
       </div>
@@ -123,7 +123,7 @@ const previewText = computed(() =>
             type="number"
             min="0"
             step="500"
-            class="border-input bg-background text-foreground h-9 rounded-md border px-2.5 text-sm font-normal"
+            class="border-input bg-background text-foreground h-9 rounded-md border px-2.5 text-sm font-normal focus:ring-primary focus:ring-1 focus:outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
           />
         </label>
         <label class="flex cursor-pointer items-center gap-2 self-end pb-2 text-xs text-muted-foreground">

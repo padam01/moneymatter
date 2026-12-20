@@ -152,7 +152,12 @@
 
       <!-- Ref amount (base currency) -->
       <template v-else-if="column.id === TABLE_COLUMN.refAmount">
-        <span :class="['text-amount tabular-nums', amountColorClass]">{{ formattedRefAmount }}</span>
+        <span class="flex flex-col items-end leading-tight">
+          <span :class="['text-amount tabular-nums', amountColorClass]">{{ formattedRefAmount }}</span>
+          <span v-if="workHoursLabel" class="text-muted-foreground/80 text-[10px] tabular-nums">
+            ≈ {{ workHoursLabel }}
+          </span>
+        </span>
       </template>
 
       <!-- Original amount (foreign currency the user paid in) -->
@@ -292,6 +297,7 @@ import { useTransactionVentureLink } from '@/composable/data-queries/venture/eve
 import { useFormatCurrency } from '@/composable/formatters';
 import { useAccountAccess } from '@/composable/use-account-access';
 import { useFittingChips } from '@/composable/use-fitting-chips';
+import { useWorkHours } from '@/composable/use-work-hours';
 import { formatUIAmount } from '@/js/helpers';
 import { isPlanMatchWindowExpired } from '@/common/utils/planned-transactions';
 import { getMatchedNote, getTransactionTags } from '@/common/utils/transaction-legs';
@@ -504,4 +510,13 @@ const onRowClick = () => {
   if (!props.rowClickSelects) return emitRecordClick();
   if (props.isSelectable) onSelectionChange(!props.isSelected);
 };
+
+const { settings: workHoursSettings, formatWorkHours } = useWorkHours();
+
+const workHoursLabel = computed(() => {
+  if (!workHoursSettings.value.showInTransactionList) return null;
+  if (props.tx.transactionType !== TRANSACTION_TYPES.expense) return null;
+  if (props.tx.transferNature !== TRANSACTION_TRANSFER_NATURE.not_transfer) return null;
+  return formatWorkHours(Math.abs(rowAmounts.value.refAmount));
+});
 </script>

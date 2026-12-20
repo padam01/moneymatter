@@ -281,7 +281,7 @@ const formatTimestamp = (iso: string | null): string => {
             <div class="flex items-center gap-2">
               <select
                 v-model="widgetTheme"
-                class="border-input bg-background text-foreground h-7 rounded-md border px-2 text-xs"
+                class="border-input bg-background text-foreground h-7 rounded-md border px-2 text-xs [color-scheme:dark] focus:ring-primary focus:ring-1 focus:outline-none"
               >
                 <option value="dark">Dark</option>
                 <option value="purple">Purple</option>
@@ -290,7 +290,7 @@ const formatTimestamp = (iso: string | null): string => {
               </select>
               <select
                 v-model="widgetLayout"
-                class="border-input bg-background text-foreground h-7 rounded-md border px-2 text-xs"
+                class="border-input bg-background text-foreground h-7 rounded-md border px-2 text-xs [color-scheme:dark] focus:ring-primary focus:ring-1 focus:outline-none"
               >
                 <option value="auto">Auto</option>
                 <option value="grid">Grid (2×2)</option>
@@ -373,7 +373,7 @@ const formatTimestamp = (iso: string | null): string => {
             <span class="text-muted-foreground">{{ t('settings.general.webhookIngest.defaultAccount') }}:</span>
             <select
               :value="wh.defaultAccountId ?? ''"
-              class="border-input bg-background text-foreground h-8 rounded-md border px-2 text-xs"
+              class="border-input bg-background text-foreground h-8 rounded-md border px-2 text-xs [color-scheme:dark] focus:ring-primary focus:ring-1 focus:outline-none"
               @change="(e) => handleAccountChange(wh, e)"
             >
               <option value="">{{ t('settings.general.webhookIngest.autoAccount') }}</option>
@@ -438,7 +438,7 @@ const formatTimestamp = (iso: string | null): string => {
           <span>{{ t('settings.general.webhookIngest.defaultAccount') }}</span>
           <select
             v-model="newDefaultAccountId"
-            class="border-input bg-background text-foreground h-9 rounded-md border px-2.5 text-sm font-normal"
+            class="border-input bg-background text-foreground h-9 rounded-md border px-2.5 text-sm font-normal [color-scheme:dark] focus:ring-primary focus:ring-1 focus:outline-none"
           >
             <option value="">{{ t('settings.general.webhookIngest.autoAccount') }}</option>
             <option v-for="acc in accounts" :key="acc.id" :value="acc.id">

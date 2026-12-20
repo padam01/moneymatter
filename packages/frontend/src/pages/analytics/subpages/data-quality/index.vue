@@ -1,30 +1,43 @@
 <script setup lang="ts">
+import { loadPayeeLookup } from '@/api/payees';
 import { updateProduct } from '@/api/receipt-items';
 import { getDataQuality } from '@/api/stats';
 import { loadTags } from '@/api/tags';
+import { deleteTransaction, editTransaction, loadTransactionById } from '@/api/transactions';
 import { Button } from '@/components/lib/ui/button';
 import { Card } from '@/components/lib/ui/card';
 import { useNotificationCenter } from '@/components/notification-center';
+import TransactionDetailsModal from '@/components/transactions-list/transaction-details-modal.vue';
+import { useManageTransactionDialog } from '@/components/transactions-list/use-manage-transaction-dialog';
 import { useFormatCurrency } from '@/composable/formatters';
+import { CUSTOM_BREAKPOINTS, useWindowBreakpoints } from '@/composable/window-breakpoints';
 import { cn } from '@/lib/utils';
 import { ROUTES_NAMES } from '@/routes';
-import type { BaseProductUnit, DataQualityProductItem } from '@bt/shared/types';
+import type { BaseProductUnit, DataQualityDuplicatePair, DataQualityProductItem, RecordId } from '@bt/shared/types';
 import {
   AlertTriangleIcon,
   ArrowRightIcon,
   CheckCircle2Icon,
   CopyIcon,
+  EyeOffIcon,
   Loader2Icon,
   PackageIcon,
   ReceiptTextIcon,
   RefreshCwIcon,
+  RotateCcwIcon,
   ShieldCheckIcon,
   StoreIcon,
+  Trash2Icon,
   WalletIcon,
 } from '@lucide/vue';
 import { useQuery, useQueryClient } from '@tanstack/vue-query';
-import { computed, ref } from 'vue';
+import { useLocalStorage } from '@vueuse/core';
+import { computed, defineAsyncComponent, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
+
+const ManageTransactionDialogContent = defineAsyncComponent(
+  () => import('@/components/dialogs/manage-transaction/dialog-content.vue'),
+);
 
 type SectionFilter = 'all' | 'noPayee' | 'products' | 'transfers' | 'duplicates' | 'noReceipt' | 'uncategorized';
 
@@ -32,10 +45,24 @@ const { t } = useI18n();
 const queryClient = useQueryClient();
 const { formatBaseCurrency } = useFormatCurrency();
 const { addSuccessNotification, addErrorNotification } = useNotificationCenter();
+const isMobile = useWindowBreakpoints(CUSTOM_BREAKPOINTS.uiMobile, { wait: 50 });
+
+const { isDialogVisible, dialogProps, isCompactDialog, handleRecordClick, closeDialog } = useManageTransactionDialog();
 
 const activeTab = ref<SectionFilter>('all');
 const receiptThreshold = ref(20000);
 const savingProductId = ref<string | null>(null);
+const savingTxId = ref<string | null>(null);
+const openingTxId = ref<string | null>(null);
+const showDismissedDuplicates = ref(false);
+
+const dismissedDuplicateKeys = useLocalStorage<string[]>('mm_dismissed_duplicate_pairs_v1', []);
+
+const pairKey = (pair: DataQualityDuplicatePair): string =>
+  pair.transactions
+    .map((tx) => tx.id)
+    .sort()
+    .join('|');
 
 const { data, isPending, isError, refetch, isFetching } = useQuery({
   queryKey: ['stats', 'data-quality', receiptThreshold],
@@ -47,10 +74,42 @@ const { data: tagsData } = useQuery({
   queryFn: () => loadTags(),
 });
 
+const { data: payeesData } = useQuery({
+  queryKey: ['payees-for-data-quality'],
+  queryFn: () => loadPayeeLookup(),
+});
+
 const tags = computed(() => tagsData.value ?? []);
+const payees = computed(() =>
+  [...(payeesData.value ?? [])].sort((a, b) => a.name.localeCompare(b.name)),
+);
+
+const dismissedSet = computed(() => new Set(dismissedDuplicateKeys.value));
+
+const visibleDuplicatePairs = computed(() => {
+  const all = data.value?.potentialDuplicates ?? [];
+  if (showDismissedDuplicates.value) return all;
+  return all.filter((pair) => !dismissedSet.value.has(pairKey(pair)));
+});
+
+const hiddenDuplicateCount = computed(() => {
+  const all = data.value?.potentialDuplicates ?? [];
+  return all.filter((pair) => dismissedSet.value.has(pairKey(pair))).length;
+});
+
+const adjustedScore = computed(() => {
+  if (!data.value) return 0;
+  // Give back +3 per dismissed false-positive duplicate pair (capped at 100)
+  return Math.min(100, data.value.score + hiddenDuplicateCount.value * 3);
+});
+
+const adjustedTotalIssues = computed(() => {
+  if (!data.value) return 0;
+  return Math.max(0, data.value.totalIssues - hiddenDuplicateCount.value);
+});
 
 const scoreColor = computed(() => {
-  const s = data.value?.score ?? 0;
+  const s = adjustedScore.value;
   if (s >= 85) return 'text-emerald-500 border-emerald-500/40 bg-emerald-500/10';
   if (s >= 65) return 'text-amber-500 border-amber-500/40 bg-amber-500/10';
   return 'text-rose-500 border-rose-500/40 bg-rose-500/10';
@@ -59,15 +118,97 @@ const scoreColor = computed(() => {
 const summaryCards = computed(() => {
   if (!data.value) return [];
   const c = data.value.counts;
+  const activeDuplicates = Math.max(0, c.potentialDuplicates - hiddenDuplicateCount.value);
   return [
     { key: 'uncategorized' as const, count: c.uncategorized, label: t('analytics.dataQuality.sections.uncategorized'), icon: AlertTriangleIcon },
     { key: 'noPayee' as const, count: c.noPayee, label: t('analytics.dataQuality.sections.noPayee'), icon: StoreIcon },
     { key: 'products' as const, count: c.incompleteProducts, label: t('analytics.dataQuality.sections.products'), icon: PackageIcon },
     { key: 'transfers' as const, count: c.unlinkedPortfolioTransfers, label: t('analytics.dataQuality.sections.transfers'), icon: WalletIcon },
-    { key: 'duplicates' as const, count: c.potentialDuplicates, label: t('analytics.dataQuality.sections.duplicates'), icon: CopyIcon },
+    { key: 'duplicates' as const, count: activeDuplicates, label: t('analytics.dataQuality.sections.duplicates'), icon: CopyIcon },
     { key: 'noReceipt' as const, count: c.largeNoReceipt, label: t('analytics.dataQuality.sections.noReceipt'), icon: ReceiptTextIcon },
   ];
 });
+
+const controlClass =
+  'border-input bg-background text-foreground h-8 rounded-md border px-2 text-xs [color-scheme:dark] focus:ring-primary focus:ring-1 focus:outline-none';
+const numberInputClass =
+  'border-input bg-background text-foreground h-8 w-28 rounded-md border px-2 text-xs tabular-nums [color-scheme:dark] focus:ring-primary focus:ring-1 focus:outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none';
+
+const refreshAudit = async () => {
+  await queryClient.invalidateQueries({ queryKey: ['stats', 'data-quality'] });
+};
+
+const openTransactionEditor = async (txId: string) => {
+  if (openingTxId.value) return;
+  openingTxId.value = txId;
+  try {
+    const fullTx = await loadTransactionById({ id: txId });
+    if (!fullTx) {
+      addErrorNotification(t('analytics.dataQuality.loadTxFailed'));
+      return;
+    }
+    handleRecordClick([fullTx, undefined]);
+  } catch {
+    addErrorNotification(t('analytics.dataQuality.loadTxFailed'));
+  } finally {
+    openingTxId.value = null;
+  }
+};
+
+const handleDialogClose = async () => {
+  closeDialog();
+  await refreshAudit();
+};
+
+const assignPayee = async (txId: string, event: Event) => {
+  const payeeId = (event.target as HTMLSelectElement).value;
+  if (!payeeId) return;
+  savingTxId.value = txId;
+  try {
+    await editTransaction({
+      txId,
+      payeeId: payeeId as RecordId,
+      payeeLocked: true,
+    });
+    await refreshAudit();
+    addSuccessNotification(t('analytics.dataQuality.payeeUpdated'));
+  } catch {
+    addErrorNotification(t('analytics.dataQuality.updateFailed'));
+  } finally {
+    savingTxId.value = null;
+  }
+};
+
+const dismissDuplicatePair = (pair: DataQualityDuplicatePair) => {
+  const key = pairKey(pair);
+  if (!dismissedSet.value.has(key)) {
+    dismissedDuplicateKeys.value = [...dismissedDuplicateKeys.value, key];
+  }
+};
+
+const restoreDuplicatePair = (pair: DataQualityDuplicatePair) => {
+  const key = pairKey(pair);
+  dismissedDuplicateKeys.value = dismissedDuplicateKeys.value.filter((k) => k !== key);
+};
+
+const resetDismissedDuplicates = () => {
+  dismissedDuplicateKeys.value = [];
+  showDismissedDuplicates.value = false;
+};
+
+const handleDeleteDuplicateTx = async (txId: string) => {
+  if (!window.confirm(t('analytics.dataQuality.confirmDelete'))) return;
+  savingTxId.value = txId;
+  try {
+    await deleteTransaction(txId);
+    await refreshAudit();
+    addSuccessNotification(t('analytics.dataQuality.txDeleted'));
+  } catch {
+    addErrorNotification(t('analytics.dataQuality.updateFailed'));
+  } finally {
+    savingTxId.value = null;
+  }
+};
 
 const setProductUnit = async (product: DataQualityProductItem, event: Event) => {
   const value = (event.target as HTMLSelectElement).value as BaseProductUnit | '';
@@ -78,7 +219,7 @@ const setProductUnit = async (product: DataQualityProductItem, event: Event) => 
       productId: product.id,
       defaultUnit: value,
     });
-    await queryClient.invalidateQueries({ queryKey: ['stats', 'data-quality'] });
+    await refreshAudit();
     addSuccessNotification(t('analytics.dataQuality.productUpdated'));
   } catch {
     addErrorNotification(t('analytics.dataQuality.productUpdateFailed'));
@@ -97,7 +238,7 @@ const addTagToProduct = async (product: DataQualityProductItem, event: Event) =>
       productId: product.id,
       tagIds: nextTagIds,
     });
-    await queryClient.invalidateQueries({ queryKey: ['stats', 'data-quality'] });
+    await refreshAudit();
     addSuccessNotification(t('analytics.dataQuality.productUpdated'));
   } catch {
     addErrorNotification(t('analytics.dataQuality.productUpdateFailed'));
@@ -117,7 +258,7 @@ const addTagToProduct = async (product: DataQualityProductItem, event: Event) =>
             v-if="data"
             :class="cn('flex size-16 shrink-0 flex-col items-center justify-center rounded-2xl border', scoreColor)"
           >
-            <span class="text-2xl font-extrabold tabular-nums leading-none">{{ data.score }}</span>
+            <span class="text-2xl font-extrabold tabular-nums leading-none">{{ adjustedScore }}</span>
             <span class="text-[10px] font-medium opacity-80">/ 100</span>
           </div>
           <div>
@@ -126,7 +267,7 @@ const addTagToProduct = async (product: DataQualityProductItem, event: Event) =>
               <span>{{ t('analytics.dataQuality.scoreTitle') }}</span>
             </div>
             <p v-if="data" class="text-muted-foreground text-xs">
-              {{ t('analytics.dataQuality.scoreSubtitle', { count: data.totalIssues }) }}
+              {{ t('analytics.dataQuality.scoreSubtitle', { count: adjustedTotalIssues }) }}
             </p>
           </div>
         </div>
@@ -139,7 +280,7 @@ const addTagToProduct = async (product: DataQualityProductItem, event: Event) =>
               type="number"
               min="0"
               step="5000"
-              class="border-input bg-background text-foreground h-8 w-28 rounded-md border px-2 text-xs tabular-nums"
+              :class="numberInputClass"
             />
           </label>
           <Button size="sm" variant="outline" :disabled="isFetching" @click="refetch()">
@@ -232,7 +373,7 @@ const addTagToProduct = async (product: DataQualityProductItem, event: Event) =>
               <select
                 v-if="product.missing.includes('unit')"
                 :disabled="savingProductId === product.id"
-                class="border-input bg-background text-foreground h-8 rounded-md border px-2 text-xs"
+                :class="controlClass"
                 @change="(e) => setProductUnit(product, e)"
               >
                 <option value="">{{ t('analytics.dataQuality.pickUnit') }}</option>
@@ -244,7 +385,7 @@ const addTagToProduct = async (product: DataQualityProductItem, event: Event) =>
               <select
                 v-if="product.missing.includes('tag') && tags.length > 0"
                 :disabled="savingProductId === product.id"
-                class="border-input bg-background text-foreground h-8 rounded-md border px-2 text-xs"
+                :class="controlClass"
                 @change="(e) => addTagToProduct(product, e)"
               >
                 <option value="">{{ t('analytics.dataQuality.pickTag') }}</option>
@@ -292,38 +433,149 @@ const addTagToProduct = async (product: DataQualityProductItem, event: Event) =>
                 {{ tr.date }}<span v-if="tr.description"> · {{ tr.description }}</span>
               </div>
             </div>
-            <span class="bg-muted text-muted-foreground rounded px-2 py-0.5 text-[11px]">
-              {{ tr.direction }}
-            </span>
+            <Button size="sm" variant="outline" as-child>
+              <router-link :to="{ name: ROUTES_NAMES.portfolioDetail, params: { portfolioId: tr.portfolioId } }">
+                {{ t('analytics.dataQuality.openPortfolio') }}
+                <ArrowRightIcon class="ml-1 size-3.5" />
+              </router-link>
+            </Button>
           </div>
         </div>
       </Card>
 
-      <!-- 3. Uncategorized Transactions -->
+      <!-- 3. Potential Duplicates (DISMISS + CLICK TO EDIT + DELETE!) -->
+      <Card
+        v-if="
+          (activeTab === 'all' || activeTab === 'duplicates') &&
+          (visibleDuplicatePairs.length > 0 || hiddenDuplicateCount > 0)
+        "
+        class="space-y-3 p-4"
+      >
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 class="text-sm font-semibold">
+              {{ t('analytics.dataQuality.sections.duplicates') }} ({{ visibleDuplicatePairs.length }})
+            </h3>
+            <p class="text-muted-foreground text-xs">{{ t('analytics.dataQuality.hints.duplicates') }}</p>
+          </div>
+          <div v-if="hiddenDuplicateCount > 0" class="flex items-center gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              @click="showDismissedDuplicates = !showDismissedDuplicates"
+            >
+              <EyeOffIcon class="mr-1 size-3.5" />
+              {{
+                showDismissedDuplicates
+                  ? t('analytics.dataQuality.hideDismissed')
+                  : t('analytics.dataQuality.showDismissed', { count: hiddenDuplicateCount })
+              }}
+            </Button>
+            <Button size="sm" variant="outline" @click="resetDismissedDuplicates">
+              <RotateCcwIcon class="mr-1 size-3.5" />
+              {{ t('analytics.dataQuality.resetDismissed') }}
+            </Button>
+          </div>
+        </div>
+
+        <div v-if="visibleDuplicatePairs.length === 0" class="text-muted-foreground py-3 text-center text-xs">
+          {{ t('analytics.dataQuality.allDuplicatesDismissed') }}
+        </div>
+
+        <div v-else class="space-y-2">
+          <div
+            v-for="pair in visibleDuplicatePairs"
+            :key="pairKey(pair)"
+            :class="
+              cn(
+                'border-border/60 bg-muted/20 space-y-1.5 rounded-lg border p-3 text-xs',
+                dismissedSet.has(pairKey(pair)) && 'opacity-60',
+              )
+            "
+          >
+            <div class="flex flex-wrap items-center justify-between gap-2 font-semibold">
+              <span>
+                {{ pair.amount.toFixed(2) }} {{ pair.currencyCode }}
+                <span class="text-muted-foreground ml-1 font-normal">· Δ {{ pair.dateDiffDays }}d</span>
+              </span>
+              <Button
+                v-if="!dismissedSet.has(pairKey(pair))"
+                size="sm"
+                variant="outline"
+                class="h-7 text-[11px]"
+                @click="dismissDuplicatePair(pair)"
+              >
+                <CheckCircle2Icon class="mr-1 size-3 text-emerald-500" />
+                {{ t('analytics.dataQuality.notDuplicate') }}
+              </Button>
+              <Button
+                v-else
+                size="sm"
+                variant="outline"
+                class="h-7 text-[11px]"
+                @click="restoreDuplicatePair(pair)"
+              >
+                <RotateCcwIcon class="mr-1 size-3" />
+                {{ t('analytics.dataQuality.restorePair') }}
+              </Button>
+            </div>
+
+            <div class="divide-border/40 divide-y">
+              <div
+                v-for="tx in pair.transactions"
+                :key="tx.id"
+                class="flex items-center justify-between gap-2 py-1.5"
+              >
+                <button
+                  type="button"
+                  class="hover:text-primary min-w-0 flex-1 text-left transition-colors"
+                  @click="openTransactionEditor(tx.id)"
+                >
+                  <div class="truncate font-medium">
+                    {{ tx.date }} · {{ tx.note || t('analytics.dataQuality.unnamedTx') }}
+                  </div>
+                  <div class="text-muted-foreground text-[11px]">
+                    {{ tx.accountName }}<span v-if="tx.categoryName"> · {{ tx.categoryName }}</span>
+                  </div>
+                </button>
+                <div class="flex shrink-0 items-center gap-1.5">
+                  <Loader2Icon v-if="openingTxId === tx.id" class="size-3.5 animate-spin" />
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    class="h-7 w-7 p-0 text-rose-500 hover:text-rose-500"
+                    :disabled="savingTxId === tx.id"
+                    :title="t('analytics.dataQuality.deleteTx')"
+                    @click="handleDeleteDuplicateTx(tx.id)"
+                  >
+                    <Trash2Icon class="size-3.5" />
+                  </Button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </Card>
+
+      <!-- 4. Uncategorized Transactions (CLICK TO EDIT!) -->
       <Card
         v-if="(activeTab === 'all' || activeTab === 'uncategorized') && data.uncategorizedTransactions.length > 0"
         class="space-y-3 p-4"
       >
-        <div class="flex items-center justify-between gap-2">
-          <div>
-            <h3 class="text-sm font-semibold">
-              {{ t('analytics.dataQuality.sections.uncategorized') }} ({{ data.counts.uncategorized }})
-            </h3>
-            <p class="text-muted-foreground text-xs">{{ t('analytics.dataQuality.hints.uncategorized') }}</p>
-          </div>
-          <Button size="sm" variant="outline" as-child>
-            <router-link :to="{ name: ROUTES_NAMES.transactions }">
-              {{ t('analytics.dataQuality.openTransactions') }}
-              <ArrowRightIcon class="ml-1 size-3.5" />
-            </router-link>
-          </Button>
+        <div>
+          <h3 class="text-sm font-semibold">
+            {{ t('analytics.dataQuality.sections.uncategorized') }} ({{ data.counts.uncategorized }})
+          </h3>
+          <p class="text-muted-foreground text-xs">{{ t('analytics.dataQuality.hints.uncategorized') }}</p>
         </div>
 
         <div class="divide-border/50 divide-y">
-          <div
+          <button
             v-for="tx in data.uncategorizedTransactions"
             :key="tx.id"
-            class="flex items-center justify-between gap-2 py-2"
+            type="button"
+            class="hover:bg-muted/40 flex w-full items-center justify-between gap-2 rounded-md px-2 py-2 text-left transition-colors"
+            @click="openTransactionEditor(tx.id)"
           >
             <div class="min-w-0">
               <div class="truncate text-sm font-medium">{{ tx.note || t('analytics.dataQuality.unnamedTx') }}</div>
@@ -332,114 +584,80 @@ const addTagToProduct = async (product: DataQualityProductItem, event: Event) =>
             <div class="shrink-0 text-sm font-semibold tabular-nums">
               {{ formatBaseCurrency(tx.refAmount) }}
             </div>
-          </div>
+          </button>
         </div>
       </Card>
 
-      <!-- 4. Potential Duplicates -->
-      <Card
-        v-if="(activeTab === 'all' || activeTab === 'duplicates') && data.potentialDuplicates.length > 0"
-        class="space-y-3 p-4"
-      >
-        <div class="flex items-center justify-between gap-2">
-          <div>
-            <h3 class="text-sm font-semibold">
-              {{ t('analytics.dataQuality.sections.duplicates') }} ({{ data.counts.potentialDuplicates }})
-            </h3>
-            <p class="text-muted-foreground text-xs">{{ t('analytics.dataQuality.hints.duplicates') }}</p>
-          </div>
-          <Button size="sm" variant="outline" as-child>
-            <router-link :to="{ name: ROUTES_NAMES.transactions }">
-              {{ t('analytics.dataQuality.openTransactions') }}
-              <ArrowRightIcon class="ml-1 size-3.5" />
-            </router-link>
-          </Button>
-        </div>
-
-        <div class="space-y-2">
-          <div
-            v-for="(pair, idx) in data.potentialDuplicates"
-            :key="idx"
-            class="border-border/60 bg-muted/20 rounded-lg border p-2.5 text-xs"
-          >
-            <div class="mb-1 flex items-center justify-between font-semibold">
-              <span>{{ pair.amount.toFixed(2) }} {{ pair.currencyCode }}</span>
-              <span class="text-muted-foreground">Δ {{ pair.dateDiffDays }}d</span>
-            </div>
-            <div v-for="tx in pair.transactions" :key="tx.id" class="text-muted-foreground flex justify-between gap-2">
-              <span class="truncate">{{ tx.date }} · {{ tx.note || t('analytics.dataQuality.unnamedTx') }}</span>
-              <span class="shrink-0">{{ tx.accountName }}</span>
-            </div>
-          </div>
-        </div>
-      </Card>
-
-      <!-- 5. No-Payee Expenses -->
+      <!-- 5. No-Payee Expenses (CLICK TO EDIT + INLINE PAYEE DROPDOWN!) -->
       <Card
         v-if="(activeTab === 'all' || activeTab === 'noPayee') && data.noPayeeExpenses.length > 0"
         class="space-y-3 p-4"
       >
-        <div class="flex items-center justify-between gap-2">
-          <div>
-            <h3 class="text-sm font-semibold">
-              {{ t('analytics.dataQuality.sections.noPayee') }} ({{ data.counts.noPayee }})
-            </h3>
-            <p class="text-muted-foreground text-xs">{{ t('analytics.dataQuality.hints.noPayee') }}</p>
-          </div>
-          <Button size="sm" variant="outline" as-child>
-            <router-link :to="{ name: ROUTES_NAMES.transactions }">
-              {{ t('analytics.dataQuality.openTransactions') }}
-              <ArrowRightIcon class="ml-1 size-3.5" />
-            </router-link>
-          </Button>
+        <div>
+          <h3 class="text-sm font-semibold">
+            {{ t('analytics.dataQuality.sections.noPayee') }} ({{ data.counts.noPayee }})
+          </h3>
+          <p class="text-muted-foreground text-xs">{{ t('analytics.dataQuality.hints.noPayee') }}</p>
         </div>
 
-        <div class="divide-border/50 max-h-96 divide-y overflow-y-auto">
+        <div class="divide-border/50 max-h-[28rem] divide-y overflow-y-auto">
           <div
             v-for="tx in data.noPayeeExpenses"
             :key="tx.id"
-            class="flex items-center justify-between gap-2 py-2"
+            class="hover:bg-muted/30 flex flex-wrap items-center justify-between gap-2 rounded-md px-2 py-2 transition-colors"
           >
-            <div class="min-w-0">
-              <div class="truncate text-sm font-medium">{{ tx.note || t('analytics.dataQuality.unnamedTx') }}</div>
+            <button
+              type="button"
+              class="min-w-0 flex-1 text-left"
+              @click="openTransactionEditor(tx.id)"
+            >
+              <div class="hover:text-primary truncate text-sm font-medium transition-colors">
+                {{ tx.note || t('analytics.dataQuality.unnamedTx') }}
+              </div>
               <div class="text-muted-foreground text-xs">
                 {{ tx.date }} · {{ tx.categoryName || '-' }} · {{ tx.accountName }}
               </div>
-            </div>
-            <div class="shrink-0 text-sm font-semibold text-rose-500 tabular-nums">
-              -{{ formatBaseCurrency(tx.refAmount) }}
+            </button>
+
+            <div class="flex shrink-0 items-center gap-2">
+              <select
+                v-if="payees.length > 0"
+                :disabled="savingTxId === tx.id"
+                :class="[controlClass, 'max-w-44']"
+                @change="(e) => assignPayee(tx.id, e)"
+              >
+                <option value="">{{ t('analytics.dataQuality.pickPayee') }}</option>
+                <option v-for="p in payees" :key="p.id" :value="p.id">{{ p.name }}</option>
+              </select>
+              <span class="min-w-24 text-right text-sm font-semibold text-rose-500 tabular-nums">
+                -{{ formatBaseCurrency(tx.refAmount) }}
+              </span>
             </div>
           </div>
         </div>
       </Card>
 
-      <!-- 6. Large Expenses Without Receipt -->
+      <!-- 6. Large Expenses Without Receipt (CLICK TO EDIT!) -->
       <Card
         v-if="(activeTab === 'all' || activeTab === 'noReceipt') && data.largeNoReceiptExpenses.length > 0"
         class="space-y-3 p-4"
       >
-        <div class="flex items-center justify-between gap-2">
-          <div>
-            <h3 class="text-sm font-semibold">
-              {{ t('analytics.dataQuality.sections.noReceipt') }} ({{ data.counts.largeNoReceipt }})
-            </h3>
-            <p class="text-muted-foreground text-xs">
-              {{ t('analytics.dataQuality.hints.noReceipt', { threshold: formatBaseCurrency(data.receiptThreshold) }) }}
-            </p>
-          </div>
-          <Button size="sm" variant="outline" as-child>
-            <router-link :to="{ name: ROUTES_NAMES.transactions }">
-              {{ t('analytics.dataQuality.openTransactions') }}
-              <ArrowRightIcon class="ml-1 size-3.5" />
-            </router-link>
-          </Button>
+        <div>
+          <h3 class="text-sm font-semibold">
+            {{ t('analytics.dataQuality.sections.noReceipt') }} ({{ data.counts.largeNoReceipt }})
+          </h3>
+          <p class="text-muted-foreground text-xs">
+            {{ t('analytics.dataQuality.hints.noReceipt', { threshold: formatBaseCurrency(data.receiptThreshold) }) }}
+          </p>
         </div>
 
         <div class="divide-border/50 max-h-96 divide-y overflow-y-auto">
-          <div
+          <button
             v-for="tx in data.largeNoReceiptExpenses"
             :key="tx.id"
-            class="flex items-center justify-between gap-2 py-2"
+            type="button"
+            class="hover:bg-muted/40 flex w-full items-center justify-between gap-2 rounded-md px-2 py-2 text-left transition-colors"
+            @click="openTransactionEditor(tx.id)"
           >
             <div class="min-w-0">
               <div class="truncate text-sm font-medium">{{ tx.note || t('analytics.dataQuality.unnamedTx') }}</div>
@@ -450,16 +668,21 @@ const addTagToProduct = async (product: DataQualityProductItem, event: Event) =>
             <div class="shrink-0 text-sm font-semibold text-rose-500 tabular-nums">
               -{{ formatBaseCurrency(tx.refAmount) }}
             </div>
-          </div>
+          </button>
         </div>
       </Card>
 
       <!-- All clean state -->
-      <Card v-if="data.totalIssues === 0 && data.counts.largeNoReceipt === 0" class="flex flex-col items-center gap-2 p-8 text-center">
+      <Card v-if="adjustedTotalIssues === 0 && data.counts.largeNoReceipt === 0" class="flex flex-col items-center gap-2 p-8 text-center">
         <CheckCircle2Icon class="size-10 text-emerald-500" />
         <p class="text-base font-semibold">{{ t('analytics.dataQuality.allCleanTitle') }}</p>
         <p class="text-muted-foreground text-sm">{{ t('analytics.dataQuality.allCleanDescription') }}</p>
       </Card>
     </template>
+
+    <!-- Real transaction detail/edit modal -->
+    <TransactionDetailsModal v-model:open="isDialogVisible" :mobile="isMobile" :is-compact="isCompactDialog">
+      <ManageTransactionDialogContent v-bind="dialogProps" @close-modal="handleDialogClose" />
+    </TransactionDetailsModal>
   </div>
 </template>

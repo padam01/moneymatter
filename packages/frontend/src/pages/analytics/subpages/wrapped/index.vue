@@ -157,7 +157,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown));
     </Card>
 
     <!-- STORY MODE -->
-    <div v-else-if="data && viewMode === 'story'" class="mx-auto max-w-2xl space-y-4">
+    <div v-else-if="data && viewMode === 'story'" class="mx-auto max-w-3xl space-y-4">
       <!-- Progress bar -->
       <div class="flex gap-1.5">
         <button
@@ -191,15 +191,15 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown));
           {{ t('analytics.wrapped.heroTitle', { count: data.transactionCount }) }}
         </h2>
         <div class="mt-8 grid gap-4 sm:grid-cols-3">
-          <div class="bg-background/60 rounded-xl border p-4 backdrop-blur-sm">
+          <div class="bg-background/60 min-w-0 rounded-xl border p-4 backdrop-blur-sm">
             <div class="text-muted-foreground text-xs">{{ t('analytics.wrapped.totalIncome') }}</div>
-            <div class="mt-1 text-xl font-bold text-emerald-500 tabular-nums">
+            <div class="mt-1 whitespace-nowrap text-lg font-bold text-emerald-500 tabular-nums xl:text-xl">
               +{{ formatBaseCurrency(data.totalIncome) }}
             </div>
           </div>
-          <div class="bg-background/60 rounded-xl border p-4 backdrop-blur-sm">
+          <div class="bg-background/60 min-w-0 rounded-xl border p-4 backdrop-blur-sm">
             <div class="text-muted-foreground text-xs">{{ t('analytics.wrapped.totalExpense') }}</div>
-            <div class="mt-1 text-xl font-bold text-rose-500 tabular-nums">
+            <div class="mt-1 whitespace-nowrap text-lg font-bold text-rose-500 tabular-nums xl:text-xl">
               -{{ formatBaseCurrency(data.totalExpense) }}
             </div>
             <div
@@ -209,11 +209,14 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown));
               ≈ {{ formatWorkHours(data.totalExpense, { ignoreThreshold: true, includeDays: true }) }}
             </div>
           </div>
-          <div class="bg-background/60 rounded-xl border p-4 backdrop-blur-sm">
+          <div class="bg-background/60 min-w-0 rounded-xl border p-4 backdrop-blur-sm">
             <div class="text-muted-foreground text-xs">{{ t('analytics.wrapped.savingsRate') }}</div>
             <div
               :class="
-                cn('mt-1 text-xl font-bold tabular-nums', data.savingsRate >= 0 ? 'text-emerald-500' : 'text-rose-500')
+                cn(
+                  'mt-1 whitespace-nowrap text-lg font-bold tabular-nums xl:text-xl',
+                  data.savingsRate >= 0 ? 'text-emerald-500' : 'text-rose-500',
+                )
               "
             >
               {{ data.savingsRate }}%
