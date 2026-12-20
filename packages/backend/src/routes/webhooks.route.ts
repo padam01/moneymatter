@@ -1,9 +1,18 @@
+import {
+  createTransactionWebhookController,
+  deleteTransactionWebhookController,
+  handleIngestWebhook,
+  listTransactionWebhooksController,
+  rotateTransactionWebhookTokenController,
+  updateTransactionWebhookController,
+} from '@controllers/transaction-webhooks.controller';
 import { handleAppleWebhook, handleBillingWebhook, handleGitHubWebhook } from '@controllers/webhooks.controller';
+import { authenticateSession } from '@middlewares/better-auth';
 import { cloudOnly } from '@middlewares/cloud-only';
 import { verifyGitHubWebhook } from '@middlewares/github-webhook';
-import { billingWebhookRateLimit } from '@middlewares/rate-limit';
+import { billingWebhookRateLimit, webhookIngestRateLimit } from '@middlewares/rate-limit';
 import { verifyStripeWebhook } from '@middlewares/stripe-webhook';
-import { Router } from 'express';
+import express, { Router } from 'express';
 
 const router = Router({});
 
@@ -24,5 +33,18 @@ router.post('/billing', cloudOnly, billingWebhookRateLimit, verifyStripeWebhook,
 
 /** App Store Server Notifications V2. Set as both the Production and Sandbox URL in App Store Connect. */
 router.post('/apple', cloudOnly, billingWebhookRateLimit, handleAppleWebhook);
+
+/**
+ * Public token-authenticated ingest endpoint for iOS Shortcuts (Apple Pay)
+ * and bank/notification forwarders. Accepts JSON or plain text.
+ */
+router.post('/ingest/:token', webhookIngestRateLimit, express.text({ type: 'text/plain', limit: '64kb' }), handleIngestWebhook);
+
+/** Authenticated CRUD routes to manage transaction ingest webhooks. */
+router.get('/ingest-configs', authenticateSession, listTransactionWebhooksController);
+router.post('/ingest-configs', authenticateSession, createTransactionWebhookController);
+router.patch('/ingest-configs/:id', authenticateSession, updateTransactionWebhookController);
+router.post('/ingest-configs/:id/rotate-token', authenticateSession, rotateTransactionWebhookTokenController);
+router.delete('/ingest-configs/:id', authenticateSession, deleteTransactionWebhookController);
 
 export default router;

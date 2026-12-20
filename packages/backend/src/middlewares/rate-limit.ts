@@ -185,6 +185,13 @@ export const billingWebhookRateLimit = createRateLimit({
   keyGenerator: (req: Request) => `billing-webhook:ip:${req.ip}`,
 });
 
+/** Rate limit for token-authenticated Apple Pay / notification ingest webhooks (per IP, 60/min). */
+export const webhookIngestRateLimit = createRateLimit({
+  windowSeconds: 60,
+  maxAttempts: 60,
+  keyGenerator: (req: Request) => `ingest-webhook:ip:${req.ip}`,
+});
+
 /**
  * CSV import rate limit (per user, 30 attempts per 5 minutes). Bounds the cost of repeated
  * 10MB CSV submissions across the whole import flow, not just one step.

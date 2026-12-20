@@ -765,6 +765,11 @@ export const BACKUP_EXCLUDED: readonly BackupExcludedDef[] = [
     reason:
       'Broker sync deduplication log tied to PortfolioSyncConnections; recreated when a broker sync connection is configured.',
   },
+  {
+    model: models.TransactionWebhooks,
+    reason:
+      'Holds instance-specific webhook token hashes for Apple Pay / notification ingest; re-created by the user after restore.',
+  },
 ];
 
 const unresolved = [...BACKUP_TABLES, ...REFERENCE_TABLES, ...BACKUP_EXCLUDED].filter((t) => !t.model);

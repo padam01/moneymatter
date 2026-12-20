@@ -21,7 +21,9 @@ import { getBalanceHistoryReport } from '@services/stats/reports/balance-history
 import { getCashFlowReport } from '@services/stats/reports/cash-flow.report';
 import { getCombinedBalanceHistoryReport } from '@services/stats/reports/combined-balance-history.report';
 import { getCumulativeDataReport } from '@services/stats/reports/cumulative-data.report';
+import { getDailyCalendarReport } from '@services/stats/reports/daily-calendar.report';
 import { getEarliestTransactionDateReport } from '@services/stats/reports/earliest-transaction-date.report';
+import { getWrappedReport } from '@services/stats/reports/wrapped.report';
 import { getExpensesAmountForPeriodReport } from '@services/stats/reports/expenses-amount-for-period.report';
 import { getInvestmentContributionsReport } from '@services/stats/reports/investment-contributions.report';
 import { getLoanPrincipalOutOfSpendingReport } from '@services/stats/reports/loan-principal-out-of-spending.report';
@@ -277,4 +279,35 @@ const cumulativeDataSchema = z.object({
 
 export const getCumulativeData = createController(cumulativeDataSchema, async ({ user, query, req }) => ({
   data: await getCumulativeDataReport({ userId: user.id, ...query, timezone: await requestTimezone({ req }) }),
+}));
+
+const dailyCalendarSchema = z.object({
+  query: z.object({
+    year: z.coerce.number().int().min(1970).max(2100),
+    month: z.coerce.number().int().min(1).max(12),
+    excludePlanned: booleanQuery().optional(),
+    includeTransfers: booleanQuery().optional(),
+  }),
+});
+
+export const getDailyCalendar = createController(dailyCalendarSchema, async ({ user, query, req }) => ({
+  data: await getDailyCalendarReport({
+    userId: user.id,
+    ...query,
+    timezone: await requestTimezone({ req }),
+  }),
+}));
+
+const wrappedSchema = z.object({
+  query: z.object({
+    year: z.coerce.number().int().min(1970).max(2100),
+  }),
+});
+
+export const getWrapped = createController(wrappedSchema, async ({ user, query, req }) => ({
+  data: await getWrappedReport({
+    userId: user.id,
+    year: query.year,
+    timezone: await requestTimezone({ req }),
+  }),
 }));

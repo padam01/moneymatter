@@ -32,6 +32,14 @@
     >
       <IosAddExpenseRows />
     </SettingsSection>
+
+    <SettingsSection
+      setting-id="webhook-ingest"
+      :title="$t('settings.general.webhookIngest.label')"
+      :description="$t('settings.general.webhookIngest.description')"
+    >
+      <WebhookIngestSection />
+    </SettingsSection>
   </SettingsPage>
 </template>
 
@@ -46,4 +54,5 @@ import IosAddExpenseRows from './rows/ios-add-expense-rows.vue';
 import PaydayRow from './rows/payday-row.vue';
 import TransactionFieldRows from './rows/transaction-field-rows.vue';
 import TransactionRows from './rows/transaction-rows.vue';
+import WebhookIngestSection from './rows/webhook-ingest-section.vue';
 </script>

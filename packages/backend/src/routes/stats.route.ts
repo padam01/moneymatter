@@ -21,5 +21,7 @@ router.get('/loan-principal-out-of-spending', statsController.getLoanPrincipalOu
 router.get('/pivot', statsController.getPivotReport);
 router.get('/cumulative', statsController.getCumulativeData);
 router.get('/earliest-transaction-date', statsController.getEarliestTransactionDate);
+router.get('/daily-calendar', statsController.getDailyCalendar);
+router.get('/wrapped', statsController.getWrapped);
 
 export default router;

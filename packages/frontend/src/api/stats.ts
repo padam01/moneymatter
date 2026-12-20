@@ -21,6 +21,8 @@ import type {
   GetPivotReportResponse,
   CumulativeMetric,
   GetCumulativeResponse,
+  DailyCalendarResponse,
+  WrappedResponse,
 } from '@bt/shared/types';
 import { format } from 'date-fns';
 
@@ -450,4 +452,27 @@ export const getCumulativeData = async ({
   );
 
   return api.get('/stats/cumulative', params);
+};
+
+export const getDailyCalendar = async ({
+  year,
+  month,
+  excludePlanned = true,
+  includeTransfers = false,
+}: {
+  year: number;
+  month: number;
+  excludePlanned?: boolean;
+  includeTransfers?: boolean;
+}): Promise<DailyCalendarResponse> => {
+  return api.get('/stats/daily-calendar', {
+    year,
+    month,
+    excludePlanned,
+    includeTransfers,
+  });
+};
+
+export const getWrapped = async ({ year }: { year: number }): Promise<WrappedResponse> => {
+  return api.get('/stats/wrapped', { year });
 };

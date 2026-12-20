@@ -15,7 +15,85 @@
         "investments": "Investments"
       },
       "fire": "FIRE",
-      "receiptItems": "Receipt Items"
+      "receiptItems": "Receipt Items",
+      "paymentCalendar": "Payment Calendar",
+      "wrapped": "Year Wrapped"
+    },
+    "paymentCalendar": {
+      "subtitle": "Daily income, spending, and net cash flow heatmap with weekly totals",
+      "weekColumn": "WEEK",
+      "excludePlanned": "Hide planned",
+      "includeTransfers": "Include transfers",
+      "txCount": "{count} tx",
+      "loadError": "Failed to load payment calendar.",
+      "retry": "Retry",
+      "noTransactions": "No transactions on this day.",
+      "unnamedTx": "Transaction",
+      "plannedBadge": "Planned",
+      "modes": {
+        "net": "Net",
+        "expense": "Expenses",
+        "income": "Income"
+      },
+      "kpi": {
+        "income": "Income",
+        "expense": "Expenses",
+        "net": "Net",
+        "count": "Transactions"
+      },
+      "weekdays": {
+        "mon": "MON",
+        "tue": "TUE",
+        "wed": "WED",
+        "thu": "THU",
+        "fri": "FRI",
+        "sat": "SAT",
+        "sun": "SUN"
+      }
+    },
+    "wrapped": {
+      "subtitle": "Your annual financial highlights, habits, receipts, and investments",
+      "modes": {
+        "story": "Story",
+        "grid": "Overview"
+      },
+      "loadError": "Failed to load yearly summary.",
+      "retry": "Retry",
+      "emptyTitle": "No data for {year}",
+      "emptyDescription": "Try selecting another year with recorded transactions.",
+      "heroEyebrow": "{year} Year in Review",
+      "heroTitle": "You made {count} transactions",
+      "totalIncome": "Total income",
+      "totalExpense": "Total spent",
+      "savingsRate": "Savings rate",
+      "netSummary": "Net difference: {amount} · Average daily spend: {avg}",
+      "rhythmEyebrow": "Spending Rhythm",
+      "noSpendTitle": "{days} no-spend days",
+      "activeDaysNote": "Spent on {active} out of {total} days",
+      "bestMonth": "Best saving month",
+      "highestSpendMonth": "Highest spending month",
+      "categoriesEyebrow": "Top Categories",
+      "categoriesTitle": "Where your money went",
+      "payeesEyebrow": "Top Merchants",
+      "payeesTitle": "Your most visited stores",
+      "visitCount": "{count} transactions",
+      "biggestEyebrow": "Peak Moments",
+      "biggestTitle": "Biggest day & expense",
+      "biggestDay": "Biggest spending day",
+      "largestExpense": "Largest single expense",
+      "receiptsEyebrow": "Receipt Insights",
+      "receiptsTitle": "{items} receipt items tracked",
+      "receiptsSummary": "Across {receipts} receipts · Discounts saved: {discounts}",
+      "topProduct": "Most bought product",
+      "topBrand": "Top brand",
+      "investmentsEyebrow": "Investments",
+      "investmentsTitle": "Portfolio highlights",
+      "netDeposits": "Net deposits",
+      "dividends": "Dividends",
+      "tradeCount": "Trades",
+      "topSecurity": "Most traded: {symbol} ({name}) — {count} trades",
+      "prev": "Previous",
+      "next": "Next"
     },
     "controls": {
       "options": "Options"

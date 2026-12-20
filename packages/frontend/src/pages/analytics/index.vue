@@ -152,6 +152,7 @@ import { ROUTES_NAMES } from '@/routes';
 import { useElementSize, useLocalStorage } from '@vueuse/core';
 import {
   CalculatorIcon,
+  CalendarDaysIcon,
   ChartAreaIcon,
   ChartLineIcon,
   ChevronLeftIcon,
@@ -161,6 +162,7 @@ import {
   PanelLeftCloseIcon,
   PanelLeftOpenIcon,
   PiggyBankIcon,
+  SparklesIcon,
   TableIcon,
   TrendingUpIcon,
   ReceiptTextIcon,
@@ -264,6 +266,20 @@ const sections = computed<NavSection[]>(() => [
         description: t('analytics.receiptItems.subtitle'),
         to: { name: ROUTES_NAMES.analyticsReceiptItems },
         icon: ReceiptTextIcon,
+      },
+      {
+        name: 'payment-calendar',
+        label: t('analytics.navigation.paymentCalendar'),
+        description: t('analytics.paymentCalendar.subtitle'),
+        to: { name: ROUTES_NAMES.analyticsPaymentCalendar },
+        icon: CalendarDaysIcon,
+      },
+      {
+        name: 'wrapped',
+        label: t('analytics.navigation.wrapped'),
+        description: t('analytics.wrapped.subtitle'),
+        to: { name: ROUTES_NAMES.analyticsWrapped },
+        icon: SparklesIcon,
       },
       {
         name: 'net-worth-history',

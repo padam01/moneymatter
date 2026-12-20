@@ -34,6 +34,8 @@ export const ROUTES_NAMES = Object.freeze({
   analyticsInvestmentCalculator: `${ROUTER_LAYOUTS.dashboard}.analytics.investment-calculator`,
   analyticsTrendsComparison: `${ROUTER_LAYOUTS.dashboard}.analytics.trends-comparison`,
   analyticsReceiptItems: `${ROUTER_LAYOUTS.dashboard}.analytics.receipt-items`,
+  analyticsPaymentCalendar: `${ROUTER_LAYOUTS.dashboard}.analytics.payment-calendar`,
+  analyticsWrapped: `${ROUTER_LAYOUTS.dashboard}.analytics.wrapped`,
   loans: `${ROUTER_LAYOUTS.dashboard}.loans`,
   loanDetail: `${ROUTER_LAYOUTS.dashboard}.loan-detail`,
   investments: `${ROUTER_LAYOUTS.dashboard}.investments`,

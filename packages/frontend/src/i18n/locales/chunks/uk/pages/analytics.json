@@ -15,7 +15,85 @@
         "investments": "Інвестиції"
       },
       "fire": "FIRE",
-      "receiptItems": "Позиції чеків"
+      "receiptItems": "Позиції чеків",
+      "paymentCalendar": "Календар платежів",
+      "wrapped": "Підсумки року"
+    },
+    "paymentCalendar": {
+      "subtitle": "Щоденна теплова карта доходів, витрат і чистого грошового потоку з підсумками за тиждень",
+      "weekColumn": "ТИЖ",
+      "excludePlanned": "Приховати заплановані",
+      "includeTransfers": "Включати перекази",
+      "txCount": "{count} шт",
+      "loadError": "Не вдалося завантажити календар платежів.",
+      "retry": "Повторити",
+      "noTransactions": "Немає транзакцій у цей день.",
+      "unnamedTx": "Транзакція",
+      "plannedBadge": "Заплановано",
+      "modes": {
+        "net": "Нетто",
+        "expense": "Витрати",
+        "income": "Доходи"
+      },
+      "kpi": {
+        "income": "Доходи",
+        "expense": "Витрати",
+        "net": "Нетто",
+        "count": "Транзакції"
+      },
+      "weekdays": {
+        "mon": "ПН",
+        "tue": "ВТ",
+        "wed": "СР",
+        "thu": "ЧТ",
+        "fri": "ПТ",
+        "sat": "СБ",
+        "sun": "НД"
+      }
+    },
+    "wrapped": {
+      "subtitle": "Ваші річні фінансові підсумки, звички, чеки та інвестиції",
+      "modes": {
+        "story": "Історія",
+        "grid": "Огляд"
+      },
+      "loadError": "Не вдалося завантажити річні підсумки.",
+      "retry": "Повторити",
+      "emptyTitle": "Немає даних за {year}",
+      "emptyDescription": "Оберіть інший рік із записаними транзакціями.",
+      "heroEyebrow": "Підсумки {year} року",
+      "heroTitle": "Ви здійснили {count} транзакцій",
+      "totalIncome": "Загальний дохід",
+      "totalExpense": "Загальні витрати",
+      "savingsRate": "Норма заощаджень",
+      "netSummary": "Різниця: {amount} · Середні щоденні витрати: {avg}",
+      "rhythmEyebrow": "Ритм витрат",
+      "noSpendTitle": "{days} днів без витрат",
+      "activeDaysNote": "Витрати були у {active} з {total} днів",
+      "bestMonth": "Найкращий місяць заощаджень",
+      "highestSpendMonth": "Місяць найбільших витрат",
+      "categoriesEyebrow": "Топ категорій",
+      "categoriesTitle": "Куди пішли ваші гроші",
+      "payeesEyebrow": "Топ магазинів",
+      "payeesTitle": "Найчастіші місця покупок",
+      "visitCount": "{count} транзакцій",
+      "biggestEyebrow": "Пікові моменти",
+      "biggestTitle": "Найбільший день і витрата",
+      "biggestDay": "День найбільших витрат",
+      "largestExpense": "Найбільша разова витрата",
+      "receiptsEyebrow": "Аналітика чеків",
+      "receiptsTitle": "{items} позицій у чеках",
+      "receiptsSummary": "У {receipts} чеках · Знижки: {discounts}",
+      "topProduct": "Найчастіший товар",
+      "topBrand": "Топ бренд",
+      "investmentsEyebrow": "Інвестиції",
+      "investmentsTitle": "Підсумки портфеля",
+      "netDeposits": "Чисті внески",
+      "dividends": "Дивіденди",
+      "tradeCount": "Угоди",
+      "topSecurity": "Найчастіше: {symbol} ({name}) — {count} угод",
+      "prev": "Назад",
+      "next": "Далі"
     },
     "controls": {
       "options": "Параметри"

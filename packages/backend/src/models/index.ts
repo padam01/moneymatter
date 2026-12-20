@@ -101,6 +101,7 @@ import ProductAliasesModel from './product-aliases.model';
 import ProductTagsModel from './product-tags.model';
 import ProductsModel from './products.model';
 import ReceiptItemsModel from './receipt-items.model';
+import TransactionWebhooksModel from './transaction-webhooks.model';
 
 // node-postgres returns BIGINT as string to preserve precision. The BIGINT values
 // we read are counts (`COUNT(*)`), ids and sizes, which stay far below JS Number's
@@ -211,6 +212,7 @@ const models = [
   ProductAliasesModel,
   ProductTagsModel,
   ReceiptItemsModel,
+  TransactionWebhooksModel,
   UserActiveDaysModel,
   UserFeedbackEmailsModel,
   ChatThreadsModel,
