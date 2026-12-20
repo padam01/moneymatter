@@ -3,7 +3,7 @@ import TransactionWebhooks from '@models/transaction-webhooks.model';
 import crypto from 'node:crypto';
 
 export type WidgetTheme = 'dark' | 'purple' | 'emerald' | 'light';
-export type WidgetLayout = 'auto' | 'grid' | 'list' | 'hero' | 'budget' | 'split';
+export type WidgetLayout = 'auto' | 'grid' | 'list' | 'hero' | 'budget' | 'envelopes' | 'split';
 
 const THEMES: Record<
   WidgetTheme,
@@ -75,7 +75,7 @@ const THEMES: Record<
   },
 };
 
-const VALID_LAYOUTS = new Set<string>(['auto', 'grid', 'list', 'hero', 'budget', 'split']);
+const VALID_LAYOUTS = new Set<string>(['auto', 'grid', 'list', 'hero', 'budget', 'envelopes', 'split']);
 
 const hashToken = (token: string): string => crypto.createHash('sha256').update(token).digest('hex');
 
@@ -286,6 +286,51 @@ export const generateScriptableWidgetJs = async ({
       sRight.font = Font.mediumSystemFont(10);
       sRight.textColor = new Color(THEME.label);
       sRight.lineLimit = 1;
+    } else if (resolvedLayout === "envelopes" && budget && budget.lines && budget.lines.length > 0) {
+      // Individual Budget Envelopes (lines) with progress bars
+      const subHead = w.addStack();
+      subHead.centerAlignContent();
+      const sTitle = subHead.addText(budget.planName || "Budget Lines");
+      sTitle.font = Font.semiboldSystemFont(10);
+      sTitle.textColor = new Color(THEME.label);
+      subHead.addSpacer();
+      if (budget.overspentCount > 0) {
+        const ov = subHead.addText(budget.overspentCount + " over");
+        ov.font = Font.boldSystemFont(10);
+        ov.textColor = new Color(THEME.negative);
+      } else {
+        const ok = subHead.addText(Math.round(budget.usagePct) + "% used");
+        ok.font = Font.semiboldSystemFont(10);
+        ok.textColor = new Color(THEME.positive);
+      }
+      w.addSpacer(6);
+
+      const maxLines = family === "small" ? 3 : family === "large" ? 9 : 4;
+      const shownLines = budget.lines.slice(0, maxLines);
+      const barW = family === "small" ? 130 : 292;
+      for (let i = 0; i < shownLines.length; i++) {
+        const ln = shownLines[i];
+        const lineTop = w.addStack();
+        lineTop.centerAlignContent();
+        const nm = lineTop.addText(ln.name);
+        nm.font = Font.semiboldSystemFont(family === "small" ? 10 : 11);
+        nm.textColor = new Color(THEME.text);
+        nm.lineLimit = 1;
+        lineTop.addSpacer();
+        const statusCol = ln.overspent ? THEME.negative : ln.usagePct >= 75 ? THEME.warning : THEME.positive;
+        const stText = ln.overspent
+          ? ln.formattedAvailable
+          : Math.round(ln.usagePct) + "% · " + ln.formattedAvailable;
+        const st = lineTop.addText(stText);
+        st.font = Font.boldSystemFont(family === "small" ? 9 : 10);
+        st.textColor = new Color(statusCol);
+        st.lineLimit = 1;
+        st.minimumScaleFactor = 0.7;
+        w.addSpacer(2);
+        const barImg = w.addImage(makeProgressBar(ln.usagePct, barW, 5));
+        barImg.imageSize = new Size(barW, 5);
+        if (i < shownLines.length - 1) w.addSpacer(family === "large" ? 6 : 5);
+      }
     } else if (resolvedLayout === "split") {
       // Two-column split: left = Cash Flow, right = Balances
       const cols = w.addStack();

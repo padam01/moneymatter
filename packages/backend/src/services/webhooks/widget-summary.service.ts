@@ -2,6 +2,7 @@ import {
   ACCOUNT_STATUSES,
   TRANSACTION_TYPES,
   WIDGET_SUMMARY_FIELDS,
+  type WidgetBudgetLine,
   type WidgetBudgetSnapshot,
   type WidgetSummaryCard,
   type WidgetSummaryField,
@@ -163,6 +164,42 @@ const loadCurrentBudgetSnapshot = async ({
   const usagePct = assigned > 0 ? Math.round((spent / assigned) * 1000) / 10 : 0;
   const readyToAssign = roundAmount(Number(view.pool?.readyToAssign ?? 0) || 0, decimals);
 
+  let overspentCount = 0;
+  let overspentTotal = 0;
+  const lines: WidgetBudgetLine[] = view.lines
+    .map((line) => {
+      const lineAssigned = roundAmount(Number(line.assigned) || 0, decimals);
+      const carriedIn = Number(line.carriedIn) || 0;
+      const lineLimit = roundAmount(Math.max(0, lineAssigned + carriedIn), decimals);
+      const lineSpent = roundAmount(Math.abs(Number(line.activity) || 0), decimals);
+      const lineAvailable = roundAmount(Number(line.available) || 0, decimals);
+      const lineUsagePct = lineLimit > 0 ? Math.round((lineSpent / lineLimit) * 1000) / 10 : lineSpent > 0 ? 100 : 0;
+      const overspent = lineAvailable < 0;
+      if (overspent) {
+        overspentCount += 1;
+        overspentTotal += Math.abs(lineAvailable);
+      }
+      return {
+        lineId: line.lineId,
+        name: line.name,
+        assigned: lineAssigned,
+        limit: lineLimit,
+        spent: lineSpent,
+        available: lineAvailable,
+        usagePct: lineUsagePct,
+        overspent,
+        formattedSpent: formatValue(lineSpent, 'currency', currency),
+        formattedLimit: formatValue(lineLimit, 'currency', currency),
+        formattedAvailable: formatValue(lineAvailable, 'currency', currency),
+      };
+    })
+    .sort((a, b) => {
+      if (a.overspent !== b.overspent) return a.overspent ? -1 : 1;
+      return b.usagePct - a.usagePct;
+    });
+
+  const rOverspentTotal = roundAmount(overspentTotal, decimals);
+
   return {
     planName: plan.name,
     periodStart: currentPeriod.startDate,
@@ -172,10 +209,14 @@ const loadCurrentBudgetSnapshot = async ({
     remaining,
     usagePct,
     readyToAssign,
+    overspentCount,
+    overspentTotal: rOverspentTotal,
     formattedAssigned: formatValue(assigned, 'currency', currency),
     formattedSpent: formatValue(spent, 'currency', currency),
     formattedRemaining: formatValue(remaining, 'currency', currency),
     formattedReadyToAssign: formatValue(readyToAssign, 'currency', currency),
+    formattedOverspentTotal: formatValue(rOverspentTotal, 'currency', currency),
+    lines,
   };
 };
 
@@ -207,7 +248,7 @@ export const getWidgetSummaryByToken = async ({
     configuredFields: webhook.summaryFields,
   });
 
-  const cacheKey = `widget_summary:v2:${webhook.id}:${timezone}:${selectedFields.join(',')}`;
+  const cacheKey = `widget_summary:v3:${webhook.id}:${timezone}:${selectedFields.join(',')}`;
   try {
     const cached = await redisClient.get(cacheKey);
     if (cached) {

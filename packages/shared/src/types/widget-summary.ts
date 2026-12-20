@@ -28,6 +28,20 @@ export interface WidgetSummaryCard {
   kind: 'currency' | 'percent' | 'count';
 }
 
+export interface WidgetBudgetLine {
+  lineId: string;
+  name: string;
+  assigned: number;
+  limit: number;
+  spent: number;
+  available: number;
+  usagePct: number;
+  overspent: boolean;
+  formattedSpent: string;
+  formattedLimit: string;
+  formattedAvailable: string;
+}
+
 export interface WidgetBudgetSnapshot {
   planName: string;
   periodStart: string;
@@ -37,10 +51,14 @@ export interface WidgetBudgetSnapshot {
   remaining: number;
   usagePct: number;
   readyToAssign: number;
+  overspentCount: number;
+  overspentTotal: number;
   formattedAssigned: string;
   formattedSpent: string;
   formattedRemaining: string;
   formattedReadyToAssign: string;
+  formattedOverspentTotal: string;
+  lines: WidgetBudgetLine[];
 }
 
 export interface WidgetSummaryResponse {
