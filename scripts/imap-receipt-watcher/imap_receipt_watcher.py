@@ -24,6 +24,7 @@ import os
 import re
 import ssl
 import sys
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -40,6 +41,17 @@ ALLOWED_MIME_TYPES = {
 }
 MAX_FILE_BYTES = 10 * 1024 * 1024  # 10 MB (matches MoneyMatter backend)
 DEFAULT_MIN_IMAGE_BYTES = 25 * 1024  # 25 KB (skips email logos, icons, and signatures)
+DEFAULT_FILTER_KEYWORDS = "szamla,nyugta,blokk,e-nyugta,bizonylat,invoice,receipt"
+DEFAULT_EXCLUDE_FILENAME_KEYWORDS = (
+    "aszf,altalanos,szerzodes,feltetel,elallas,tajekoztato,adatlap,garancia,"
+    "jegy-,jegy_,ticket,boarding,terms,conditions,privacy,adatvedel,withdrawal,"
+    "policy,brochure,katalogus,hasznalati,utmutato"
+)
+
+
+def strip_accents_lower(text: str) -> str:
+    nfkd = unicodedata.normalize("NFKD", text or "")
+    return "".join(ch for ch in nfkd if not unicodedata.combining(ch)).lower()
 
 
 def normalize_imap_password(host: str, password: str) -> str:
@@ -160,7 +172,7 @@ def decode_mime_header(value: Optional[str]) -> str:
 
 def split_csv_env(name: str, default: str = "") -> list[str]:
     raw = os.environ.get(name, default)
-    return [item.strip().lower() for item in raw.split(",") if item.strip()]
+    return [strip_accents_lower(item.strip()) for item in raw.split(",") if item.strip()]
 
 
 def load_seen(state_file: Path) -> set[str]:
@@ -202,14 +214,30 @@ def looks_like_receipt_email(
     body_preview: str,
     keywords: list[str],
     senders: list[str],
+    exclude_senders: list[str],
 ) -> bool:
-    sender_low = sender.lower()
+    sender_low = strip_accents_lower(sender)
+    if exclude_senders and any(blocked in sender_low for blocked in exclude_senders):
+        return False
     if senders and any(allowed in sender_low for allowed in senders):
         return True
     if not keywords:
         return True
-    haystack = f"{subject} {sender} {body_preview}".lower()
+    haystack = strip_accents_lower(f"{subject} {sender} {body_preview}")
     return any(kw in haystack for kw in keywords)
+
+
+def filename_matches_filters(
+    filename: str,
+    exclude_keywords: list[str],
+    require_keywords: list[str],
+) -> bool:
+    name_norm = strip_accents_lower(filename)
+    if exclude_keywords and any(bad in name_norm for bad in exclude_keywords):
+        return False
+    if require_keywords and not any(good in name_norm for good in require_keywords):
+        return False
+    return True
 
 
 def parse_email_date(msg: email.message.Message) -> str:
@@ -294,6 +322,9 @@ def scan_account(
     max_messages: int,
     keywords: list[str],
     allowed_senders: list[str],
+    exclude_senders: list[str],
+    exclude_filename_keywords: list[str],
+    require_filename_keywords: list[str],
     min_image_bytes: int,
     pdf_only: bool,
     auto_extract: bool,
@@ -338,7 +369,9 @@ def scan_account(
                 iso_date = parse_email_date(msg)
                 body_preview = extract_body_preview(msg)
 
-                if not looks_like_receipt_email(subject, sender, body_preview, keywords, allowed_senders):
+                if not looks_like_receipt_email(
+                    subject, sender, body_preview, keywords, allowed_senders, exclude_senders
+                ):
                     skipped += 1
                     continue
 
@@ -352,6 +385,11 @@ def scan_account(
                     if disp.startswith("inline") or (content_id and not disp.startswith("attachment")):
                         continue
                     if raw_filename.lower().startswith("autoimage-"):
+                        continue
+                    if not filename_matches_filters(
+                        raw_filename, exclude_filename_keywords, require_filename_keywords
+                    ):
+                        skipped += 1
                         continue
                     ext = Path(raw_filename).suffix.lower()
                     ctype_hdr = (part.get_content_type() or "").lower()
@@ -440,11 +478,11 @@ def main() -> int:
     insecure_tls = parse_bool(os.environ.get("INSECURE_TLS"), False)
     mark_seen = parse_bool(os.environ.get("IMAP_MARK_SEEN"), False)
 
-    keywords = split_csv_env(
-        "FILTER_KEYWORDS",
-        "számla,szamla,nyugta,blokk,e-nyugta,bizonylat,invoice,receipt,order confirmation,fizetés,rendelés",
-    )
+    keywords = split_csv_env("FILTER_KEYWORDS", DEFAULT_FILTER_KEYWORDS)
     allowed_senders = split_csv_env("FILTER_SENDERS", "")
+    exclude_senders = split_csv_env("EXCLUDE_SENDERS", "")
+    exclude_filename_keywords = split_csv_env("EXCLUDE_FILENAME_KEYWORDS", DEFAULT_EXCLUDE_FILENAME_KEYWORDS)
+    require_filename_keywords = split_csv_env("REQUIRE_FILENAME_KEYWORDS", "")
     min_image_bytes = int(os.environ.get("MIN_IMAGE_BYTES", str(DEFAULT_MIN_IMAGE_BYTES)))
     pdf_only = parse_bool(os.environ.get("PDF_ONLY"), False)
     state_file = Path(os.environ.get("STATE_FILE", script_dir / "seen_receipts.json"))
@@ -479,6 +517,9 @@ def main() -> int:
                 max_messages=max_messages,
                 keywords=keywords,
                 allowed_senders=allowed_senders,
+                exclude_senders=exclude_senders,
+                exclude_filename_keywords=exclude_filename_keywords,
+                require_filename_keywords=require_filename_keywords,
                 min_image_bytes=min_image_bytes,
                 pdf_only=pdf_only,
                 auto_extract=auto_extract,
