@@ -1,3 +1,4 @@
+import { areAmountsHidden } from '@/js/helpers/formatters';
 import { useLocalStorage } from '@vueuse/core';
 import { computed } from 'vue';
 
@@ -51,6 +52,7 @@ export const useWorkHours = () => {
     amount: number,
     options: { ignoreEnabled?: boolean; ignoreThreshold?: boolean; includeDays?: boolean } = {},
   ): string | null => {
+    if (areAmountsHidden.value) return null;
     if (!options.ignoreEnabled && !settingsRef.value.enabled) return null;
     const abs = Math.abs(amount);
     if (!options.ignoreThreshold && abs < (Number(settingsRef.value.minThreshold) || 0)) return null;

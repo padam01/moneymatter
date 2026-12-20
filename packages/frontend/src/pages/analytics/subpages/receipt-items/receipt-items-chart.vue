@@ -6,6 +6,7 @@ import {
   ChartTooltipHero,
   ChartTooltipRow,
 } from '@/components/common/charts/chart-tooltip';
+import { areAmountsHidden, maskAmountText } from '@/js/helpers/formatters';
 import { cn } from '@/lib/utils';
 import BrandLogo from '@/components/common/brand-logo.vue';
 import { toEntityLogoDisplayProps } from '@/components/common/logo-selection';
@@ -80,18 +81,21 @@ const toggleSeries = ({ key }: { key: string }) => {
 const formatValue = ({ value }: { value: number }): string => {
   const formatted = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(value);
   if (props.metric === 'unitPrice') {
+    if (areAmountsHidden.value) return maskAmountText({ text: '' });
     return props.unitLabel
       ? `${formatted} ${props.currencyCode}/${props.unitLabel}`
       : `${formatted} ${props.currencyCode}`;
   }
   if (props.metric === 'totalSpent') {
-    return `${formatted} ${props.currencyCode}`;
+    return maskAmountText({ text: `${formatted} ${props.currencyCode}` });
   }
   return props.unitLabel ? `${formatted} ${props.unitLabel}` : formatted;
 };
 
-const formatCompactAxis = ({ value }: { value: number }): string =>
-  new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 }).format(value);
+const formatCompactAxis = ({ value }: { value: number }): string => {
+  if (areAmountsHidden.value && props.metric !== 'quantity') return '••';
+  return new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 }).format(value);
+};
 
 const formatPointDate = ({ date }: { date: string }): string => {
   const parsed = new Date(`${date}T00:00:00`);
@@ -477,7 +481,9 @@ onBeforeUnmount(() => {
   resizeObserver?.disconnect();
 });
 
-watch([() => props.series, () => props.metric, visibleSeries, containerWidth], renderChart, { deep: true });
+watch([() => props.series, () => props.metric, visibleSeries, containerWidth, areAmountsHidden], renderChart, {
+  deep: true,
+});
 </script>
 
 <template>

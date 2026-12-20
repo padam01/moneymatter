@@ -18,6 +18,7 @@ import OpenTransactionModal from '@/components/receipt-items/open-transaction-mo
 import ProductGroupsManager from '@/components/receipt-items/product-groups-manager.vue';
 import ReceiptMultiSelect, { type ReceiptMultiSelectOption } from '@/components/receipt-items/receipt-multi-select.vue';
 import type { Period } from '@/composable/use-period-navigation';
+import { areAmountsHidden, maskAmountText } from '@/js/helpers/formatters';
 import ReportControls from '@/pages/analytics/components/report-controls.vue';
 import { useCategoriesStore, useTagsStore } from '@/stores';
 import {
@@ -343,7 +344,9 @@ const invalidateAll = async () => {
 };
 
 const formatMoney = ({ value, currencyCode }: { value: number; currencyCode: string }): string =>
-  `${new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(value)} ${currencyCode}`;
+  maskAmountText({
+    text: `${new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(value)} ${currencyCode}`,
+  });
 
 const formatUnitPrice = ({
   value,
@@ -353,8 +356,10 @@ const formatUnitPrice = ({
   value: number;
   currencyCode: string;
   unitLabel: string | null;
-}): string =>
-  unitLabel ? `${formatMoney({ value, currencyCode })}/${unitLabel}` : formatMoney({ value, currencyCode });
+}): string => {
+  if (areAmountsHidden.value) return maskAmountText({ text: '' });
+  return unitLabel ? `${formatMoney({ value, currencyCode })}/${unitLabel}` : formatMoney({ value, currencyCode });
+};
 
 const processSingleAttachment = async ({ attachment }: { attachment: UnprocessedReceiptAttachment }) => {
   processingAttachmentId.value = attachment.attachmentId;

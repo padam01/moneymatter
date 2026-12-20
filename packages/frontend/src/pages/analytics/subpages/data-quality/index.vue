@@ -11,6 +11,7 @@ import TransactionDetailsModal from '@/components/transactions-list/transaction-
 import { useManageTransactionDialog } from '@/components/transactions-list/use-manage-transaction-dialog';
 import { useFormatCurrency } from '@/composable/formatters';
 import { CUSTOM_BREAKPOINTS, useWindowBreakpoints } from '@/composable/window-breakpoints';
+import { maskAmountText } from '@/js/helpers/formatters';
 import { cn } from '@/lib/utils';
 import { ROUTES_NAMES } from '@/routes';
 import type { BaseProductUnit, DataQualityDuplicatePair, DataQualityProductItem, RecordId } from '@bt/shared/types';
@@ -426,7 +427,7 @@ const addTagToProduct = async (product: DataQualityProductItem, event: Event) =>
               <div class="text-sm font-medium">
                 {{ tr.portfolioName }} ·
                 <span :class="tr.direction === 'deposit' ? 'text-emerald-500' : 'text-rose-500'">
-                  {{ tr.direction === 'deposit' ? '+' : '-' }}{{ tr.amount.toFixed(2) }} {{ tr.currencyCode }}
+                  {{ maskAmountText({ text: `${tr.direction === 'deposit' ? '+' : '-'}${tr.amount.toFixed(2)} ${tr.currencyCode}` }) }}
                 </span>
               </div>
               <div class="text-muted-foreground truncate text-xs">
@@ -495,7 +496,7 @@ const addTagToProduct = async (product: DataQualityProductItem, event: Event) =>
           >
             <div class="flex flex-wrap items-center justify-between gap-2 font-semibold">
               <span>
-                {{ pair.amount.toFixed(2) }} {{ pair.currencyCode }}
+                {{ maskAmountText({ text: `${pair.amount.toFixed(2)} ${pair.currencyCode}` }) }}
                 <span class="text-muted-foreground ml-1 font-normal">· Δ {{ pair.dateDiffDays }}d</span>
               </span>
               <Button
@@ -630,7 +631,7 @@ const addTagToProduct = async (product: DataQualityProductItem, event: Event) =>
                 <option v-for="p in payees" :key="p.id" :value="p.id">{{ p.name }}</option>
               </select>
               <span class="min-w-24 text-right text-sm font-semibold text-rose-500 tabular-nums">
-                -{{ formatBaseCurrency(tx.refAmount) }}
+                {{ maskAmountText({ text: `-${formatBaseCurrency(tx.refAmount)}` }) }}
               </span>
             </div>
           </div>
@@ -666,7 +667,7 @@ const addTagToProduct = async (product: DataQualityProductItem, event: Event) =>
               </div>
             </div>
             <div class="shrink-0 text-sm font-semibold text-rose-500 tabular-nums">
-              -{{ formatBaseCurrency(tx.refAmount) }}
+              {{ maskAmountText({ text: `-${formatBaseCurrency(tx.refAmount)}` }) }}
             </div>
           </button>
         </div>

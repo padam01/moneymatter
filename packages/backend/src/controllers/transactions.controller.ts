@@ -73,4 +73,27 @@ export const getTransactionsByTransferId = createController(
   },
 );
 
+export const getTransactionsByTransferIds = createController(
+  z.object({
+    query: z.object({
+      ids: z.string().default(''),
+    }),
+  }),
+  async ({ user, query }) => {
+    const transferIds = query.ids
+      .split(',')
+      .map((id) => id.trim())
+      .filter(Boolean);
+
+    const transactions = await transactionsService.getTransactionsByTransferIds({
+      transferIds,
+      userId: user.id,
+    });
+
+    await attachTransactionCurrencyMeta({ transactions });
+
+    return { data: serializeTransactions(transactions) };
+  },
+);
+
 export * from './transactions.controller/index';

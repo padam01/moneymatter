@@ -3,6 +3,7 @@ import { listAttachmentsController, uploadAttachmentController } from '@controll
 import {
   getTransactionById,
   getTransactionsByTransferId,
+  getTransactionsByTransferIds,
   linkTransactions,
 } from '@controllers/transactions.controller';
 import bulkDelete from '@controllers/transactions.controller/bulk-delete';
@@ -134,6 +135,7 @@ router.get('/:transactionId/attachments', listAttachmentsController);
 
 router.get('/', getTransactions);
 router.get('/by-ids', getTransactionsByIds);
+router.get('/transfers/batch', getTransactionsByTransferIds);
 router.get('/:id', getTransactionById);
 router.get('/:id/refunds', getRefundsForTransactionById);
 router.get('/transfer/:transferId', getTransactionsByTransferId);

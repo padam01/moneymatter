@@ -4,6 +4,7 @@ import { Button } from '@/components/lib/ui/button';
 import { Card } from '@/components/lib/ui/card';
 import { useFormatCurrency } from '@/composable/formatters';
 import { useWorkHours } from '@/composable/use-work-hours';
+import { maskAmountText } from '@/js/helpers/formatters';
 import { cn } from '@/lib/utils';
 import {
   ArrowLeftIcon,
@@ -194,13 +195,13 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown));
           <div class="bg-background/60 min-w-0 rounded-xl border p-4 backdrop-blur-sm">
             <div class="text-muted-foreground text-xs">{{ t('analytics.wrapped.totalIncome') }}</div>
             <div class="mt-1 whitespace-nowrap text-lg font-bold text-emerald-500 tabular-nums xl:text-xl">
-              +{{ formatBaseCurrency(data.totalIncome) }}
+              {{ maskAmountText({ text: `+${formatBaseCurrency(data.totalIncome)}` }) }}
             </div>
           </div>
           <div class="bg-background/60 min-w-0 rounded-xl border p-4 backdrop-blur-sm">
             <div class="text-muted-foreground text-xs">{{ t('analytics.wrapped.totalExpense') }}</div>
             <div class="mt-1 whitespace-nowrap text-lg font-bold text-rose-500 tabular-nums xl:text-xl">
-              -{{ formatBaseCurrency(data.totalExpense) }}
+              {{ maskAmountText({ text: `-${formatBaseCurrency(data.totalExpense)}` }) }}
             </div>
             <div
               v-if="formatWorkHours(data.totalExpense, { ignoreThreshold: true, includeDays: true })"
@@ -273,14 +274,14 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown));
             <div class="text-muted-foreground text-xs">{{ t('analytics.wrapped.bestMonth') }}</div>
             <div class="text-base font-bold">{{ monthName(data.bestSavingMonth.month) }}</div>
             <div class="text-xs font-semibold text-emerald-500 tabular-nums">
-              +{{ formatBaseCurrency(data.bestSavingMonth.net) }}
+              {{ maskAmountText({ text: `+${formatBaseCurrency(data.bestSavingMonth.net)}` }) }}
             </div>
           </div>
           <div v-if="data.highestSpendingMonth" class="bg-background/60 rounded-xl border p-3">
             <div class="text-muted-foreground text-xs">{{ t('analytics.wrapped.highestSpendMonth') }}</div>
             <div class="text-base font-bold">{{ monthName(data.highestSpendingMonth.month) }}</div>
             <div class="text-xs font-semibold text-rose-500 tabular-nums">
-              -{{ formatBaseCurrency(data.highestSpendingMonth.expense) }}
+              {{ maskAmountText({ text: `-${formatBaseCurrency(data.highestSpendingMonth.expense)}` }) }}
             </div>
           </div>
         </div>
@@ -449,7 +450,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown));
           <div class="bg-background/60 rounded-xl border p-4">
             <div class="text-muted-foreground text-xs">{{ t('analytics.wrapped.dividends') }}</div>
             <div class="mt-1 text-xl font-bold text-emerald-500 tabular-nums">
-              +{{ formatBaseCurrency(data.investments.dividends) }}
+              {{ maskAmountText({ text: `+${formatBaseCurrency(data.investments.dividends)}` }) }}
             </div>
           </div>
           <div class="bg-background/60 rounded-xl border p-4">
@@ -489,13 +490,13 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown));
           <div>
             <div class="text-muted-foreground text-xs">{{ t('analytics.wrapped.totalIncome') }}</div>
             <div class="mt-1 text-2xl font-bold text-emerald-500 tabular-nums">
-              +{{ formatBaseCurrency(data.totalIncome) }}
+              {{ maskAmountText({ text: `+${formatBaseCurrency(data.totalIncome)}` }) }}
             </div>
           </div>
           <div>
             <div class="text-muted-foreground text-xs">{{ t('analytics.wrapped.totalExpense') }}</div>
             <div class="mt-1 text-2xl font-bold text-rose-500 tabular-nums">
-              -{{ formatBaseCurrency(data.totalExpense) }}
+              {{ maskAmountText({ text: `-${formatBaseCurrency(data.totalExpense)}` }) }}
             </div>
           </div>
           <div>
@@ -556,7 +557,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown));
         <h3 class="mb-2 font-semibold">{{ t('analytics.wrapped.investmentsTitle') }}</h3>
         <div class="space-y-1 text-sm tabular-nums">
           <div>{{ t('analytics.wrapped.netDeposits') }}: {{ formatBaseCurrency(data.investments.netDeposits) }}</div>
-          <div>{{ t('analytics.wrapped.dividends') }}: +{{ formatBaseCurrency(data.investments.dividends) }}</div>
+          <div>{{ t('analytics.wrapped.dividends') }}: {{ maskAmountText({ text: `+${formatBaseCurrency(data.investments.dividends)}` }) }}</div>
           <div>{{ t('analytics.wrapped.tradeCount') }}: {{ data.investments.tradeCount }}</div>
         </div>
       </Card>

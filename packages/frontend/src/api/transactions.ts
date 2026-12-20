@@ -160,6 +160,10 @@ export const loadTransactionsByTransferId = async (transferId: string): Promise<
   return api.get(`/transactions/transfer/${transferId}`);
 };
 
+export const loadTransactionsByTransferIds = async (transferIds: string[]): Promise<TransactionModel[]> => {
+  return api.get('/transactions/transfers/batch', { ids: transferIds.join(',') });
+};
+
 /** Single-tx fetch used by the edit dialog when the parent account isn't in the
  *  caller's local `accountsRecord` (typically the tracker-share-only case). The list
  *  endpoints skip `canEdit` to keep the common path cheap; this lookup exposes it

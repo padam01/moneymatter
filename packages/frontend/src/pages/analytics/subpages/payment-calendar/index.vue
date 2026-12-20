@@ -10,6 +10,7 @@ import { Card } from '@/components/lib/ui/card';
 import { Switch } from '@/components/lib/ui/switch';
 import { useFormatCurrency } from '@/composable/formatters';
 import { useWorkHours } from '@/composable/use-work-hours';
+import { areAmountsHidden, maskAmountText } from '@/js/helpers/formatters';
 import { cn } from '@/lib/utils';
 import type { DailyCalendarDay } from '@bt/shared/types';
 import { ArrowLeftIcon, ArrowRightIcon, Loader2Icon } from '@lucide/vue';
@@ -104,6 +105,7 @@ const monthHeadlineValue = computed(() => {
 });
 
 const formatSigned = (value: number): string => {
+  if (areAmountsHidden.value) return maskAmountText({ text: '' });
   const formatted = formatBaseCurrency(Math.abs(value));
   if (value > 0) return `+${formatted}`;
   if (value < 0) return `-${formatted}`;
@@ -111,6 +113,7 @@ const formatSigned = (value: number): string => {
 };
 
 const formatCompactSigned = (value: number, currencyCode: string): string => {
+  if (areAmountsHidden.value) return maskAmountText({ text: '' });
   const abs = Math.abs(value);
   const sign = value > 0 ? '+' : value < 0 ? '-' : '';
   const code = currencyCode.toUpperCase();
@@ -324,7 +327,7 @@ const dayTitle = (dateStr: string): string => {
             {{ t('analytics.paymentCalendar.kpi.income') }}
           </div>
           <div class="text-sm font-semibold text-emerald-500 tabular-nums">
-            +{{ formatBaseCurrency(data.totalIncome) }}
+            {{ maskAmountText({ text: `+${formatBaseCurrency(data.totalIncome)}` }) }}
           </div>
         </div>
         <div>
@@ -332,7 +335,7 @@ const dayTitle = (dateStr: string): string => {
             {{ t('analytics.paymentCalendar.kpi.expense') }}
           </div>
           <div class="text-sm font-semibold text-rose-500 tabular-nums">
-            -{{ formatBaseCurrency(data.totalExpense) }}
+            {{ maskAmountText({ text: `-${formatBaseCurrency(data.totalExpense)}` }) }}
           </div>
           <div
             v-if="formatWorkHours(data.totalExpense, { ignoreThreshold: true, includeDays: true })"
@@ -453,8 +456,10 @@ const dayTitle = (dateStr: string): string => {
                   v-if="displayMode === 'net' && day.income > 0 && day.expense > 0"
                   class="text-muted-foreground truncate text-[10px] tabular-nums"
                 >
-                  +{{ formatCompactSigned(day.income, data.currencyCode).replace(/^\+/, '') }} / -{{
-                    formatCompactSigned(day.expense, data.currencyCode).replace(/^\+/, '')
+                  {{
+                    areAmountsHidden
+                      ? maskAmountText({ text: '' })
+                      : `+${formatCompactSigned(day.income, data.currencyCode).replace(/^\+/, '')} / -${formatCompactSigned(day.expense, data.currencyCode).replace(/^\+/, '')}`
                   }}
                 </div>
               </div>
@@ -495,7 +500,11 @@ const dayTitle = (dateStr: string): string => {
       <template #title>{{ selectedDay ? dayTitle(selectedDay.date) : '' }}</template>
       <template #description>
         <span v-if="selectedDay" class="tabular-nums">
-          +{{ formatBaseCurrency(selectedDay.income) }} / -{{ formatBaseCurrency(selectedDay.expense) }} ·
+          {{
+            areAmountsHidden
+              ? maskAmountText({ text: '' })
+              : `+${formatBaseCurrency(selectedDay.income)} / -${formatBaseCurrency(selectedDay.expense)}`
+          }} ·
           {{ t('analytics.paymentCalendar.txCount', { count: selectedDay.count }) }}
         </span>
       </template>
@@ -538,7 +547,11 @@ const dayTitle = (dateStr: string): string => {
                 )
               "
             >
-              {{ tx.transactionType === 'income' ? '+' : '-' }}{{ formatBaseCurrency(Math.abs(Number(tx.refAmount))) }}
+              {{
+                maskAmountText({
+                  text: `${tx.transactionType === 'income' ? '+' : '-'}${formatBaseCurrency(Math.abs(Number(tx.refAmount)))}`,
+                })
+              }}
             </div>
             <div
               v-if="tx.transactionType === 'expense' && formatWorkHours(Math.abs(Number(tx.refAmount)))"
