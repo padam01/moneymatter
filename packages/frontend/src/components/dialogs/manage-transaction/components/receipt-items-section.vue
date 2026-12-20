@@ -17,7 +17,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { StatusBadge } from '@/components/lib/ui/status-badge';
 import { useNotificationCenter } from '@/components/notification-center';
 import { useUserSettings } from '@/composable/data-queries/user-settings';
-import { type BaseProductUnit, BASE_PRODUCT_UNITS, type SaveReceiptItemInput } from '@bt/shared/types';
+import { type BaseProductUnit, BASE_PRODUCT_UNITS, type ProductSummary, type SaveReceiptItemInput } from '@bt/shared/types';
 import {
   ChevronRightIcon,
   LoaderCircleIcon,
@@ -161,7 +161,7 @@ const draftSum = computed(() =>
   Number(draftItems.value.reduce((sum, item) => sum + (Number(item.totalPrice) || 0), 0).toFixed(2)),
 );
 
-const productById = computed(() => new Map((products.value ?? []).map((p) => [p.id, p])));
+const productById = computed(() => new Map<string, ProductSummary>((products.value ?? []).map((p) => [p.id, p])));
 
 const computeItemPreview = (
   item: EditableItem,
