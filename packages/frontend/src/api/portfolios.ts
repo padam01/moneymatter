@@ -224,8 +224,26 @@ export const listPortfolioTransfers = async ({
 }: {
   portfolioId: string;
 }): Promise<PortfolioTransferModel[]> => {
-  const result = await api.get(`/investments/portfolios/${portfolioId}/transfers`);
-  return result;
+  const limit = 100;
+  let offset = 0;
+  const all: PortfolioTransferModel[] = [];
+
+  while (true) {
+    const result = await api.get(`/investments/portfolios/${portfolioId}/transfers`, {
+      limit,
+      offset,
+    });
+    const page: PortfolioTransferModel[] = Array.isArray(result) ? result : (result?.data ?? []);
+    all.push(...page);
+
+    const totalCount: number | undefined = Array.isArray(result) ? undefined : result?.pagination?.totalCount;
+    if (page.length < limit || (totalCount !== undefined && all.length >= totalCount)) {
+      break;
+    }
+    offset += limit;
+  }
+
+  return all;
 };
 
 export const linkTransactionToPortfolio = async ({
