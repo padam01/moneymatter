@@ -1,7 +1,73 @@
 <template>
   <template v-if="accounts.length || account">
     <template v-if="isTransferTransaction && !isTransactionLinking">
-      <form-row>
+      <form-row v-if="isIncomeSourceSelectable">
+        <DestinationPanel :label="$t('dialogs.manageTransaction.form.fromAccountLabel')">
+          <form-row>
+            <PillTabs
+              :model-value="destinationType"
+              :items="destinationTypeItems"
+              size="sm"
+              :disabled="disabled || fromAccountDisabled || destinationTypeDisabled"
+              class="w-full"
+              @update:model-value="updateDestinationType"
+            />
+          </form-row>
+
+          <form-row v-if="destinationType === 'account'">
+            <AccountSelectField
+              group-by-connection
+              data-test="account-select-field"
+              :label="$t('dialogs.manageTransaction.form.fromAccountLabel')"
+              :placeholder="$t('dialogs.manageTransaction.form.selectAccountPlaceholder')"
+              :accounts="accounts"
+              include-out-of-wallet
+              :disabled="disabled || fromAccountDisabled"
+              :model-value="account"
+              @update:model-value="updateFormAccount"
+            >
+              <template v-if="$slots['account-label-after']" #label-after>
+                <slot name="account-label-after" />
+              </template>
+              <template v-if="account?.id === OUT_OF_WALLET_ACCOUNT_MOCK.id" #label-right>
+                <DocsLink :path="OUT_OF_WALLET_DOCS_PATH" class="text-xs">
+                  {{ $t('dialogs.manageTransaction.form.outOfWalletDocsLink') }}
+                </DocsLink>
+              </template>
+              <template #select-bottom-content>
+                <CreateAccountDialog>
+                  <UiButton type="button" class="w-full justify-start" variant="ghost-primary" size="sm">
+                    <PlusIcon class="size-4" />
+                    {{ $t('dialogs.manageTransaction.form.addNewAccountButton') }}
+                  </UiButton>
+                </CreateAccountDialog>
+              </template>
+            </AccountSelectField>
+          </form-row>
+
+          <form-row v-else>
+            <select-field
+              :label="$t('dialogs.manageTransaction.form.fromPortfolioLabel')"
+              :placeholder="
+                portfolios.length
+                  ? $t('dialogs.manageTransaction.form.selectPortfolioPlaceholder')
+                  : $t('dialogs.manageTransaction.form.noPortfoliosExist')
+              "
+              :values="portfolios"
+              label-key="name"
+              value-key="id"
+              with-search
+              :disabled="disabled || fromAccountDisabled || !portfolios.length"
+              :model-value="toPortfolio"
+              @update:model-value="updateToPortfolio"
+            />
+          </form-row>
+
+          <slot v-if="destinationType === 'portfolio'" name="destination-bottom" />
+        </DestinationPanel>
+      </form-row>
+
+      <form-row v-else>
         <AccountSelectField
           group-by-connection
           data-test="account-select-field"
@@ -34,7 +100,7 @@
 
       <form-row>
         <DestinationPanel :label="$t('dialogs.manageTransaction.form.destinationGroupLabel')">
-          <form-row>
+          <form-row v-if="!isIncomeSourceSelectable">
             <PillTabs
               :model-value="destinationType"
               :items="destinationTypeItems"
@@ -45,7 +111,7 @@
             />
           </form-row>
 
-          <form-row v-if="destinationType === 'account'">
+          <form-row v-if="isIncomeSourceSelectable || destinationType === 'account'">
             <AccountSelectField
               group-by-connection
               :label="$t('dialogs.manageTransaction.form.toAccountLabel')"
@@ -93,7 +159,7 @@
             />
           </form-row>
 
-          <slot name="destination-bottom" />
+          <slot v-if="!(isIncomeSourceSelectable && destinationType === 'portfolio')" name="destination-bottom" />
         </DestinationPanel>
       </form-row>
 
@@ -220,6 +286,8 @@ const props = withDefaults(
     destinationTypeDisabled: false,
   },
 );
+
+const isIncomeSourceSelectable = computed(() => Boolean(props.toAccountDisabled && !props.fromAccountDisabled));
 
 const destinationTypeItems = computed(() =>
   (Object.keys(DESTINATION_TYPE_META) as TransferDestinationType[]).map((value) => ({

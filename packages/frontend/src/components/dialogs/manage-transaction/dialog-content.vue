@@ -900,7 +900,11 @@ const removeLoanPayment = () => {
 
 watch(transferDestinationType, (type) => {
   if (type === 'portfolio') {
-    form.value.toAccount = null;
+    if (transaction.value?.transactionType === TRANSACTION_TYPES.income) {
+      form.value.account = null;
+    } else {
+      form.value.toAccount = null;
+    }
     return;
   }
   form.value.toPortfolio = null;

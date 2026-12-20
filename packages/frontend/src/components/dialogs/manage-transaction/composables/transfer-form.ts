@@ -43,6 +43,9 @@ export const useTransferFormLogic = ({
     if (isRecordBankLocked.value) {
       if (!isTransferTx.value) return true;
       if (transaction?.transactionType === TRANSACTION_TYPES.expense) return true;
+      if (transaction?.transactionType === TRANSACTION_TYPES.income && transferDestinationType.value === 'portfolio') {
+        return true;
+      }
     }
     if (isOppositeBankLocked.value && oppositeTransaction?.transactionType === TRANSACTION_TYPES.expense) return true;
     // Means it's "Out of wallet"

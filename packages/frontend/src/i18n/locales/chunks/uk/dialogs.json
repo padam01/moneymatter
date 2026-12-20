@@ -198,6 +198,7 @@
         "destinationTypeAccount": "Рахунок",
         "destinationTypePortfolio": "Портфель",
         "toPortfolioLabel": "На портфель",
+        "fromPortfolioLabel": "З портфеля",
         "portfolioCashAlreadyReflectedLabel": "Баланс портфеля вже враховує ці гроші",
         "portfolioCashAlreadyReflectedHint": "Фіксує переказ для історії внесків, не додаючи кошти до портфеля. Використовуйте це для старих транзакцій, коли портфель був створений одразу з поточним балансом.",
         "selectPortfolioPlaceholder": "Оберіть портфель",
