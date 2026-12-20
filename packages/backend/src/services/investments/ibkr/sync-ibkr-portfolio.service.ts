@@ -210,7 +210,7 @@ async function applySecurityTrade({
   trade: IbkrFlexTrade;
 }): Promise<string> {
   await ensureUserCurrencyConnected({ userId, currencyCode: trade.currency });
-  const { security, holding } = await resolveIbkrSecurityAndHolding({
+  const { security } = await resolveIbkrSecurityAndHolding({
     userId,
     portfolioId,
     hint: {
@@ -240,7 +240,6 @@ async function applySecurityTrade({
     fees: feesAbs,
     name: trade.description ? `IBKR: ${trade.description}` : `IBKR: ${trade.symbol}`,
     settlementCurrencyCode: trade.currency,
-    preloadedHolding: holding,
   });
 
   return created.id;
@@ -267,7 +266,7 @@ async function applyCashTransaction({
     cashTx.symbol &&
     (lowerType.includes('dividend') || lowerType.includes('withholding tax') || lowerType.includes('fee'))
   ) {
-    const { security, holding } = await resolveIbkrSecurityAndHolding({
+    const { security } = await resolveIbkrSecurityAndHolding({
       userId,
       portfolioId,
       hint: {
@@ -300,7 +299,6 @@ async function applyCashTransaction({
       fees: '0',
       name: cashTx.description ? `IBKR: ${cashTx.description}` : `IBKR: ${cashTx.type}`,
       settlementCurrencyCode: cashTx.currency,
-      preloadedHolding: holding,
     });
     return created.id;
   }
