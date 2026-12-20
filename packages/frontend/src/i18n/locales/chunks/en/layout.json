@@ -102,7 +102,12 @@
       "queued": "Waiting to start...",
       "transactions": "transactions"
     },
-    "chat": "Open AI chat"
+    "chat": "Open AI chat",
+    "holidayMode": {
+      "toggle": "Holiday mode",
+      "playMusic": "Play music",
+      "pauseMusic": "Pause music"
+    }
   },
   "themeSelector": {
     "light": "Light",

@@ -102,7 +102,12 @@
       "queued": "Очікує на початок...",
       "transactions": "транзакцій"
     },
-    "chat": "Відкрити AI-чат"
+    "chat": "Відкрити AI-чат",
+    "holidayMode": {
+      "toggle": "Святковий режим",
+      "playMusic": "Увімкнути музику",
+      "pauseMusic": "Призупинити музику"
+    }
   },
   "themeSelector": {
     "light": "Світла",

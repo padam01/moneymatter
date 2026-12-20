@@ -210,6 +210,7 @@ export function useBulkTransactionActions({
     bulkUpdateMutation,
     bulkDeleteMutation,
     isBulkLoading,
+    getBulkTarget,
     handleBulkApply,
     handleBulkDelete,
   };
