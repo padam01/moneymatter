@@ -63,6 +63,8 @@ export interface UI_FORM_STRUCT {
   account: AccountModel | null;
   toAccount?: AccountModel | null;
   toPortfolio?: PortfolioModel | null;
+  /** Existing unlinked portfolio transfer id to attach to instead of creating a new one. */
+  existingPortfolioTransferId?: string | null;
   /** The portfolio's recorded cash already includes this money, so linking must not add it again. */
   portfolioCashAlreadyReflected?: boolean;
   category: FormattedCategory | null;

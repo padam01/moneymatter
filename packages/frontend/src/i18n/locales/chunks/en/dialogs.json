@@ -199,6 +199,8 @@
         "destinationTypePortfolio": "Portfolio",
         "toPortfolioLabel": "To portfolio",
         "fromPortfolioLabel": "From portfolio",
+        "existingPortfolioTransferLabel": "Link to existing portfolio transfer",
+        "existingPortfolioTransferNone": "Create a new transfer record",
         "portfolioCashAlreadyReflectedLabel": "Portfolio balance already includes this money",
         "portfolioCashAlreadyReflectedHint": "Records the transfer for contribution history without adding cash to the portfolio. Use this for old transactions when the portfolio was set up with its current balance.",
         "selectPortfolioPlaceholder": "Select portfolio",

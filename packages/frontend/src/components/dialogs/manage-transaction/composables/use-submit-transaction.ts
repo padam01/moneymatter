@@ -120,6 +120,7 @@ export function useSubmitTransaction({
           transactionId: transaction.id,
           portfolioId: form.toPortfolio.id,
           affectsCash: !form.portfolioCashAlreadyReflected,
+          existingTransferId: form.existingPortfolioTransferId ?? undefined,
         });
         return {};
       } else {

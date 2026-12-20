@@ -219,16 +219,31 @@ export const deletePortfolioTransfer = async ({
   return api.delete(`/investments/portfolios/${portfolioId}/transfers/${transferId}`, { query });
 };
 
+export const listPortfolioTransfers = async ({
+  portfolioId,
+}: {
+  portfolioId: string;
+}): Promise<PortfolioTransferModel[]> => {
+  const result = await api.get(`/investments/portfolios/${portfolioId}/transfers`);
+  return result;
+};
+
 export const linkTransactionToPortfolio = async ({
   transactionId,
   portfolioId,
   affectsCash,
+  existingTransferId,
 }: {
   transactionId: string;
   portfolioId: string;
   affectsCash?: boolean;
+  existingTransferId?: string;
 }): Promise<PortfolioTransferModel> => {
-  const result = await api.post(`/transactions/${transactionId}/link-to-portfolio`, { portfolioId, affectsCash });
+  const result = await api.post(`/transactions/${transactionId}/link-to-portfolio`, {
+    portfolioId,
+    affectsCash,
+    ...(existingTransferId ? { existingTransferId } : {}),
+  });
   return result;
 };
 

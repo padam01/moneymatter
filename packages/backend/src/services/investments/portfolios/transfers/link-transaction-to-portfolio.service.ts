@@ -24,6 +24,7 @@ interface LinkTransactionToPortfolioParams {
   transactionId: string;
   portfolioId: string;
   affectsCash?: boolean;
+  existingTransferId?: string;
 }
 
 const DISALLOWED_TRANSFER_NATURES = [
@@ -37,6 +38,7 @@ const linkTransactionToPortfolioImpl = async ({
   transactionId,
   portfolioId,
   affectsCash = true,
+  existingTransferId,
 }: LinkTransactionToPortfolioParams) => {
   const tx = await findOrThrowNotFound({
     query: Transactions.getTransactionById({ id: transactionId, userId }),
@@ -74,6 +76,69 @@ const linkTransactionToPortfolioImpl = async ({
   // expense → money flows from account to portfolio (portfolio balance UP)
   // income → money flows from portfolio to account (portfolio balance DOWN)
   const isExpense = tx.transactionType === TRANSACTION_TYPES.expense;
+  const originalTransactionState = {
+    transferNature: tx.transferNature,
+    transferId: tx.transferId,
+    categoryId: tx.categoryId,
+    amount: tx.amount.toNumber(),
+    refAmount: tx.refAmount.toNumber(),
+    accountId: tx.accountId,
+    transactionType: tx.transactionType,
+    paymentType: tx.paymentType,
+    currencyCode: tx.currencyCode,
+    time: tx.time,
+    note: tx.note,
+    linkedAssetId: tx.linkedAssetId,
+    excludeFromAssetTotals: tx.excludeFromAssetTotals,
+  };
+
+  if (existingTransferId) {
+    const existingTransfer = await findOrThrowNotFound({
+      query: PortfolioTransfers.findOne({ where: { id: existingTransferId, userId } }),
+      message: t({ key: 'investments.transferNotFound' }),
+    });
+
+    if (existingTransfer.transactionId) {
+      throw new ValidationError({
+        message: t({ key: 'investments.transactionAlreadyLinkedToPortfolio' }),
+      });
+    }
+
+    const matchesPortfolio = isExpense
+      ? existingTransfer.toPortfolioId === portfolioId
+      : existingTransfer.fromPortfolioId === portfolioId;
+    if (!matchesPortfolio) {
+      throw new ValidationError({
+        message: t({ key: 'investments.transferNotFound' }),
+      });
+    }
+
+    existingTransfer.transactionId = transactionId;
+    existingTransfer.fromAccountId = isExpense ? tx.accountId : null;
+    existingTransfer.toAccountId = isExpense ? null : tx.accountId;
+    existingTransfer.metaData = {
+      ...(existingTransfer.metaData ?? {}),
+      linkedToExistingTransfer: true,
+      originalTransactionState,
+    };
+    await existingTransfer.save();
+
+    await Transactions.updateTransactionById({
+      id: transactionId,
+      userId,
+      transferNature: TRANSACTION_TRANSFER_NATURE.transfer_to_portfolio,
+      refCurrencyCode,
+      refAmount,
+    });
+
+    return existingTransfer.reload({
+      include: [
+        { model: Portfolios, as: 'fromPortfolio' },
+        { model: Portfolios, as: 'toPortfolio' },
+        { model: Currencies, as: 'currency' },
+      ],
+    });
+  }
 
   const transfer = await PortfolioTransfers.create({
     userId,
@@ -88,21 +153,7 @@ const linkTransactionToPortfolioImpl = async ({
     transactionId,
     affectsCash,
     metaData: {
-      originalTransactionState: {
-        transferNature: tx.transferNature,
-        transferId: tx.transferId,
-        categoryId: tx.categoryId,
-        amount: tx.amount.toNumber(),
-        refAmount: tx.refAmount.toNumber(),
-        accountId: tx.accountId,
-        transactionType: tx.transactionType,
-        paymentType: tx.paymentType,
-        currencyCode: tx.currencyCode,
-        time: tx.time,
-        note: tx.note,
-        linkedAssetId: tx.linkedAssetId,
-        excludeFromAssetTotals: tx.excludeFromAssetTotals,
-      },
+      originalTransactionState,
     },
   });
 

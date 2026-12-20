@@ -11,6 +11,7 @@ const schema = z.object({
   body: z.object({
     portfolioId: recordId(),
     affectsCash: z.boolean().optional(),
+    existingTransferId: recordId().optional(),
   }),
 });
 
@@ -20,6 +21,7 @@ export default createController(schema, async ({ user, params, body }) => {
     transactionId: params.transactionId,
     portfolioId: body.portfolioId,
     affectsCash: body.affectsCash,
+    existingTransferId: body.existingTransferId,
   });
 
   return { data: serializeTransferResponse({ transfer }) };

@@ -27,9 +27,28 @@ const unlinkTransactionFromPortfolioImpl = async ({ userId, transactionId }: Unl
     return { success: true };
   }
 
-  await reverseTransferBalanceChanges({ transfer, userId });
+  const meta = (transfer.metaData as Record<string, any> | null) ?? null;
+  const originalState = meta?.originalTransactionState;
 
-  const originalState = (transfer.metaData as Record<string, any> | null)?.originalTransactionState;
+  if (meta?.linkedToExistingTransfer) {
+    await Transactions.updateTransactionById({
+      id: transactionId,
+      userId,
+      transferNature: originalState?.transferNature ?? TRANSACTION_TRANSFER_NATURE.not_transfer,
+      ...(await restoredAssetLink({ userId, snapshot: originalState })),
+    });
+
+    const { linkedToExistingTransfer: _linked, originalTransactionState: _orig, ...restMeta } = meta;
+    transfer.transactionId = null;
+    transfer.fromAccountId = null;
+    transfer.toAccountId = null;
+    transfer.metaData = Object.keys(restMeta).length > 0 ? restMeta : null;
+    await transfer.save();
+
+    return { success: true };
+  }
+
+  await reverseTransferBalanceChanges({ transfer, userId });
 
   await Transactions.updateTransactionById({
     id: transactionId,

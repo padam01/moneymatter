@@ -113,6 +113,7 @@ import {
 } from '@/composable/use-account-dropdown-prefs';
 import { useAccountCategories } from '@/composable/data-queries/categories';
 import { useLoans } from '@/composable/data-queries/loans';
+import { listPortfolioTransfers } from '@/api/portfolios';
 import { usePortfolios } from '@/composable/data-queries/portfolios';
 
 import {
@@ -267,6 +268,7 @@ const form = ref<UI_FORM_STRUCT>({
   account: null,
   toAccount: null,
   toPortfolio: null,
+  existingPortfolioTransferId: null,
   portfolioCashAlreadyReflected: false,
   targetAmount: null,
   category: formattedCategories.value[0] ?? null,
@@ -363,6 +365,52 @@ const handleCategoryPicked = (category: FormattedCategory | null) => {
 const transferDestinationType = ref<TransferDestinationType>('account');
 
 const { data: portfolios } = usePortfolios();
+
+const selectedPortfolioId = computed(() => form.value.toPortfolio?.id ?? null);
+const { data: portfolioTransfers } = useQuery({
+  queryKey: ['portfolio-transfers-for-link', selectedPortfolioId],
+  queryFn: () => listPortfolioTransfers({ portfolioId: selectedPortfolioId.value! }),
+  enabled: computed(() => Boolean(selectedPortfolioId.value && !isFormCreation.value && !linkedTransaction.value)),
+});
+
+const existingPortfolioTransferOptions = computed(() => {
+  const portfolioId = selectedPortfolioId.value;
+  const tx = transaction.value;
+  if (!portfolioId || !tx || !portfolioTransfers.value) return [];
+  const isExpense = tx.transactionType === TRANSACTION_TYPES.expense;
+  const candidates = portfolioTransfers.value.filter(
+    (entry) =>
+      !entry.transactionId &&
+      !entry.isAdjustment &&
+      (isExpense
+        ? entry.toPortfolioId === portfolioId && !entry.fromPortfolioId
+        : entry.fromPortfolioId === portfolioId && !entry.toPortfolioId),
+  );
+  return [
+    { id: '', label: t('dialogs.manageTransaction.form.existingPortfolioTransferNone') },
+    ...candidates.map((entry) => ({
+      id: entry.id,
+      label: `${entry.date} · ${entry.amount} ${entry.currencyCode}${entry.description ? ` · ${entry.description}` : ''}`,
+    })),
+  ];
+});
+
+const selectedExistingTransferOption = computed({
+  get: () => {
+    const id = form.value.existingPortfolioTransferId ?? '';
+    return existingPortfolioTransferOptions.value.find((opt) => opt.id === id) ?? existingPortfolioTransferOptions.value[0] ?? null;
+  },
+  set: (opt: { id: string; label: string } | null) => {
+    form.value.existingPortfolioTransferId = opt?.id ? opt.id : null;
+    if (form.value.existingPortfolioTransferId) {
+      form.value.portfolioCashAlreadyReflected = false;
+    }
+  },
+});
+
+watch(selectedPortfolioId, () => {
+  form.value.existingPortfolioTransferId = null;
+});
 
 const { addInfoNotification, addErrorNotification, addSuccessNotification } = useNotificationCenter();
 
@@ -908,6 +956,7 @@ watch(transferDestinationType, (type) => {
     return;
   }
   form.value.toPortfolio = null;
+  form.value.existingPortfolioTransferId = null;
   form.value.portfolioCashAlreadyReflected = false;
 });
 
@@ -917,6 +966,7 @@ watch(
     if (txType !== FORM_TYPES.transfer) {
       transferDestinationType.value = 'account';
       form.value.toPortfolio = null;
+      form.value.existingPortfolioTransferId = null;
       form.value.portfolioCashAlreadyReflected = false;
     }
     if (transaction.value) {
@@ -2178,15 +2228,28 @@ onUnmounted(() => {
               <template #destination-bottom>
                 <div
                   v-if="isTransferTx && form.toPortfolio && !isFormCreation && !linkedTransaction"
-                  class="flex items-center gap-2"
+                  class="grid gap-3"
                 >
-                  <label class="flex cursor-pointer items-center gap-3">
-                    <Checkbox v-model="form.portfolioCashAlreadyReflected" :disabled="isFormFieldsDisabled" />
-                    <span class="text-sm leading-none font-medium">
-                      {{ $t('dialogs.manageTransaction.form.portfolioCashAlreadyReflectedLabel') }}
-                    </span>
-                  </label>
-                  <HintIcon :content="$t('dialogs.manageTransaction.form.portfolioCashAlreadyReflectedHint')" />
+                  <form-row v-if="existingPortfolioTransferOptions.length > 1">
+                    <select-field
+                      v-model="selectedExistingTransferOption"
+                      :label="$t('dialogs.manageTransaction.form.existingPortfolioTransferLabel')"
+                      :values="existingPortfolioTransferOptions"
+                      label-key="label"
+                      value-key="id"
+                      with-search
+                      :disabled="isFormFieldsDisabled"
+                    />
+                  </form-row>
+                  <div v-if="!form.existingPortfolioTransferId" class="flex items-center gap-2">
+                    <label class="flex cursor-pointer items-center gap-3">
+                      <Checkbox v-model="form.portfolioCashAlreadyReflected" :disabled="isFormFieldsDisabled" />
+                      <span class="text-sm leading-none font-medium">
+                        {{ $t('dialogs.manageTransaction.form.portfolioCashAlreadyReflectedLabel') }}
+                      </span>
+                    </label>
+                    <HintIcon :content="$t('dialogs.manageTransaction.form.portfolioCashAlreadyReflectedHint')" />
+                  </div>
                 </div>
 
                 <template v-if="isTargetFieldVisible">
