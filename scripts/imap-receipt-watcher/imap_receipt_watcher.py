@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
-"""Lightweight, zero-dependency IMAP receipt/invoice watcher for MoneyMatter.
+"""Lightweight, zero-dependency multi-account IMAP receipt/invoice watcher for MoneyMatter.
 
 Designed for Raspberry Pi 4 (1.6 GB RAM):
 - Uses Python 3 standard library only (no pip install needed).
-- Strict concurrency = 1 (processes attachments sequentially).
-- Runs once per invocation (schedule via cron every 15-30 min for ~0 MB idle RAM).
+- Supports 1 account (IMAP_HOST/IMAP_USER/IMAP_PASSWORD) OR multiple accounts
+  via IMAP_ACCOUNTS=gmail1,gmail2 (each using IMAP_<LABEL>_USER/PASSWORD/...).
+- Strict concurrency = 1 (processes accounts & attachments sequentially).
+- Error-isolated per account (one failing login never blocks the other accounts).
+- Optional IMAP_STARTTLS=1 for Proton Mail Bridge (127.0.0.1:1143).
 - Deduplicates locally (JSON state file) AND remotely (email Message-ID + filename hash).
 """
 
@@ -24,6 +27,7 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
@@ -37,6 +41,17 @@ ALLOWED_MIME_TYPES = {
 MAX_FILE_BYTES = 10 * 1024 * 1024  # 10 MB (matches MoneyMatter backend)
 
 
+@dataclass
+class ImapAccount:
+    label: str
+    host: str
+    port: int
+    user: str
+    password: str
+    folder: str
+    starttls: bool
+
+
 def load_dotenv(path: Path) -> None:
     if not path.is_file():
         return
@@ -48,6 +63,72 @@ def load_dotenv(path: Path) -> None:
         key = key.strip()
         value = value.strip().strip('"').strip("'")
         os.environ.setdefault(key, value)
+
+
+def parse_bool(value: Optional[str], default: bool = False) -> bool:
+    if value is None or value == "":
+        return default
+    return value.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def load_accounts() -> list[ImapAccount]:
+    raw_list = os.environ.get("IMAP_ACCOUNTS", "").strip()
+    default_host = os.environ.get("IMAP_HOST", "imap.gmail.com").strip()
+    default_port = int(os.environ.get("IMAP_PORT", "993"))
+    default_folder = os.environ.get("IMAP_FOLDER", "INBOX").strip()
+    default_starttls = parse_bool(os.environ.get("IMAP_STARTTLS"), False)
+
+    if not raw_list:
+        host = os.environ.get("IMAP_HOST", "").strip()
+        user = os.environ.get("IMAP_USER", "").strip()
+        password = os.environ.get("IMAP_PASSWORD", "").strip()
+        if not host or not user or not password:
+            return []
+        return [
+            ImapAccount(
+                label="default",
+                host=host,
+                port=default_port,
+                user=user,
+                password=password,
+                folder=default_folder,
+                starttls=default_starttls,
+            )
+        ]
+
+    accounts: list[ImapAccount] = []
+    for raw_label in raw_list.split(","):
+        label = raw_label.strip()
+        if not label:
+            continue
+        prefix = f"IMAP_{re.sub(r'[^A-Za-z0-9]+', '_', label).upper()}_"
+        host = os.environ.get(f"{prefix}HOST", default_host).strip()
+        port_raw = os.environ.get(f"{prefix}PORT", "").strip()
+        port = int(port_raw) if port_raw else default_port
+        user = os.environ.get(f"{prefix}USER", "").strip()
+        password = os.environ.get(f"{prefix}PASSWORD", "").strip()
+        folder = os.environ.get(f"{prefix}FOLDER", default_folder).strip()
+        starttls = parse_bool(os.environ.get(f"{prefix}STARTTLS"), default_starttls)
+
+        if not host or not user or not password:
+            print(
+                f"[warn] Skipping account '{label}' (missing {prefix}USER or {prefix}PASSWORD)",
+                file=sys.stderr,
+            )
+            continue
+
+        accounts.append(
+            ImapAccount(
+                label=label,
+                host=host,
+                port=port,
+                user=user,
+                password=password,
+                folder=folder,
+                starttls=starttls,
+            )
+        )
+    return accounts
 
 
 def decode_mime_header(value: Optional[str]) -> str:
@@ -86,8 +167,8 @@ def load_seen(state_file: Path) -> set[str]:
 
 def save_seen(state_file: Path, seen: set[str]) -> None:
     state_file.parent.mkdir(parents=True, exist_ok=True)
-    # Keep last 2000 keys to prevent unbounded growth
-    trimmed = sorted(seen)[-2000:]
+    # Keep last 4000 keys to prevent unbounded growth across multiple accounts
+    trimmed = sorted(seen)[-4000:]
     tmp = state_file.with_suffix(".tmp")
     tmp.write_text(json.dumps(trimmed, indent=2), encoding="utf-8")
     tmp.replace(state_file)
@@ -185,64 +266,53 @@ def upload_attachment(
         return resp.status, resp.read().decode("utf-8", errors="replace")
 
 
-def main() -> int:
-    script_dir = Path(__file__).resolve().parent
-    env_file = Path(os.environ.get("ENV_FILE", script_dir / ".env"))
-    load_dotenv(env_file)
+def open_imap_connection(account: ImapAccount, insecure_tls: bool) -> imaplib.IMAP4:
+    ctx = ssl._create_unverified_context() if insecure_tls else ssl.create_default_context()
+    if account.starttls:
+        client = imaplib.IMAP4(account.host, account.port)
+        client.starttls(ssl_context=ctx)
+        return client
+    return imaplib.IMAP4_SSL(account.host, account.port, ssl_context=ctx)
 
-    imap_host = os.environ.get("IMAP_HOST", "").strip()
-    imap_port = int(os.environ.get("IMAP_PORT", "993"))
-    imap_user = os.environ.get("IMAP_USER", "").strip()
-    imap_pass = os.environ.get("IMAP_PASSWORD", "").strip()
-    imap_folder = os.environ.get("IMAP_FOLDER", "INBOX").strip()
-    lookback_days = int(os.environ.get("IMAP_LOOKBACK_DAYS", "14"))
-    max_messages = int(os.environ.get("IMAP_MAX_MESSAGES", "40"))
 
-    mm_base_url = os.environ.get("MONEYMATTER_URL", "").strip().rstrip("/")
-    webhook_token = os.environ.get("MONEYMATTER_WEBHOOK_TOKEN", "").strip()
-    auto_extract = os.environ.get("AUTO_EXTRACT", "1").strip() not in {"0", "false", "no"}
-    dry_run = os.environ.get("DRY_RUN", "0").strip() in {"1", "true", "yes"}
-    insecure_tls = os.environ.get("INSECURE_TLS", "0").strip() in {"1", "true", "yes"}
-    mark_seen = os.environ.get("IMAP_MARK_SEEN", "0").strip() in {"1", "true", "yes"}
-
-    keywords = split_csv_env(
-        "FILTER_KEYWORDS",
-        "számla,szamla,nyugta,blokk,e-nyugta,bizonylat,invoice,receipt,order confirmation,fizetés,rendelés",
-    )
-    allowed_senders = split_csv_env("FILTER_SENDERS", "")
-    state_file = Path(os.environ.get("STATE_FILE", script_dir / "seen_receipts.json"))
-
-    if not imap_host or not imap_user or not imap_pass:
-        print("[error] Missing IMAP_HOST, IMAP_USER, or IMAP_PASSWORD", file=sys.stderr)
-        return 2
-    if not dry_run and (not mm_base_url or not webhook_token):
-        print("[error] Missing MONEYMATTER_URL or MONEYMATTER_WEBHOOK_TOKEN", file=sys.stderr)
-        return 2
-
-    endpoint_url = f"{mm_base_url}/api/v1/webhooks/receipt/{webhook_token}"
-    seen = load_seen(state_file)
-    since_date = (dt.date.today() - dt.timedelta(days=lookback_days)).strftime("%d-%b-%Y")
-
-    print(f"[info] Connecting to {imap_host}:{imap_port} folder={imap_folder} since={since_date} dry_run={dry_run}")
-
+def scan_account(
+    account: ImapAccount,
+    endpoint_url: str,
+    seen: set[str],
+    state_file: Path,
+    since_date: str,
+    max_messages: int,
+    keywords: list[str],
+    allowed_senders: list[str],
+    auto_extract: bool,
+    dry_run: bool,
+    insecure_tls: bool,
+    mark_seen: bool,
+) -> tuple[int, int, int]:
     uploaded = 0
     skipped = 0
     errors = 0
 
-    with imaplib.IMAP4_SSL(imap_host, imap_port) as client:
-        client.login(imap_user, imap_pass)
-        status, _ = client.select(imap_folder, readonly=not mark_seen)
+    mode = "STARTTLS" if account.starttls else "SSL"
+    print(
+        f"[account={account.label}] Connecting to {account.host}:{account.port} ({mode}) "
+        f"folder={account.folder} since={since_date} dry_run={dry_run}"
+    )
+
+    with open_imap_connection(account, insecure_tls) as client:
+        client.login(account.user, account.password)
+        status, _ = client.select(account.folder, readonly=not mark_seen)
         if status != "OK":
-            print(f"[error] Failed to open IMAP folder {imap_folder}", file=sys.stderr)
-            return 1
+            print(f"[account={account.label}] [error] Failed to open folder {account.folder}", file=sys.stderr)
+            return 0, 0, 1
 
         status, data = client.search(None, f"(SINCE {since_date})")
         if status != "OK" or not data or not data[0]:
-            print("[info] No emails found in lookback window.")
-            return 0
+            print(f"[account={account.label}] No emails found in lookback window.")
+            return 0, 0, 0
 
         msg_ids = data[0].split()[-max_messages:]
-        print(f"[info] Scanning {len(msg_ids)} recent email(s) sequentially...")
+        print(f"[account={account.label}] Scanning {len(msg_ids)} recent email(s) sequentially...")
 
         for num in reversed(msg_ids):
             try:
@@ -273,14 +343,15 @@ def main() -> int:
                     if not payload:
                         continue
                     if len(payload) > MAX_FILE_BYTES:
-                        print(f"[skip] Too large ({len(payload)} bytes): {raw_filename}")
+                        print(f"[account={account.label}] [skip] Too large ({len(payload)} bytes): {raw_filename}")
                         continue
 
                     detected_mime = detect_mime_from_bytes(payload)
                     if not detected_mime:
-                        print(f"[skip] Unsupported magic bytes: {raw_filename}")
+                        print(f"[account={account.label}] [skip] Unsupported magic bytes: {raw_filename}")
                         continue
 
+                    # Shared across accounts so forwarded copies of the same invoice are uploaded only once
                     dedup_key = hashlib.sha256(
                         f"{message_id}::{raw_filename.lower()}::{len(payload)}".encode("utf-8")
                     ).hexdigest()[:24]
@@ -289,7 +360,10 @@ def main() -> int:
                         continue
 
                     if dry_run:
-                        print(f"[dry-run] Would upload: {raw_filename} ({detected_mime}, {len(payload)}B) | {subject} | {sender}")
+                        print(
+                            f"[account={account.label}] [dry-run] Would upload: {raw_filename} "
+                            f"({detected_mime}, {len(payload)}B) | {subject} | {sender}"
+                        )
                         uploaded += 1
                         continue
 
@@ -305,7 +379,7 @@ def main() -> int:
                         auto_extract=auto_extract,
                         insecure_tls=insecure_tls,
                     )
-                    print(f"[ok] HTTP {code} {raw_filename} -> {resp_text[:180]}")
+                    print(f"[account={account.label}] [ok] HTTP {code} {raw_filename} -> {resp_text[:180]}")
                     seen.add(dedup_key)
                     save_seen(state_file, seen)
                     uploaded += 1
@@ -314,14 +388,89 @@ def main() -> int:
                         client.store(num, "+FLAGS", "\\Seen")
             except urllib.error.HTTPError as exc:
                 err_body = exc.read().decode("utf-8", errors="replace")[:200]
-                print(f"[error] Upload failed HTTP {exc.code}: {err_body}", file=sys.stderr)
+                print(
+                    f"[account={account.label}] [error] Upload failed HTTP {exc.code}: {err_body}",
+                    file=sys.stderr,
+                )
                 errors += 1
             except Exception as exc:
-                print(f"[error] Failed processing email {num!r}: {exc}", file=sys.stderr)
+                print(f"[account={account.label}] [error] Failed email {num!r}: {exc}", file=sys.stderr)
                 errors += 1
 
-    print(f"[done] uploaded={uploaded} skipped={skipped} errors={errors}")
-    return 1 if errors and uploaded == 0 else 0
+    print(f"[account={account.label}] [done] uploaded={uploaded} skipped={skipped} errors={errors}")
+    return uploaded, skipped, errors
+
+
+def main() -> int:
+    script_dir = Path(__file__).resolve().parent
+    env_file = Path(os.environ.get("ENV_FILE", script_dir / ".env"))
+    load_dotenv(env_file)
+
+    accounts = load_accounts()
+    lookback_days = int(os.environ.get("IMAP_LOOKBACK_DAYS", "14"))
+    max_messages = int(os.environ.get("IMAP_MAX_MESSAGES", "40"))
+
+    mm_base_url = os.environ.get("MONEYMATTER_URL", "").strip().rstrip("/")
+    webhook_token = os.environ.get("MONEYMATTER_WEBHOOK_TOKEN", "").strip()
+    auto_extract = parse_bool(os.environ.get("AUTO_EXTRACT"), True)
+    dry_run = parse_bool(os.environ.get("DRY_RUN"), False)
+    insecure_tls = parse_bool(os.environ.get("INSECURE_TLS"), False)
+    mark_seen = parse_bool(os.environ.get("IMAP_MARK_SEEN"), False)
+
+    keywords = split_csv_env(
+        "FILTER_KEYWORDS",
+        "számla,szamla,nyugta,blokk,e-nyugta,bizonylat,invoice,receipt,order confirmation,fizetés,rendelés",
+    )
+    allowed_senders = split_csv_env("FILTER_SENDERS", "")
+    state_file = Path(os.environ.get("STATE_FILE", script_dir / "seen_receipts.json"))
+
+    if not accounts:
+        print(
+            "[error] No IMAP accounts configured. Set IMAP_HOST/IMAP_USER/IMAP_PASSWORD "
+            "or IMAP_ACCOUNTS=gmail1,gmail2 with IMAP_<LABEL>_USER/PASSWORD.",
+            file=sys.stderr,
+        )
+        return 2
+    if not dry_run and (not mm_base_url or not webhook_token):
+        print("[error] Missing MONEYMATTER_URL or MONEYMATTER_WEBHOOK_TOKEN", file=sys.stderr)
+        return 2
+
+    endpoint_url = f"{mm_base_url}/api/v1/webhooks/receipt/{webhook_token}"
+    seen = load_seen(state_file)
+    since_date = (dt.date.today() - dt.timedelta(days=lookback_days)).strftime("%d-%b-%Y")
+
+    total_uploaded = 0
+    total_skipped = 0
+    total_errors = 0
+
+    for account in accounts:
+        try:
+            u, s, e = scan_account(
+                account=account,
+                endpoint_url=endpoint_url,
+                seen=seen,
+                state_file=state_file,
+                since_date=since_date,
+                max_messages=max_messages,
+                keywords=keywords,
+                allowed_senders=allowed_senders,
+                auto_extract=auto_extract,
+                dry_run=dry_run,
+                insecure_tls=insecure_tls,
+                mark_seen=mark_seen,
+            )
+            total_uploaded += u
+            total_skipped += s
+            total_errors += e
+        except Exception as exc:
+            print(f"[account={account.label}] [error] Connection/login failed: {exc}", file=sys.stderr)
+            total_errors += 1
+
+    print(
+        f"[summary] accounts={len(accounts)} uploaded={total_uploaded} "
+        f"skipped={total_skipped} errors={total_errors}"
+    )
+    return 1 if total_errors and total_uploaded == 0 else 0
 
 
 if __name__ == "__main__":
