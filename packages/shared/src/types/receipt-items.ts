@@ -111,6 +111,7 @@ export interface ProductSummary extends ProductModel {
   itemCount: number;
   aliasCount: number;
   tagIds: RecordId[];
+  missingPackSizeCount?: number;
 }
 
 export interface BrandSummary {

@@ -40,6 +40,9 @@
       "hideDismissed": "Hide dismissed",
       "resetDismissed": "Reset",
       "dismissAll": "Dismiss all",
+      "strictDuplicates": "Same payee/note only",
+      "excludeCategories": "Exclude categories",
+      "excludedCategoriesCount": "{count} excluded",
       "showingOf": "showing {shown} of {total}",
       "allDuplicatesDismissed": "All potential duplicates have been dismissed.",
       "deleteTx": "Delete transaction",
@@ -302,7 +305,10 @@
         "aliases": "Aliases",
         "items": "Receipt items",
         "noAliases": "No saved aliases yet.",
-        "noItems": "No receipt items in this group."
+        "noItems": "No receipt items in this group.",
+        "missingPackSizeFilter": "Missing pack size ({count})",
+        "newGroupOption": "+ New group...",
+        "newGroupPlaceholder": "New group name (e.g. Apple Gala)"
       },
       "brands": {
         "tab": "Brands",

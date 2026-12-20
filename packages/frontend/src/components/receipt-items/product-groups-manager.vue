@@ -44,6 +44,7 @@ import OpenTransactionModal from './open-transaction-modal.vue';
 import ReceiptMultiSelect, { type ReceiptMultiSelectOption } from './receipt-multi-select.vue';
 
 const NONE_SENTINEL = '__none__';
+const NEW_GROUP_SENTINEL = '__new__';
 
 const MASS_QUICK_PACKS: Array<{ label: string; size: number; unit: string }> = [
   { label: '80g', size: 80, unit: 'g' },
@@ -99,6 +100,7 @@ onMounted(() => {
 
 const openTransactionModalRef = ref<InstanceType<typeof OpenTransactionModal> | null>(null);
 const productSearch = ref('');
+const onlyMissingPackSize = ref(false);
 const selectedForMerge = ref<string[]>([]);
 const mergeTargetId = ref<string>('');
 const editingName = ref<Record<string, string>>({});
@@ -115,6 +117,7 @@ const expandedProductId = ref<string | null>(null);
 // Inline item reassignment state
 const editingItemId = ref<string | null>(null);
 const editingItemProductId = ref<string>(NONE_SENTINEL);
+const editingItemNewProductName = ref<string>('');
 const editingItemBrand = ref<string>('');
 const isSavingItem = ref(false);
 
@@ -123,11 +126,20 @@ const { data: allProducts, isLoading: isProductsLoading } = useQuery({
   queryFn: () => loadProducts(),
 });
 
+const missingPackSizeProductCount = computed(
+  () => (allProducts.value ?? []).filter((p) => (p.missingPackSizeCount ?? 0) > 0).length,
+);
+
 const filteredProducts = computed(() => {
   const list = allProducts.value ?? [];
   const q = productSearch.value.trim().toLowerCase();
-  if (!q) return list;
-  return list.filter((product) => product.name.toLowerCase().includes(q));
+  return list.filter((product) => {
+    if (onlyMissingPackSize.value && !(product.missingPackSizeCount && product.missingPackSizeCount > 0)) {
+      return false;
+    }
+    if (!q) return true;
+    return product.name.toLowerCase().includes(q);
+  });
 });
 
 const { data: expandedDetails, isLoading: isDetailsLoading } = useQuery({
@@ -321,22 +333,30 @@ const handleDeleteAlias = async ({ aliasId }: { aliasId: string }) => {
 const startEditItem = ({ item }: { item: ProductDetailItem }) => {
   editingItemId.value = item.id;
   editingItemProductId.value = item.productId ?? NONE_SENTINEL;
+  editingItemNewProductName.value = '';
   editingItemBrand.value = item.brand ?? '';
 };
 
 const cancelEditItem = () => {
   editingItemId.value = null;
+  editingItemNewProductName.value = '';
 };
 
 const handleSaveItem = async ({ item }: { item: ProductDetailItem }) => {
+  const isNewGroup = editingItemProductId.value === NEW_GROUP_SENTINEL;
+  const trimmedNewName = editingItemNewProductName.value.trim();
+  if (isNewGroup && !trimmedNewName) return;
+
   isSavingItem.value = true;
   try {
     await updateReceiptItem({
       itemId: item.id,
-      productId: editingItemProductId.value === NONE_SENTINEL ? null : editingItemProductId.value,
+      productId: isNewGroup ? undefined : editingItemProductId.value === NONE_SENTINEL ? null : editingItemProductId.value,
+      newProductName: isNewGroup ? trimmedNewName : undefined,
       brand: editingItemBrand.value.trim() || null,
     });
     editingItemId.value = null;
+    editingItemNewProductName.value = '';
     await invalidateAll();
     addSuccessNotification(t('analytics.receiptItems.notifications.itemUpdated'));
   } catch (error) {
@@ -401,16 +421,27 @@ const handleMerge = async () => {
 <template>
   <div class="@container grid gap-4">
     <div class="bg-card/95 sticky top-0 z-10 flex flex-wrap items-center justify-between gap-3 py-1 backdrop-blur-xs">
-      <div class="relative min-w-[220px] flex-1 @md:max-w-xs">
-        <SearchIcon
-          class="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2"
-        />
-        <input
-          v-model="productSearch"
-          type="text"
-          :placeholder="$t('analytics.receiptItems.products.searchPlaceholder')"
-          class="border-input bg-input-background focus:border-ring focus:ring-ring/25 h-9 w-full rounded-md border pr-3 pl-8 text-sm focus:ring-[3px] focus:outline-hidden"
-        />
+      <div class="flex flex-wrap items-center gap-2">
+        <div class="relative min-w-[220px] flex-1 @md:max-w-xs">
+          <SearchIcon
+            class="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2"
+          />
+          <input
+            v-model="productSearch"
+            type="text"
+            :placeholder="$t('analytics.receiptItems.products.searchPlaceholder')"
+            class="border-input bg-input-background focus:border-ring focus:ring-ring/25 h-9 w-full rounded-md border pr-3 pl-8 text-sm focus:ring-[3px] focus:outline-hidden"
+          />
+        </div>
+        <Button
+          v-if="missingPackSizeProductCount > 0 || onlyMissingPackSize"
+          type="button"
+          size="sm"
+          :variant="onlyMissingPackSize ? 'secondary' : 'outline'"
+          @click="onlyMissingPackSize = !onlyMissingPackSize"
+        >
+          {{ $t('analytics.receiptItems.products.missingPackSizeFilter', { count: missingPackSizeProductCount }) }}
+        </Button>
       </div>
 
       <div class="flex flex-wrap items-center gap-2">
@@ -689,11 +720,21 @@ const handleMerge = async () => {
                         <SelectItem :value="NONE_SENTINEL">{{
                           $t('analytics.receiptItems.products.reassignPlaceholder')
                         }}</SelectItem>
+                        <SelectItem :value="NEW_GROUP_SENTINEL">{{
+                          $t('analytics.receiptItems.products.newGroupOption')
+                        }}</SelectItem>
                         <SelectItem v-for="p in allProducts ?? []" :key="p.id" :value="p.id">
                           {{ p.name }}
                         </SelectItem>
                       </SelectContent>
                     </Select>
+                    <input
+                      v-if="editingItemProductId === NEW_GROUP_SENTINEL"
+                      v-model="editingItemNewProductName"
+                      type="text"
+                      :placeholder="$t('analytics.receiptItems.products.newGroupPlaceholder')"
+                      class="border-input bg-input-background h-8 w-44 rounded-md border px-2 text-xs"
+                    />
                     <input
                       v-model="editingItemBrand"
                       type="text"

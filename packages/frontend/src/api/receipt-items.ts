@@ -123,17 +123,19 @@ export const deleteProductAlias = async ({ aliasId }: { aliasId: string }): Prom
 export const updateReceiptItem = async ({
   itemId,
   productId,
+  newProductName,
   brand,
   packageSize,
   packageUnit,
 }: {
   itemId: string;
   productId?: string | null;
+  newProductName?: string | null;
   brand?: string | null;
   packageSize?: number | null;
   packageUnit?: string | null;
 }): Promise<ProductDetailItem> =>
-  api.patch(`/receipt-items/items/${itemId}`, { productId, brand, packageSize, packageUnit });
+  api.patch(`/receipt-items/items/${itemId}`, { productId, newProductName, brand, packageSize, packageUnit });
 
 export interface LoadReceiptAnalyticsParams {
   productIds?: string[];

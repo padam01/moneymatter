@@ -37,6 +37,7 @@ import {
   PIVOT_ROW_DIMENSIONS,
   RECEIPT_PRODUCT_NAME_LANGUAGES,
   RECEIPT_TRANSACTION_TAG_SYNC_MODES,
+  type DataQualitySettings,
   type ReceiptItemsSettings,
   RecordId,
   SAVED_PIVOT_VIEW_NAME_MAX_LENGTH,
@@ -511,6 +512,12 @@ const ZodReceiptItemsSettingsSchema = z.object({
   transactionTagSyncMode: z.enum(RECEIPT_TRANSACTION_TAG_SYNC_MODES).optional(),
 });
 
+const ZodDataQualitySettingsSchema = z.object({
+  dismissedDuplicateKeys: z.array(z.string().max(120)).max(1000).optional(),
+  excludedReceiptCategoryIds: z.array(z.string().max(64)).max(200).optional(),
+  strictDuplicateMatch: z.boolean().optional(),
+});
+
 export const ZodSettingsSchema = z.object({
   locale: z.enum(SUPPORTED_LOCALES).default(SUPPORTED_LOCALES.ENGLISH),
   ai: ZodAiSettingsSchema.optional(),
@@ -572,6 +579,7 @@ export const ZodSettingsSchema = z.object({
   categoryOrder: z.record(ZodCategoryOrderKeySchema, z.array(z.uuid())).optional(),
   currencyDisplay: z.enum(CURRENCY_DISPLAY_PREFERENCES).optional(),
   receiptItems: ZodReceiptItemsSettingsSchema.optional(),
+  dataQuality: ZodDataQualitySettingsSchema.optional(),
   colorTheme: ZodColorThemeSchema.refine(
     (theme) => !!theme.custom || (theme.light !== 'custom' && theme.dark !== 'custom'),
     { message: 'A custom color theme needs its custom colors' },
@@ -678,6 +686,7 @@ export const ZodSettingsPatchSchema = z.object({
   categoryOrder: z.record(ZodCategoryOrderKeySchema, z.array(z.uuid()).optional()).optional(),
   currencyDisplay: z.enum(CURRENCY_DISPLAY_PREFERENCES).optional(),
   receiptItems: ZodReceiptItemsSettingsSchema.optional(),
+  dataQuality: ZodDataQualitySettingsSchema.optional(),
   colorTheme: ZodColorThemeSchema.extend({ custom: ZodCustomColorThemeSchema.partial().optional() }).optional(),
   fire: ZodFireSettingsSchema.optional(),
   payday: ZodPaydaySchema.optional(),
@@ -770,6 +779,11 @@ export type ColorThemeSchemaIsInSync = Expect<Equals<z.infer<typeof ZodColorThem
 /** @public exported only so the assertion isn't flagged as unused. */
 export type ReceiptItemsSettingsSchemaIsInSync = Expect<
   Equals<z.infer<typeof ZodReceiptItemsSettingsSchema>, ReceiptItemsSettings>
+>;
+
+/** @public exported only so the assertion isn't flagged as unused. */
+export type DataQualitySettingsSchemaIsInSync = Expect<
+  Equals<z.infer<typeof ZodDataQualitySettingsSchema>, DataQualitySettings>
 >;
 
 /** @public exported only so the assertion isn't flagged as unused. */

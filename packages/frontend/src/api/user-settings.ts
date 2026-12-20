@@ -14,6 +14,7 @@ import type {
   SavedTransactionView,
   CurrencyDisplayPreference,
   NotificationPreferences,
+  DataQualitySettings,
   ReceiptItemsSettings,
   UnrealizedLossAlertsSettings,
   ChatRetentionDays,
@@ -202,6 +203,7 @@ export interface UserSettingsSchema {
   /** Server-written monthly FIRE settings snapshots, read by the pace comparison. */
   fireHistory?: FireSettingsSnapshot[];
   receiptItems?: ReceiptItemsSettings;
+  dataQuality?: DataQualitySettings;
   /**
    * Read-only here: the chat's history retention is written by `PUT /chat/settings`, which also
    * recomputes the thread expiries, and the server drops it from settings writes.

@@ -40,6 +40,9 @@
       "hideDismissed": "Сховати відхилені",
       "resetDismissed": "Скинути",
       "dismissAll": "Відхилити всі",
+      "strictDuplicates": "Лише однаковий продавець/нотатка",
+      "excludeCategories": "Виключити категорії",
+      "excludedCategoriesCount": "Виключено: {count}",
       "showingOf": "показано {shown} із {total}",
       "allDuplicatesDismissed": "Усі можливі дублікати відхилено.",
       "deleteTx": "Видалити транзакцію",
@@ -302,7 +305,10 @@
         "aliases": "Псевдоніми",
         "items": "Позиції у чеках",
         "noAliases": "Збережених псевдонімів ще немає.",
-        "noItems": "У цій групі ще немає позицій."
+        "noItems": "У цій групі ще немає позицій.",
+        "missingPackSizeFilter": "Без фасування ({count})",
+        "newGroupOption": "+ Нова група...",
+        "newGroupPlaceholder": "Назва нової групи (напр. Яблуко Гала)"
       },
       "brands": {
         "tab": "Бренди",

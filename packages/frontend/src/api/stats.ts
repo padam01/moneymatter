@@ -478,6 +478,18 @@ export const getWrapped = async ({ year }: { year: number }): Promise<WrappedRes
   return api.get('/stats/wrapped', { year });
 };
 
-export const getDataQuality = async ({ receiptThreshold }: { receiptThreshold?: number } = {}): Promise<DataQualityResponse> => {
-  return api.get('/stats/data-quality', receiptThreshold !== undefined ? { receiptThreshold } : undefined);
+export const getDataQuality = async ({
+  receiptThreshold,
+  strictDuplicates,
+  excludedCategoryIds,
+}: {
+  receiptThreshold?: number;
+  strictDuplicates?: boolean;
+  excludedCategoryIds?: string[];
+} = {}): Promise<DataQualityResponse> => {
+  const params: Record<string, string | number | boolean> = {};
+  if (receiptThreshold !== undefined) params.receiptThreshold = receiptThreshold;
+  if (strictDuplicates !== undefined) params.strictDuplicates = strictDuplicates;
+  if (excludedCategoryIds !== undefined) params.excludedCategoryIds = excludedCategoryIds.join(',');
+  return api.get('/stats/data-quality', Object.keys(params).length ? params : undefined);
 };

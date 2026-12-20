@@ -148,3 +148,9 @@ export interface ReceiptItemsSettings {
   autoSyncTransactionCategories?: boolean;
   transactionTagSyncMode?: ReceiptTransactionTagSyncMode;
 }
+
+export interface DataQualitySettings {
+  dismissedDuplicateKeys?: string[];
+  excludedReceiptCategoryIds?: string[];
+  strictDuplicateMatch?: boolean;
+}

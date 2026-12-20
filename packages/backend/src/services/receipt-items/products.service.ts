@@ -42,8 +42,13 @@ export async function listProducts({ userId, search }: { userId: number; search?
 
   const productIds = products.map((product) => product.id);
 
+  const massVolIds = products
+    .filter((product) => product.defaultUnit === 'kg' || product.defaultUnit === 'l')
+    .map((product) => product.id);
+  const countUnits = new Set(['', 'db', 'pcs', 'pc', 'piece', 'cs', 'csomag', 'pack', 'box', 'bag', 'can', 'bottle']);
+
   // Run separate GROUP BY / FK lookups instead of a 3-way multi-collection join, which causes a Cartesian explosion.
-  const [itemCountRows, aliasCountRows, tagRows] = await Promise.all([
+  const [itemCountRows, aliasCountRows, tagRows, massVolItems] = await Promise.all([
     ReceiptItems.findAll({
       attributes: ['productId', [fn('COUNT', col('id')), 'count']],
       where: { userId, productId: { [Op.in]: productIds } },
@@ -61,7 +66,27 @@ export async function listProducts({ userId, search }: { userId: number; search?
       where: { productId: { [Op.in]: productIds } },
       raw: true,
     }) as unknown as Promise<Array<{ productId: RecordId; tagId: RecordId }>>,
+    massVolIds.length
+      ? (ReceiptItems.findAll({
+          attributes: ['productId', 'quantity', 'unit', 'normalizedQuantity'],
+          where: { userId, productId: { [Op.in]: massVolIds } },
+          raw: true,
+        }) as unknown as Promise<
+          Array<{ productId: RecordId; quantity: string | number; unit: string | null; normalizedQuantity: string | number | null }>
+        >)
+      : Promise.resolve([]),
   ]);
+
+  const missingPackSizeByProduct = new Map<RecordId, number>();
+  for (const row of massVolItems) {
+    const unitKey = (row.unit ?? '').trim().toLowerCase();
+    if (!countUnits.has(unitKey)) continue;
+    const qty = Number(row.quantity);
+    const norm = row.normalizedQuantity == null ? null : Number(row.normalizedQuantity);
+    if (norm === null || norm <= 0 || norm === qty) {
+      missingPackSizeByProduct.set(row.productId, (missingPackSizeByProduct.get(row.productId) ?? 0) + 1);
+    }
+  }
 
   const itemCountByProduct = new Map<RecordId, number>();
   for (const row of itemCountRows) {
@@ -92,6 +117,7 @@ export async function listProducts({ userId, search }: { userId: number; search?
     itemCount: itemCountByProduct.get(product.id) ?? 0,
     aliasCount: aliasCountByProduct.get(product.id) ?? 0,
     tagIds: tagsByProduct.get(product.id) ?? [],
+    missingPackSizeCount: missingPackSizeByProduct.get(product.id) ?? 0,
   }));
 }
 
@@ -609,6 +635,7 @@ export async function updateReceiptItem({
   userId,
   itemId,
   productId,
+  newProductName,
   brand,
   quantity,
   unit,
@@ -624,6 +651,7 @@ export async function updateReceiptItem({
   userId: number;
   itemId: RecordId;
   productId?: RecordId | null;
+  newProductName?: string | null;
   brand?: string | null;
   quantity?: number;
   unit?: string | null;
@@ -654,7 +682,28 @@ export async function updateReceiptItem({
     throw new NotFoundError({ message: 'Receipt item not found.' });
   }
 
-  if (productId !== undefined && productId !== null) {
+  let resolvedNewProductId: RecordId | null | undefined = productId;
+  if (newProductName?.trim()) {
+    const trimmedName = newProductName.trim();
+    const normalizedNewName = normalizeProductText({ raw: trimmedName });
+    if (!normalizedNewName) {
+      throw new ValidationError({ message: 'Product name cannot be empty.' });
+    }
+    const existingSourceProduct = item.productId
+      ? await Products.findOne({ where: { id: item.productId, userId }, attributes: ['defaultUnit', 'categoryId'] })
+      : null;
+    const [createdOrFound] = await Products.findOrCreate({
+      where: { userId, normalizedName: normalizedNewName },
+      defaults: {
+        userId,
+        name: trimmedName,
+        normalizedName: normalizedNewName,
+        defaultUnit: existingSourceProduct?.defaultUnit ?? null,
+        categoryId: existingSourceProduct?.categoryId ?? null,
+      },
+    });
+    resolvedNewProductId = createdOrFound.id;
+  } else if (productId !== undefined && productId !== null) {
     const targetProduct = await Products.findOne({ where: { id: productId, userId } });
     if (!targetProduct) {
       throw new NotFoundError({ message: 'Target product not found.' });
@@ -676,8 +725,8 @@ export async function updateReceiptItem({
     discountAmount: Money | null;
   }> = {};
 
-  if (productId !== undefined) {
-    updates.productId = productId;
+  if (resolvedNewProductId !== undefined) {
+    updates.productId = resolvedNewProductId;
   }
 
   if (brand !== undefined) {
@@ -724,11 +773,11 @@ export async function updateReceiptItem({
   await connection.sequelize.transaction(async (transaction) => {
     await item.update(updates, { transaction });
 
-    const effectiveProductId = productId !== undefined ? productId : previousProductId;
+    const effectiveProductId = resolvedNewProductId !== undefined ? resolvedNewProductId : previousProductId;
     const shouldTeachAlias =
       effectiveProductId !== null &&
       item.rawName.trim().length > 0 &&
-      ((productId !== undefined && productId !== previousProductId) || hasPackage);
+      ((resolvedNewProductId !== undefined && resolvedNewProductId !== previousProductId) || hasPackage);
 
     if (shouldTeachAlias) {
       const normalizedName = normalizeProductText({ raw: item.rawName });

@@ -498,6 +498,12 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown));
             <div class="mt-1 text-2xl font-bold text-rose-500 tabular-nums">
               {{ maskAmountText({ text: `-${formatBaseCurrency(data.totalExpense)}` }) }}
             </div>
+            <div
+              v-if="formatWorkHours(data.totalExpense, { ignoreThreshold: true, includeDays: true })"
+              class="text-muted-foreground mt-0.5 text-[11px] tabular-nums"
+            >
+              ≈ {{ formatWorkHours(data.totalExpense, { ignoreThreshold: true, includeDays: true }) }}
+            </div>
           </div>
           <div>
             <div class="text-muted-foreground text-xs">{{ t('analytics.wrapped.savingsRate') }}</div>
@@ -516,7 +522,15 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown));
           <div v-for="(cat, idx) in data.topCategories" :key="cat.name" class="space-y-1">
             <div class="flex justify-between text-sm">
               <span>{{ idx + 1 }}. {{ cat.name }}</span>
-              <span class="font-semibold tabular-nums">{{ formatBaseCurrency(cat.total) }} ({{ cat.percentage }}%)</span>
+              <span class="font-semibold tabular-nums">
+                {{ formatBaseCurrency(cat.total) }} ({{ cat.percentage }}%)
+                <span
+                  v-if="formatWorkHours(cat.total, { ignoreThreshold: true })"
+                  class="text-muted-foreground ml-1 text-xs font-normal"
+                >
+                  ≈ {{ formatWorkHours(cat.total, { ignoreThreshold: true }) }}
+                </span>
+              </span>
             </div>
             <div class="bg-muted h-2 overflow-hidden rounded-full">
               <div

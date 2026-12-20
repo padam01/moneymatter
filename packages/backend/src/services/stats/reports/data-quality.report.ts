@@ -18,13 +18,28 @@ import Products from '@models/products.model';
 import ReceiptItems from '@models/receipt-items.model';
 import Transactions from '@models/transactions.model';
 import { getBaseCurrency } from '@models/users-currencies.model';
+import { getUserSettings } from '@services/user-settings/get-user-settings';
 import { Op } from 'sequelize';
 
 interface GetDataQualityParams {
   userId: number;
   receiptThreshold?: number;
+  strictDuplicates?: boolean;
+  excludedCategoryIds?: string[];
   timezone?: string;
 }
+
+const normalizeNote = (raw: string | null | undefined): string =>
+  (raw ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+
+const notesMatch = (a: string, b: string): boolean => {
+  if (!a || !b) return false;
+  if (a === b) return true;
+  if (a.length >= 5 && b.length >= 5) {
+    return a.includes(b) || b.includes(a);
+  }
+  return false;
+};
 
 const mapTx = (tx: Transactions, timezone: string): DataQualityTxItem => ({
   id: tx.id,
@@ -49,8 +64,17 @@ const mapTx = (tx: Transactions, timezone: string): DataQualityTxItem => ({
 export const getDataQualityReport = async ({
   userId,
   receiptThreshold = 20000,
+  strictDuplicates,
+  excludedCategoryIds,
   timezone = 'UTC',
 }: GetDataQualityParams): Promise<DataQualityResponse> => {
+  const userSettings = await getUserSettings({ userId });
+  const effectiveStrictDuplicates =
+    strictDuplicates !== undefined ? strictDuplicates : (userSettings.dataQuality?.strictDuplicateMatch ?? true);
+  const excludedCategorySet = new Set<string>(
+    excludedCategoryIds ?? userSettings.dataQuality?.excludedReceiptCategoryIds ?? [],
+  );
+
   const [baseCurrency, allNonTransferTxs, receiptTxIdsRaw, products, productTags, portfolios] = await Promise.all([
     getBaseCurrency({ userId }),
     Transactions.findAll({
@@ -120,17 +144,19 @@ export const getDataQualityReport = async ({
     .filter((tx) => tx.transactionType === TRANSACTION_TYPES.expense && !tx.payeeId)
     .sort((a, b) => Math.abs(b.refAmount.toNumber()) - Math.abs(a.refAmount.toNumber()));
 
-  // 3. Large expenses without receipt line items
+  // 3. Large expenses without receipt line items (skip excluded categories)
   const largeNoReceiptAll = allNonTransferTxs
     .filter(
       (tx) =>
         tx.transactionType === TRANSACTION_TYPES.expense &&
         Math.abs(tx.refAmount.toNumber()) >= receiptThreshold &&
-        !txWithReceiptSet.has(tx.id),
+        !txWithReceiptSet.has(tx.id) &&
+        !(tx.categoryId && excludedCategorySet.has(tx.categoryId)),
     )
     .sort((a, b) => Math.abs(b.refAmount.toNumber()) - Math.abs(a.refAmount.toNumber()));
 
-  // 4. Potential duplicates: same accountId, transactionType, and amount within ±2 days
+  // 4. Potential duplicates: same accountId, transactionType, and amount within ±2 days.
+  // In strict mode (default), also require matching payee, similar note, or both blank.
   const duplicatePairs: DataQualityDuplicatePair[] = [];
   const usedPairKeys = new Set<string>();
   const byBucket = new Map<string, Transactions[]>();
@@ -152,6 +178,14 @@ export const getDataQualityReport = async ({
       const diffMs = Math.abs(new Date(b.time).getTime() - new Date(a.time).getTime());
       const diffDays = Math.round(diffMs / 86_400_000);
       if (diffDays <= 2) {
+        if (effectiveStrictDuplicates) {
+          const samePayee = Boolean(a.payeeId && b.payeeId && a.payeeId === b.payeeId);
+          const noteA = normalizeNote(a.note);
+          const noteB = normalizeNote(b.note);
+          const sameNote = notesMatch(noteA, noteB);
+          const bothBlank = !a.payeeId && !b.payeeId && !noteA && !noteB;
+          if (!samePayee && !sameNote && !bothBlank) continue;
+        }
         const pairKey = `${a.id}|${b.id}`;
         if (!usedPairKeys.has(pairKey)) {
           usedPairKeys.add(pairKey);

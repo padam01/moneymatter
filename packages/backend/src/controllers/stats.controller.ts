@@ -316,6 +316,8 @@ export const getWrapped = createController(wrappedSchema, async ({ user, query, 
 const dataQualitySchema = z.object({
   query: z.object({
     receiptThreshold: z.coerce.number().min(0).max(100_000_000).optional(),
+    strictDuplicates: booleanQuery().optional(),
+    excludedCategoryIds: optionalCommaSeparatedIds(),
   }),
 });
 
@@ -323,6 +325,8 @@ export const getDataQuality = createController(dataQualitySchema, async ({ user,
   data: await getDataQualityReport({
     userId: user.id,
     receiptThreshold: query.receiptThreshold,
+    strictDuplicates: query.strictDuplicates,
+    excludedCategoryIds: query.excludedCategoryIds,
     timezone: await requestTimezone({ req }),
   }),
 }));

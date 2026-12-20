@@ -9,11 +9,13 @@ import { Card } from '@/components/lib/ui/card';
 import { useNotificationCenter } from '@/components/notification-center';
 import TransactionDetailsModal from '@/components/transactions-list/transaction-details-modal.vue';
 import { useManageTransactionDialog } from '@/components/transactions-list/use-manage-transaction-dialog';
+import { useUserSettings } from '@/composable/data-queries/user-settings';
 import { useFormatCurrency } from '@/composable/formatters';
 import { CUSTOM_BREAKPOINTS, useWindowBreakpoints } from '@/composable/window-breakpoints';
 import { maskAmountText } from '@/js/helpers/formatters';
 import { cn } from '@/lib/utils';
 import { ROUTES_NAMES } from '@/routes';
+import { useCategoriesStore } from '@/stores';
 import type { BaseProductUnit, DataQualityDuplicatePair, DataQualityProductItem, RecordId } from '@bt/shared/types';
 import {
   AlertTriangleIcon,
@@ -33,7 +35,7 @@ import {
 } from '@lucide/vue';
 import { useQuery, useQueryClient } from '@tanstack/vue-query';
 import { useLocalStorage } from '@vueuse/core';
-import { computed, defineAsyncComponent, ref } from 'vue';
+import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 
 const ManageTransactionDialogContent = defineAsyncComponent(
@@ -49,6 +51,14 @@ const { addSuccessNotification, addErrorNotification } = useNotificationCenter()
 const isMobile = useWindowBreakpoints(CUSTOM_BREAKPOINTS.uiMobile, { wait: 50 });
 
 const { isDialogVisible, dialogProps, isCompactDialog, handleRecordClick, closeDialog } = useManageTransactionDialog();
+const { data: userSettings, patchAsync: patchUserSettingsAsync } = useUserSettings();
+const categoriesStore = useCategoriesStore();
+
+onMounted(() => {
+  if (!categoriesStore.isFetched) {
+    void categoriesStore.loadCategories();
+  }
+});
 
 const activeTab = ref<SectionFilter>('all');
 const receiptThreshold = ref(20000);
@@ -56,8 +66,46 @@ const savingProductId = ref<string | null>(null);
 const savingTxId = ref<string | null>(null);
 const openingTxId = ref<string | null>(null);
 const showDismissedDuplicates = ref(false);
+const showExcludedCategories = ref(false);
 
-const dismissedDuplicateKeys = useLocalStorage<string[]>('mm_dismissed_duplicate_pairs_v1', []);
+const legacyLocalDismissed = useLocalStorage<string[]>('mm_dismissed_duplicate_pairs_v1', []);
+
+const strictDuplicateMatch = computed(() => userSettings.value?.dataQuality?.strictDuplicateMatch ?? true);
+const excludedReceiptCategoryIds = computed(() => userSettings.value?.dataQuality?.excludedReceiptCategoryIds ?? []);
+const dismissedDuplicateKeys = computed(() => userSettings.value?.dataQuality?.dismissedDuplicateKeys ?? []);
+
+// One-time migration: push any previously browser-local dismissed pairs to UserSettings so phone/desktop stay in sync
+const hasMigratedLocal = ref(false);
+watch(
+  () => userSettings.value,
+  async (settings) => {
+    if (!settings || hasMigratedLocal.value) return;
+    hasMigratedLocal.value = true;
+    const serverKeys = settings.dataQuality?.dismissedDuplicateKeys ?? [];
+    if (serverKeys.length === 0 && legacyLocalDismissed.value.length > 0) {
+      await patchUserSettingsAsync({
+        dataQuality: {
+          ...settings.dataQuality,
+          dismissedDuplicateKeys: [...new Set(legacyLocalDismissed.value)],
+        },
+      }).catch(() => undefined);
+    }
+  },
+  { immediate: true },
+);
+
+const flatCategories = computed(() => {
+  const out: Array<{ id: string; name: string }> = [];
+  const walk = (nodes: typeof categoriesStore.formattedCategories, prefix = '') => {
+    for (const node of nodes) {
+      const label = prefix ? `${prefix} › ${node.name}` : node.name;
+      out.push({ id: node.id, name: label });
+      if (node.subCategories?.length) walk(node.subCategories, label);
+    }
+  };
+  walk(categoriesStore.formattedCategories);
+  return out;
+});
 
 const pairKey = (pair: DataQualityDuplicatePair): string =>
   pair.transactions
@@ -66,8 +114,13 @@ const pairKey = (pair: DataQualityDuplicatePair): string =>
     .join('|');
 
 const { data, isPending, isError, refetch, isFetching } = useQuery({
-  queryKey: ['stats', 'data-quality', receiptThreshold],
-  queryFn: () => getDataQuality({ receiptThreshold: receiptThreshold.value }),
+  queryKey: ['stats', 'data-quality', receiptThreshold, strictDuplicateMatch, excludedReceiptCategoryIds],
+  queryFn: () =>
+    getDataQuality({
+      receiptThreshold: receiptThreshold.value,
+      strictDuplicates: strictDuplicateMatch.value,
+      excludedCategoryIds: excludedReceiptCategoryIds.value,
+    }),
 });
 
 const { data: tagsData } = useQuery({
@@ -190,29 +243,63 @@ const assignPayee = async (txId: string, event: Event) => {
   }
 };
 
-const dismissDuplicatePair = (pair: DataQualityDuplicatePair) => {
+const persistDataQuality = async (patch: {
+  dismissedDuplicateKeys?: string[];
+  excludedReceiptCategoryIds?: string[];
+  strictDuplicateMatch?: boolean;
+}) => {
+  await patchUserSettingsAsync({
+    dataQuality: {
+      dismissedDuplicateKeys: patch.dismissedDuplicateKeys ?? dismissedDuplicateKeys.value,
+      excludedReceiptCategoryIds: patch.excludedReceiptCategoryIds ?? excludedReceiptCategoryIds.value,
+      strictDuplicateMatch: patch.strictDuplicateMatch ?? strictDuplicateMatch.value,
+    },
+  });
+};
+
+const toggleStrictDuplicateMatch = async () => {
+  await persistDataQuality({ strictDuplicateMatch: !strictDuplicateMatch.value });
+  await refreshAudit();
+};
+
+const toggleExcludedReceiptCategory = async (categoryId: string) => {
+  const current = new Set(excludedReceiptCategoryIds.value);
+  if (current.has(categoryId)) current.delete(categoryId);
+  else current.add(categoryId);
+  await persistDataQuality({ excludedReceiptCategoryIds: [...current] });
+  await refreshAudit();
+};
+
+const dismissDuplicatePair = async (pair: DataQualityDuplicatePair) => {
   const key = pairKey(pair);
   if (!dismissedSet.value.has(key)) {
-    dismissedDuplicateKeys.value = [...dismissedDuplicateKeys.value, key];
+    const next = [...dismissedDuplicateKeys.value, key];
+    legacyLocalDismissed.value = next;
+    await persistDataQuality({ dismissedDuplicateKeys: next });
   }
 };
 
-const restoreDuplicatePair = (pair: DataQualityDuplicatePair) => {
+const restoreDuplicatePair = async (pair: DataQualityDuplicatePair) => {
   const key = pairKey(pair);
-  dismissedDuplicateKeys.value = dismissedDuplicateKeys.value.filter((k) => k !== key);
+  const next = dismissedDuplicateKeys.value.filter((k) => k !== key);
+  legacyLocalDismissed.value = next;
+  await persistDataQuality({ dismissedDuplicateKeys: next });
 };
 
-const resetDismissedDuplicates = () => {
-  dismissedDuplicateKeys.value = [];
+const resetDismissedDuplicates = async () => {
+  legacyLocalDismissed.value = [];
   showDismissedDuplicates.value = false;
+  await persistDataQuality({ dismissedDuplicateKeys: [] });
 };
 
-const dismissAllVisibleDuplicates = () => {
+const dismissAllVisibleDuplicates = async () => {
   const next = new Set(dismissedDuplicateKeys.value);
   for (const pair of data.value?.potentialDuplicates ?? []) {
     next.add(pairKey(pair));
   }
-  dismissedDuplicateKeys.value = [...next];
+  const arr = [...next];
+  legacyLocalDismissed.value = arr;
+  await persistDataQuality({ dismissedDuplicateKeys: arr });
 };
 
 const handleDeleteDuplicateTx = async (txId: string) => {
@@ -493,6 +580,13 @@ const addTagToProduct = async (product: DataQualityProductItem, event: Event) =>
           </div>
           <div class="flex flex-wrap items-center gap-2">
             <Button
+              size="sm"
+              :variant="strictDuplicateMatch ? 'secondary' : 'outline'"
+              @click="toggleStrictDuplicateMatch"
+            >
+              {{ t('analytics.dataQuality.strictDuplicates') }}
+            </Button>
+            <Button
               v-if="visibleDuplicatePairs.length > 0 && !showDismissedDuplicates"
               size="sm"
               variant="outline"
@@ -685,18 +779,49 @@ const addTagToProduct = async (product: DataQualityProductItem, event: Event) =>
         </div>
       </Card>
 
-      <!-- 6. Large Expenses Without Receipt (CLICK TO EDIT!) -->
+      <!-- 6. Large Expenses Without Receipt (CLICK TO EDIT + CATEGORY EXCLUSIONS!) -->
       <Card
-        v-if="(activeTab === 'all' || activeTab === 'noReceipt') && data.largeNoReceiptExpenses.length > 0"
+        v-if="(activeTab === 'all' || activeTab === 'noReceipt') && (data.largeNoReceiptExpenses.length > 0 || excludedReceiptCategoryIds.length > 0)"
         class="space-y-3 p-4"
       >
-        <div>
-          <h3 class="text-sm font-semibold">
-            {{ t('analytics.dataQuality.sections.noReceipt') }} ({{ data.counts.largeNoReceipt }})
-          </h3>
-          <p class="text-muted-foreground text-xs">
-            {{ t('analytics.dataQuality.hints.noReceipt', { threshold: formatBaseCurrency(data.receiptThreshold) }) }}
-          </p>
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 class="text-sm font-semibold">
+              {{ t('analytics.dataQuality.sections.noReceipt') }} ({{ data.counts.largeNoReceipt }})
+            </h3>
+            <p class="text-muted-foreground text-xs">
+              {{ t('analytics.dataQuality.hints.noReceipt', { threshold: formatBaseCurrency(data.receiptThreshold) }) }}
+            </p>
+          </div>
+          <Button size="sm" variant="outline" @click="showExcludedCategories = !showExcludedCategories">
+            {{
+              excludedReceiptCategoryIds.length > 0
+                ? t('analytics.dataQuality.excludedCategoriesCount', { count: excludedReceiptCategoryIds.length })
+                : t('analytics.dataQuality.excludeCategories')
+            }}
+          </Button>
+        </div>
+
+        <div
+          v-if="showExcludedCategories && flatCategories.length > 0"
+          class="border-border/60 bg-muted/20 flex max-h-40 flex-wrap gap-1.5 overflow-y-auto rounded-lg border p-2.5"
+        >
+          <button
+            v-for="cat in flatCategories"
+            :key="cat.id"
+            type="button"
+            :class="
+              cn(
+                'rounded-md border px-2 py-1 text-[11px] transition-colors',
+                excludedReceiptCategoryIds.includes(cat.id)
+                  ? 'border-primary bg-primary/15 text-foreground font-medium'
+                  : 'border-border bg-background text-muted-foreground hover:text-foreground',
+              )
+            "
+            @click="toggleExcludedReceiptCategory(cat.id)"
+          >
+            {{ cat.name }}
+          </button>
         </div>
 
         <div class="divide-border/50 max-h-96 divide-y overflow-y-auto">

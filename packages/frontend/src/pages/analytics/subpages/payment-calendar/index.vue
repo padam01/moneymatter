@@ -8,21 +8,43 @@ import ResponsiveDialog from '@/components/common/responsive-dialog.vue';
 import { Button } from '@/components/lib/ui/button';
 import { Card } from '@/components/lib/ui/card';
 import { Switch } from '@/components/lib/ui/switch';
+import TransactionDetailsModal from '@/components/transactions-list/transaction-details-modal.vue';
+import { useManageTransactionDialog } from '@/components/transactions-list/use-manage-transaction-dialog';
 import { useFormatCurrency } from '@/composable/formatters';
 import { useWorkHours } from '@/composable/use-work-hours';
+import { CUSTOM_BREAKPOINTS, useWindowBreakpoints } from '@/composable/window-breakpoints';
 import { areAmountsHidden, maskAmountText } from '@/js/helpers/formatters';
 import { cn } from '@/lib/utils';
-import type { DailyCalendarDay } from '@bt/shared/types';
+import type { DailyCalendarDay, TransactionModel } from '@bt/shared/types';
 import { ArrowLeftIcon, ArrowRightIcon, Loader2Icon } from '@lucide/vue';
-import { useQuery } from '@tanstack/vue-query';
-import { computed, ref } from 'vue';
+import { useQuery, useQueryClient } from '@tanstack/vue-query';
+import { computed, defineAsyncComponent, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
+
+const ManageTransactionDialogContent = defineAsyncComponent(
+  () => import('@/components/dialogs/manage-transaction/dialog-content.vue'),
+);
 
 type DisplayMode = 'net' | 'expense' | 'income';
 
 const { t, locale } = useI18n();
+const queryClient = useQueryClient();
 const { formatBaseCurrency } = useFormatCurrency();
 const { formatWorkHours } = useWorkHours();
+const isMobile = useWindowBreakpoints(CUSTOM_BREAKPOINTS.uiMobile, { wait: 50 });
+const { isDialogVisible, dialogProps, isCompactDialog, handleRecordClick, closeDialog } = useManageTransactionDialog();
+
+const openCalendarTx = (tx: TransactionModel) => {
+  handleRecordClick([tx, undefined]);
+};
+
+const handleTxDialogClose = async () => {
+  closeDialog();
+  await Promise.all([
+    queryClient.invalidateQueries({ queryKey: ['stats', 'daily-calendar'] }),
+    queryClient.invalidateQueries({ queryKey: ['payment-calendar-day-txs'] }),
+  ]);
+};
 
 const now = new Date();
 const currentYear = ref(now.getFullYear());
@@ -516,10 +538,12 @@ const dayTitle = (dateStr: string): string => {
         <div v-else-if="dayTransactions.length === 0" class="text-muted-foreground py-6 text-center text-sm">
           {{ t('analytics.paymentCalendar.noTransactions') }}
         </div>
-        <div
+        <button
           v-for="tx in dayTransactions"
           :key="tx.id"
-          class="border-border/70 flex items-center justify-between gap-3 rounded-lg border px-3 py-2"
+          type="button"
+          class="border-border/70 hover:bg-muted/40 flex w-full cursor-pointer items-center justify-between gap-3 rounded-lg border px-3 py-2 text-left transition-colors"
+          @click="openCalendarTx(tx)"
         >
           <div class="min-w-0">
             <div class="truncate text-sm font-medium">
@@ -560,8 +584,13 @@ const dayTitle = (dateStr: string): string => {
               ≈ {{ formatWorkHours(Math.abs(Number(tx.refAmount))) }}
             </div>
           </div>
-        </div>
+        </button>
       </div>
     </ResponsiveDialog>
+
+    <!-- Transaction editor modal -->
+    <TransactionDetailsModal v-model:open="isDialogVisible" :mobile="isMobile" :is-compact="isCompactDialog">
+      <ManageTransactionDialogContent v-bind="dialogProps" @close-modal="handleTxDialogClose" />
+    </TransactionDetailsModal>
   </div>
 </template>

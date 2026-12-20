@@ -291,6 +291,7 @@ const updateReceiptItemSchema = z.object({
   params: z.object({ itemId: recordId() }),
   body: z.object({
     productId: recordId().nullable().optional(),
+    newProductName: z.string().trim().min(1).max(200).nullable().optional(),
     brand: z.string().trim().max(120).nullable().optional(),
     packageSize: z.number().positive().nullable().optional(),
     packageUnit: z.string().trim().max(32).nullable().optional(),
@@ -310,6 +311,7 @@ export const updateReceiptItemController = createController(updateReceiptItemSch
     userId: user.id,
     itemId: params.itemId,
     productId: body.productId,
+    newProductName: body.newProductName,
     brand: body.brand,
     packageSize: body.packageSize,
     packageUnit: body.packageUnit,
