@@ -52,6 +52,36 @@ function mapSecurityType(assetCategory: string): SECURITY_TYPE | null {
   }
 }
 
+function mapListingExchangeToYahooSuffix(listingExchange: string | null): string | null {
+  if (!listingExchange) return null;
+  switch (listingExchange.toUpperCase()) {
+    case 'IBIS':
+    case 'IBIS2':
+    case 'GETTEX':
+    case 'TGATE':
+    case 'FWB':
+      return '.DE';
+    case 'AEB':
+      return '.AS';
+    case 'LSE':
+    case 'LSEETF':
+      return '.L';
+    case 'SBF':
+      return '.PA';
+    case 'BVME':
+      return '.MI';
+    case 'SWX':
+    case 'EBS':
+      return '.SW';
+    case 'TSE':
+      return '.TO';
+    case 'ASX':
+      return '.AX';
+    default:
+      return null;
+  }
+}
+
 /**
  * Resolves an IBKR Flex security to a stored `Securities` row (matching by ISIN, CUSIP, or symbol
  * + currency, falling back to Yahoo search or creating a provider record) and ensures a `Holdings`
@@ -93,30 +123,41 @@ export async function resolveIbkrSecurityAndHolding({
     });
   }
 
-  // Try searching Yahoo Finance by ISIN first (works well for UCITS ETFs), then by symbol.
+  // Try searching Yahoo Finance: prefer exchange-qualified ticker (e.g. VWCE.DE for IBIS2), then ISIN, then symbol.
   if (!security) {
-    const query = hint.isin || hint.symbol;
-    try {
-      const results = await searchSecurities({ query, userId });
-      const exactMatch =
-        results.find((r) => hint.isin && r.isin === hint.isin && r.currencyCode === currencyCode) ??
-        results.find((r) => r.symbol.toUpperCase() === hint.symbol.toUpperCase() && r.currencyCode === currencyCode) ??
-        results.find((r) => r.currencyCode === currencyCode);
+    const yahooSuffix = mapListingExchangeToYahooSuffix(hint.listingExchange);
+    const qualifiedSymbol = yahooSuffix ? `${hint.symbol}${yahooSuffix}` : null;
+    const queries = [qualifiedSymbol, hint.isin, hint.symbol].filter((q): q is string => Boolean(q));
 
-      if (exactMatch) {
-        const added = await addSecurityFromSearch({ searchResult: exactMatch, skipPriceFetch: true });
-        security = added.security;
-        if (hint.isin && !security.isin) {
-          security.isin = hint.isin;
-          await security.save();
+    for (const query of queries) {
+      try {
+        const results = await searchSecurities({ query, userId });
+        const exactMatch =
+          (qualifiedSymbol
+            ? results.find(
+                (r) => r.symbol.toUpperCase() === qualifiedSymbol.toUpperCase() && r.currencyCode === currencyCode,
+              )
+            : undefined) ??
+          results.find((r) => hint.isin && r.isin === hint.isin && r.currencyCode === currencyCode) ??
+          results.find((r) => r.symbol.toUpperCase() === hint.symbol.toUpperCase() && r.currencyCode === currencyCode) ??
+          results.find((r) => r.currencyCode === currencyCode);
+
+        if (exactMatch) {
+          const added = await addSecurityFromSearch({ searchResult: exactMatch, skipPriceFetch: false });
+          security = added.security;
+          if (hint.isin && !security.isin) {
+            security.isin = hint.isin;
+            await security.save();
+          }
+          if (hint.cusip && !security.cusip) {
+            security.cusip = hint.cusip;
+            await security.save();
+          }
+          break;
         }
-        if (hint.cusip && !security.cusip) {
-          security.cusip = hint.cusip;
-          await security.save();
-        }
+      } catch {
+        // Try next query or fall back to direct security row creation below.
       }
-    } catch {
-      // Fall back to direct security row creation below so sync never stalls on search failures.
     }
   }
 
