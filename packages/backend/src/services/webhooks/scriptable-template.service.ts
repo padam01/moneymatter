@@ -3,62 +3,79 @@ import TransactionWebhooks from '@models/transaction-webhooks.model';
 import crypto from 'node:crypto';
 
 export type WidgetTheme = 'dark' | 'purple' | 'emerald' | 'light';
-export type WidgetLayout = 'auto' | 'grid' | 'list';
+export type WidgetLayout = 'auto' | 'grid' | 'list' | 'hero' | 'budget' | 'split';
 
 const THEMES: Record<
   WidgetTheme,
   {
     bgTop: string;
     bgBottom: string;
+    cardBg: string;
     title: string;
     label: string;
     text: string;
     positive: string;
+    warning: string;
     negative: string;
     accent: string;
+    track: string;
   }
 > = {
   dark: {
     bgTop: '#111318',
     bgBottom: '#171923',
+    cardBg: '#ffffff10',
     title: '#a78bfa',
     label: '#9ca3af',
     text: '#f8fafc',
     positive: '#34d399',
+    warning: '#fbbf24',
     negative: '#fb7185',
     accent: '#a78bfa',
+    track: '#ffffff20',
   },
   purple: {
     bgTop: '#1e1338',
     bgBottom: '#0f1024',
+    cardBg: '#ffffff12',
     title: '#c4b5fd',
     label: '#a5b4fc',
     text: '#ffffff',
     positive: '#6ee7b7',
+    warning: '#fcd34d',
     negative: '#fda4af',
     accent: '#c084fc',
+    track: '#ffffff24',
   },
   emerald: {
     bgTop: '#06281e',
     bgBottom: '#0b141a',
+    cardBg: '#ffffff10',
     title: '#6ee7b7',
     label: '#94a3b8',
     text: '#f8fafc',
     positive: '#34d399',
+    warning: '#fbbf24',
     negative: '#fb7185',
     accent: '#2dd4bf',
+    track: '#ffffff20',
   },
   light: {
     bgTop: '#ffffff',
     bgBottom: '#f1f5f9',
+    cardBg: '#0f172a0c',
     title: '#6d28d9',
     label: '#64748b',
     text: '#0f172a',
     positive: '#059669',
+    warning: '#d97706',
     negative: '#e11d48',
     accent: '#7c3aed',
+    track: '#0f172a18',
   },
 };
+
+const VALID_LAYOUTS = new Set<string>(['auto', 'grid', 'list', 'hero', 'budget', 'split']);
 
 const hashToken = (token: string): string => crypto.createHash('sha256').update(token).digest('hex');
 
@@ -100,7 +117,7 @@ export const generateScriptableWidgetJs = async ({
   const themeKey: WidgetTheme =
     themeParam && themeParam in THEMES ? (themeParam as WidgetTheme) : 'dark';
   const layoutKey: WidgetLayout =
-    layoutParam === 'grid' || layoutParam === 'list' ? layoutParam : 'auto';
+    layoutParam && VALID_LAYOUTS.has(layoutParam) ? (layoutParam as WidgetLayout) : 'auto';
   const theme = THEMES[themeKey];
 
   const query = new URLSearchParams();
@@ -109,23 +126,67 @@ export const generateScriptableWidgetJs = async ({
   const qs = query.toString();
   const summaryUrl = `${origin.replace(/\/+$/, '')}/api/v1/webhooks/summary/${rawToken}${qs ? `?${qs}` : ''}`;
 
-  // Returned as a self-contained promise-returning script so both:
-  //   1) `await eval(await new Request(url).loadString())` (loader mode), and
-  //   2) direct standalone Scriptable `.js` file execution
-  // work cleanly without top-level `await` syntax errors.
   return `(async function () {
   const SUMMARY_URL = ${JSON.stringify(summaryUrl)};
   const THEME = ${JSON.stringify(theme)};
   const LAYOUT = ${JSON.stringify(layoutKey)};
 
   function pickColor(card) {
-    if (card.key.indexOf("Expense") !== -1) return new Color(THEME.negative);
-    if (card.key.indexOf("Income") !== -1 || (card.key.indexOf("Net") !== -1 && card.value > 0)) {
-      return new Color(THEME.positive);
+    if (!card) return new Color(THEME.text);
+    if (card.key.indexOf("Expense") !== -1 || card.key === "budgetSpent") return new Color(THEME.negative);
+    if (card.key.indexOf("Income") !== -1 || card.key === "budgetRemaining" || card.key === "budgetReadyToAssign") {
+      return new Color(card.value < 0 ? THEME.negative : THEME.positive);
     }
-    if (card.key.indexOf("Net") !== -1 && card.value < 0) return new Color(THEME.negative);
+    if (card.key.indexOf("Net") !== -1) return new Color(card.value < 0 ? THEME.negative : THEME.positive);
+    if (card.key === "budgetUsagePct") {
+      return new Color(card.value >= 95 ? THEME.negative : card.value >= 75 ? THEME.warning : THEME.positive);
+    }
     if (card.key === "portfolioValue" || card.key === "netWorth") return new Color(THEME.accent);
     return new Color(THEME.text);
+  }
+
+  function makeProgressBar(pct, width, height) {
+    const clamped = Math.max(0, Math.min(100, pct || 0));
+    const ctx = new DrawContext();
+    ctx.size = new Size(width, height);
+    ctx.opaque = false;
+    ctx.respectScreenScale = true;
+
+    const bg = new Path();
+    bg.addRoundedRect(new Rect(0, 0, width, height), height / 2, height / 2);
+    ctx.setFillColor(new Color(THEME.track));
+    ctx.addPath(bg);
+    ctx.fillPath();
+
+    const fillW = Math.max(height, (width * clamped) / 100);
+    const fillColor = clamped >= 95 ? THEME.negative : clamped >= 75 ? THEME.warning : THEME.positive;
+    const fg = new Path();
+    fg.addRoundedRect(new Rect(0, 0, Math.min(width, fillW), height), height / 2, height / 2);
+    ctx.setFillColor(new Color(fillColor));
+    ctx.addPath(fg);
+    ctx.fillPath();
+    return ctx.getImage();
+  }
+
+  function drawBudgetFooter(parent, budget, width) {
+    if (!budget) return;
+    parent.addSpacer(8);
+    const top = parent.addStack();
+    top.centerAlignContent();
+    const bLbl = top.addText(budget.planName || "Budget");
+    bLbl.font = Font.mediumSystemFont(10);
+    bLbl.textColor = new Color(THEME.label);
+    bLbl.lineLimit = 1;
+    top.addSpacer();
+    const pctColor = budget.usagePct >= 95 ? THEME.negative : budget.usagePct >= 75 ? THEME.warning : THEME.positive;
+    const bVal = top.addText(Math.round(budget.usagePct) + "% · " + budget.formattedRemaining);
+    bVal.font = Font.boldSystemFont(10);
+    bVal.textColor = new Color(pctColor);
+    bVal.lineLimit = 1;
+    bVal.minimumScaleFactor = 0.7;
+    parent.addSpacer(3);
+    const img = parent.addImage(makeProgressBar(budget.usagePct, width, 6));
+    img.imageSize = new Size(width, 6);
   }
 
   const w = new ListWidget();
@@ -154,36 +215,155 @@ export const generateScriptableWidgetJs = async ({
     ts.font = Font.systemFont(10);
     ts.textColor = new Color(THEME.label);
 
+    const cards = (data.cards || []).filter(function (c) { return c.key.indexOf("budget") !== 0; });
+    const allCards = data.cards || [];
+    const budget = data.budget || null;
+    const family = (typeof config !== "undefined" && config.widgetFamily) ? config.widgetFamily : "medium";
+    const resolvedLayout = LAYOUT === "auto" ? (family === "small" ? "list" : "grid") : LAYOUT;
+
     w.addSpacer(8);
 
-    const cards = data.cards || [];
-    const family = (typeof config !== "undefined" && config.widgetFamily) ? config.widgetFamily : "medium";
-    const maxItems = family === "small" ? 3 : family === "large" ? 8 : 4;
-    const shown = cards.slice(0, maxItems);
-    const useGrid = LAYOUT === "grid" || (LAYOUT === "auto" && family === "medium" && shown.length >= 4);
+    if (resolvedLayout === "hero") {
+      // One big headline KPI + 3 compact mini pills + budget bar
+      const primary = allCards.find(function (c) { return c.key === "netWorth"; }) || allCards[0];
+      if (primary) {
+        const lbl = w.addText(primary.label.toUpperCase());
+        lbl.font = Font.semiboldSystemFont(10);
+        lbl.textColor = new Color(THEME.label);
+        const big = w.addText(primary.formatted);
+        big.font = Font.boldSystemFont(family === "small" ? 18 : 24);
+        big.textColor = pickColor(primary);
+        big.minimumScaleFactor = 0.6;
+        big.lineLimit = 1;
+      }
+      w.addSpacer(6);
+      const rest = allCards.filter(function (c) { return !primary || c.key !== primary.key; }).slice(0, family === "small" ? 2 : 3);
+      const row = w.addStack();
+      row.spacing = 6;
+      for (let i = 0; i < rest.length; i++) {
+        const c = rest[i];
+        const pill = row.addStack();
+        pill.layoutVertically();
+        pill.backgroundColor = new Color(THEME.cardBg);
+        pill.cornerRadius = 8;
+        pill.setPadding(5, 7, 5, 7);
+        const pl = pill.addText(c.label);
+        pl.font = Font.systemFont(9);
+        pl.textColor = new Color(THEME.label);
+        pl.lineLimit = 1;
+        const pv = pill.addText(c.formatted);
+        pv.font = Font.boldSystemFont(11);
+        pv.textColor = pickColor(c);
+        pv.minimumScaleFactor = 0.6;
+        pv.lineLimit = 1;
+      }
+      if (family !== "small") drawBudgetFooter(w, budget, 290);
+    } else if (resolvedLayout === "budget" && budget) {
+      // Dedicated Budgeting Focus widget
+      const planLbl = w.addText(budget.planName || "Budget");
+      planLbl.font = Font.semiboldSystemFont(11);
+      planLbl.textColor = new Color(THEME.label);
+      const rem = w.addText(budget.formattedRemaining);
+      rem.font = Font.boldSystemFont(family === "small" ? 18 : 24);
+      rem.textColor = new Color(budget.remaining < 0 ? THEME.negative : THEME.positive);
+      rem.minimumScaleFactor = 0.6;
+      rem.lineLimit = 1;
+      const sub = w.addText("Remaining · " + Math.round(budget.usagePct) + "% used");
+      sub.font = Font.systemFont(10);
+      sub.textColor = new Color(THEME.label);
+      w.addSpacer(6);
+      const barW = family === "small" ? 130 : 290;
+      const barImg = w.addImage(makeProgressBar(budget.usagePct, barW, 10));
+      barImg.imageSize = new Size(barW, 10);
+      w.addSpacer(6);
+      const stats = w.addStack();
+      const sLeft = stats.addText("Spent: " + budget.formattedSpent);
+      sLeft.font = Font.mediumSystemFont(10);
+      sLeft.textColor = new Color(THEME.negative);
+      sLeft.lineLimit = 1;
+      stats.addSpacer();
+      const sRight = stats.addText("Limit: " + budget.formattedAssigned);
+      sRight.font = Font.mediumSystemFont(10);
+      sRight.textColor = new Color(THEME.label);
+      sRight.lineLimit = 1;
+    } else if (resolvedLayout === "split") {
+      // Two-column split: left = Cash Flow, right = Balances
+      const cols = w.addStack();
+      cols.spacing = 10;
+      const left = cols.addStack();
+      left.layoutVertically();
+      left.backgroundColor = new Color(THEME.cardBg);
+      left.cornerRadius = 10;
+      left.setPadding(8, 10, 8, 10);
+      const lt = left.addText("CASH FLOW");
+      lt.font = Font.boldSystemFont(9);
+      lt.textColor = new Color(THEME.label);
+      left.addSpacer(4);
+      const leftCards = allCards.filter(function (c) {
+        return c.key.indexOf("today") === 0 || c.key.indexOf("month") === 0 || c.key === "savingsRate";
+      }).slice(0, 3);
+      for (const c of leftCards) {
+        const r = left.addText(c.label + ": " + c.formatted);
+        r.font = Font.semiboldSystemFont(10);
+        r.textColor = pickColor(c);
+        r.lineLimit = 1;
+        r.minimumScaleFactor = 0.7;
+        left.addSpacer(2);
+      }
 
-    if (useGrid && shown.length >= 2) {
+      const right = cols.addStack();
+      right.layoutVertically();
+      right.backgroundColor = new Color(THEME.cardBg);
+      right.cornerRadius = 10;
+      right.setPadding(8, 10, 8, 10);
+      const rt = right.addText("BALANCES");
+      rt.font = Font.boldSystemFont(9);
+      rt.textColor = new Color(THEME.label);
+      right.addSpacer(4);
+      const rightCards = allCards.filter(function (c) {
+        return c.key === "liquidBalance" || c.key === "portfolioValue" || c.key === "netWorth";
+      }).slice(0, 3);
+      for (const c of rightCards) {
+        const r = right.addText(c.label + ": " + c.formatted);
+        r.font = Font.semiboldSystemFont(10);
+        r.textColor = pickColor(c);
+        r.lineLimit = 1;
+        r.minimumScaleFactor = 0.7;
+        right.addSpacer(2);
+      }
+      if (family !== "small") drawBudgetFooter(w, budget, 290);
+    } else if (resolvedLayout === "grid") {
+      // 2x2 KPI grid (+ optional budget bar)
+      const shown = (cards.length >= 2 ? cards : allCards).slice(0, family === "large" ? 6 : 4);
       for (let i = 0; i < shown.length; i += 2) {
         const row = w.addStack();
+        row.spacing = 8;
         const slice = shown.slice(i, i + 2);
         for (let j = 0; j < slice.length; j++) {
           const card = slice[j];
           const cell = row.addStack();
           cell.layoutVertically();
+          cell.backgroundColor = new Color(THEME.cardBg);
+          cell.cornerRadius = 10;
+          cell.setPadding(6, 9, 6, 9);
           const lbl = cell.addText(card.label);
           lbl.font = Font.systemFont(10);
           lbl.textColor = new Color(THEME.label);
           lbl.lineLimit = 1;
           const val = cell.addText(card.formatted);
-          val.font = Font.boldSystemFont(14);
+          val.font = Font.boldSystemFont(13);
           val.textColor = pickColor(card);
           val.minimumScaleFactor = 0.65;
           val.lineLimit = 1;
           if (j === 0) row.addSpacer();
         }
-        if (i + 2 < shown.length) w.addSpacer(8);
+        if (i + 2 < shown.length) w.addSpacer(6);
       }
+      if (family !== "small") drawBudgetFooter(w, budget, 290);
     } else {
+      // Compact list
+      const maxItems = family === "small" ? 3 : family === "large" ? 8 : 5;
+      const shown = allCards.slice(0, maxItems);
       for (let i = 0; i < shown.length; i++) {
         const card = shown[i];
         const row = w.addStack();

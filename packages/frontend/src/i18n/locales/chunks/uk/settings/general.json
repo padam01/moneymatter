@@ -159,7 +159,12 @@
           "portfolioValue": "Вартість портфеля",
           "netWorth": "Чистий капітал",
           "activeAccountCount": "Активні рахунки",
-          "plannedDelta": "Очікувані заплановані"
+          "plannedDelta": "Очікувані заплановані",
+          "budgetAssigned": "Заплановано (бюджет)",
+          "budgetSpent": "Витрачено (бюджет)",
+          "budgetRemaining": "Залишок бюджету",
+          "budgetUsagePct": "Використано бюджету",
+          "budgetReadyToAssign": "Готово до розподілу"
         }
       },
       "workHours": {

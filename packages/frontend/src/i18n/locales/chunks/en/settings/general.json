@@ -159,7 +159,12 @@
           "portfolioValue": "Portfolio value",
           "netWorth": "Net worth",
           "activeAccountCount": "Active accounts",
-          "plannedDelta": "Pending planned"
+          "plannedDelta": "Pending planned",
+          "budgetAssigned": "Budget assigned",
+          "budgetSpent": "Budget spent",
+          "budgetRemaining": "Budget left",
+          "budgetUsagePct": "Budget used",
+          "budgetReadyToAssign": "Ready to assign"
         }
       },
       "workHours": {

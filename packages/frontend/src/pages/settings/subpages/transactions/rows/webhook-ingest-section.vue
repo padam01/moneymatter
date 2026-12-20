@@ -30,6 +30,8 @@ const DEFAULT_SUMMARY_FIELDS = [
   'liquidBalance',
   'portfolioValue',
   'netWorth',
+  'budgetRemaining',
+  'budgetUsagePct',
 ];
 
 const newName = ref('Apple Pay / iOS Shortcut');
@@ -40,7 +42,7 @@ const revealedUrl = ref<string | null>(null);
 const revealedSummaryUrl = ref<string | null>(null);
 const revealedName = ref<string | null>(null);
 const widgetTheme = ref<'dark' | 'purple' | 'emerald' | 'light'>('dark');
-const widgetLayout = ref<'auto' | 'grid' | 'list'>('auto');
+const widgetLayout = ref<'auto' | 'grid' | 'list' | 'hero' | 'budget' | 'split'>('auto');
 const copiedKey = ref<string | null>(null);
 
 const revealedScriptableUrl = computed(() => {
@@ -292,6 +294,9 @@ const formatTimestamp = (iso: string | null): string => {
               >
                 <option value="auto">Auto</option>
                 <option value="grid">Grid (2×2)</option>
+                <option value="hero">Hero (Net Worth)</option>
+                <option value="budget">Budget Focus</option>
+                <option value="split">Split (Flow | Balance)</option>
                 <option value="list">List</option>
               </select>
             </div>

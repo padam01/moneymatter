@@ -2,6 +2,7 @@ import {
   ACCOUNT_STATUSES,
   TRANSACTION_TYPES,
   WIDGET_SUMMARY_FIELDS,
+  type WidgetBudgetSnapshot,
   type WidgetSummaryCard,
   type WidgetSummaryField,
   type WidgetSummaryResponse,
@@ -10,10 +11,13 @@ import { getReportBaseCurrencyPrecision } from '@common/lib/currency-precision';
 import { toZonedDateString } from '@common/utils/date';
 import { Unauthorized } from '@js/errors';
 import Accounts from '@models/accounts.model';
+import BudgetPlans from '@models/budget-plans.model';
 import TransactionWebhooks from '@models/transaction-webhooks.model';
 import Transactions from '@models/transactions.model';
 import { getBaseCurrency } from '@models/users-currencies.model';
 import { redisClient } from '@root/redis-client';
+import { getPeriodView } from '@services/budget-plans/get-period-view';
+import { listPeriods } from '@services/budget-plans/list-periods';
 import { getPortfolioSummaries } from '@services/investments/portfolios/get-portfolio-summaries.service';
 import { statsTransactions } from '@services/stats/stats-transactions';
 import crypto from 'node:crypto';
@@ -29,6 +33,8 @@ const DEFAULT_FIELDS: WidgetSummaryField[] = [
   'liquidBalance',
   'portfolioValue',
   'netWorth',
+  'budgetRemaining',
+  'budgetUsagePct',
 ];
 
 const FIELD_META: Record<WidgetSummaryField, { label: string; kind: 'currency' | 'percent' | 'count' }> = {
@@ -44,7 +50,20 @@ const FIELD_META: Record<WidgetSummaryField, { label: string; kind: 'currency' |
   netWorth: { label: 'Net worth', kind: 'currency' },
   activeAccountCount: { label: 'Active accounts', kind: 'count' },
   plannedDelta: { label: 'Pending planned', kind: 'currency' },
+  budgetAssigned: { label: 'Budget assigned', kind: 'currency' },
+  budgetSpent: { label: 'Budget spent', kind: 'currency' },
+  budgetRemaining: { label: 'Budget left', kind: 'currency' },
+  budgetUsagePct: { label: 'Budget used', kind: 'percent' },
+  budgetReadyToAssign: { label: 'Ready to assign', kind: 'currency' },
 };
+
+const BUDGET_FIELDS = new Set<WidgetSummaryField>([
+  'budgetAssigned',
+  'budgetSpent',
+  'budgetRemaining',
+  'budgetUsagePct',
+  'budgetReadyToAssign',
+]);
 
 const VALID_FIELD_SET = new Set<string>(WIDGET_SUMMARY_FIELDS);
 
@@ -104,6 +123,62 @@ const resolveSelectedFields = ({
   return DEFAULT_FIELDS;
 };
 
+const loadCurrentBudgetSnapshot = async ({
+  userId,
+  timezone,
+  todayStr,
+  decimals,
+  currency,
+}: {
+  userId: number;
+  timezone: string;
+  todayStr: string;
+  decimals: number;
+  currency: string;
+}): Promise<WidgetBudgetSnapshot | null> => {
+  const plan = await BudgetPlans.findOne({
+    where: { userId },
+    order: [['createdAt', 'ASC']],
+    attributes: ['id', 'name'],
+  });
+  if (!plan) return null;
+
+  const periods = await listPeriods({ userId, planId: plan.id, timezone });
+  if (periods.length === 0) return null;
+
+  const currentPeriod =
+    periods.find((p) => p.startDate <= todayStr && p.endDate >= todayStr) ??
+    periods[periods.length - 1]!;
+
+  const view = await getPeriodView({
+    userId,
+    planId: plan.id,
+    periodId: currentPeriod.id,
+    timezone,
+  });
+
+  const assigned = roundAmount(Number(view.header.totalAssigned) || 0, decimals);
+  const spent = roundAmount(Math.abs(Number(view.header.totalActivity) || 0), decimals);
+  const remaining = roundAmount(Number(view.header.totalAvailable) || 0, decimals);
+  const usagePct = assigned > 0 ? Math.round((spent / assigned) * 1000) / 10 : 0;
+  const readyToAssign = roundAmount(Number(view.pool?.readyToAssign ?? 0) || 0, decimals);
+
+  return {
+    planName: plan.name,
+    periodStart: currentPeriod.startDate,
+    periodEnd: currentPeriod.endDate,
+    assigned,
+    spent,
+    remaining,
+    usagePct,
+    readyToAssign,
+    formattedAssigned: formatValue(assigned, 'currency', currency),
+    formattedSpent: formatValue(spent, 'currency', currency),
+    formattedRemaining: formatValue(remaining, 'currency', currency),
+    formattedReadyToAssign: formatValue(readyToAssign, 'currency', currency),
+  };
+};
+
 export const getWidgetSummaryByToken = async ({
   rawToken,
   fieldsParam,
@@ -132,7 +207,7 @@ export const getWidgetSummaryByToken = async ({
     configuredFields: webhook.summaryFields,
   });
 
-  const cacheKey = `widget_summary:${webhook.id}:${timezone}:${selectedFields.join(',')}`;
+  const cacheKey = `widget_summary:v2:${webhook.id}:${timezone}:${selectedFields.join(',')}`;
   try {
     const cached = await redisClient.get(cacheKey);
     if (cached) {
@@ -146,6 +221,7 @@ export const getWidgetSummaryByToken = async ({
   const needsPortfolio =
     selectedFields.includes('portfolioValue') || selectedFields.includes('netWorth');
   const needsPlanned = selectedFields.includes('plannedDelta');
+  const needsBudget = selectedFields.some((f) => BUDGET_FIELDS.has(f));
   const todayStr = toZonedDateString({ date: new Date(), timezone });
   const monthStartStr = `${todayStr.slice(0, 7)}-01`;
 
@@ -181,6 +257,10 @@ export const getWidgetSummaryByToken = async ({
     ]);
 
   const currency = baseCurrency?.currencyCode ?? 'HUF';
+  const budget = needsBudget
+    ? await loadCurrentBudgetSnapshot({ userId, timezone, todayStr, decimals, currency }).catch(() => null)
+    : null;
+
   let todayIncome = 0;
   let todayExpense = 0;
   let monthIncome = 0;
@@ -239,6 +319,11 @@ export const getWidgetSummaryByToken = async ({
     netWorth: roundAmount(rLiquidBalance + rPortfolioValue, decimals),
     activeAccountCount: activeAccounts.length,
     plannedDelta: roundAmount(plannedDelta, decimals),
+    budgetAssigned: budget?.assigned ?? 0,
+    budgetSpent: budget?.spent ?? 0,
+    budgetRemaining: budget?.remaining ?? 0,
+    budgetUsagePct: budget?.usagePct ?? 0,
+    budgetReadyToAssign: budget?.readyToAssign ?? 0,
   };
 
   const metrics: Partial<Record<WidgetSummaryField, number>> = {};
@@ -262,6 +347,7 @@ export const getWidgetSummaryByToken = async ({
     timezone,
     metrics,
     cards,
+    budget,
     displayText: cards.map((c) => `${c.label}: ${c.formatted}`).join('\n'),
   };
 

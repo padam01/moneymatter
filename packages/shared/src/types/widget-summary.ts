@@ -11,6 +11,11 @@ export const WIDGET_SUMMARY_FIELDS = [
   'netWorth',
   'activeAccountCount',
   'plannedDelta',
+  'budgetAssigned',
+  'budgetSpent',
+  'budgetRemaining',
+  'budgetUsagePct',
+  'budgetReadyToAssign',
 ] as const;
 
 export type WidgetSummaryField = (typeof WIDGET_SUMMARY_FIELDS)[number];
@@ -23,11 +28,27 @@ export interface WidgetSummaryCard {
   kind: 'currency' | 'percent' | 'count';
 }
 
+export interface WidgetBudgetSnapshot {
+  planName: string;
+  periodStart: string;
+  periodEnd: string;
+  assigned: number;
+  spent: number;
+  remaining: number;
+  usagePct: number;
+  readyToAssign: number;
+  formattedAssigned: string;
+  formattedSpent: string;
+  formattedRemaining: string;
+  formattedReadyToAssign: string;
+}
+
 export interface WidgetSummaryResponse {
   currency: string;
   updatedAt: string;
   timezone: string;
   metrics: Partial<Record<WidgetSummaryField, number>>;
   cards: WidgetSummaryCard[];
+  budget: WidgetBudgetSnapshot | null;
   displayText: string;
 }
