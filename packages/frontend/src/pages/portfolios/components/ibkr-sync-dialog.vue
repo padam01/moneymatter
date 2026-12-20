@@ -7,7 +7,6 @@ import {
 } from '@/api/portfolios';
 import ResponsiveDialog from '@/components/common/responsive-dialog.vue';
 import UiButton from '@/components/lib/ui/button/Button.vue';
-import { Input } from '@/components/lib/ui/input';
 import { Label } from '@/components/lib/ui/label';
 import { Switch } from '@/components/lib/ui/switch';
 import { getErrorMessage } from '@/common/utils/error-message';
@@ -157,17 +156,19 @@ const handleDisconnect = async () => {
 
       <div class="grid gap-2">
         <Label for="ibkr-query-id">{{ $t('portfolioDetail.ibkrSync.queryIdLabel') }}</Label>
-        <Input
+        <input
           id="ibkr-query-id"
           v-model="queryId"
+          type="text"
           :placeholder="$t('portfolioDetail.ibkrSync.queryIdPlaceholder')"
           autocomplete="off"
+          class="border-input bg-input-background placeholder:text-muted-foreground focus-visible:ring-ring/25 flex h-9 w-full rounded-md border px-3 py-2 text-sm focus-visible:ring-[3px] focus-visible:outline-hidden"
         />
       </div>
 
       <div class="grid gap-2">
         <Label for="ibkr-flex-token">{{ $t('portfolioDetail.ibkrSync.tokenLabel') }}</Label>
-        <Input
+        <input
           id="ibkr-flex-token"
           v-model="flexToken"
           type="password"
@@ -177,6 +178,7 @@ const handleDisconnect = async () => {
               : $t('portfolioDetail.ibkrSync.tokenPlaceholder')
           "
           autocomplete="off"
+          class="border-input bg-input-background placeholder:text-muted-foreground focus-visible:ring-ring/25 flex h-9 w-full rounded-md border px-3 py-2 text-sm focus-visible:ring-[3px] focus-visible:outline-hidden"
         />
       </div>
 
