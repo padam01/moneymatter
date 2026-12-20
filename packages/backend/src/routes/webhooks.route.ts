@@ -2,6 +2,7 @@ import {
   createTransactionWebhookController,
   deleteTransactionWebhookController,
   handleIngestWebhook,
+  handleSummaryWebhook,
   listTransactionWebhooksController,
   rotateTransactionWebhookTokenController,
   updateTransactionWebhookController,
@@ -39,6 +40,12 @@ router.post('/apple', cloudOnly, billingWebhookRateLimit, handleAppleWebhook);
  * and bank/notification forwarders. Accepts JSON or plain text.
  */
 router.post('/ingest/:token', webhookIngestRateLimit, express.text({ type: 'text/plain', limit: '64kb' }), handleIngestWebhook);
+
+/**
+ * Public token-authenticated read-only JSON summary endpoint for Apple Shortcuts,
+ * Scriptable, Widgy, or any universal widget consumer. Supports ?fields=a,b&tz=Europe/Budapest.
+ */
+router.get('/summary/:token', webhookIngestRateLimit, handleSummaryWebhook);
 
 /** Authenticated CRUD routes to manage transaction ingest webhooks. */
 router.get('/ingest-configs', authenticateSession, listTransactionWebhooksController);

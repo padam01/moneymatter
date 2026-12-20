@@ -40,6 +40,14 @@
     >
       <WebhookIngestSection />
     </SettingsSection>
+
+    <SettingsSection
+      setting-id="work-hours-cost"
+      :title="$t('settings.general.workHours.label')"
+      :description="$t('settings.general.workHours.description')"
+    >
+      <WorkHoursSection />
+    </SettingsSection>
   </SettingsPage>
 </template>
 
@@ -55,4 +63,5 @@ import PaydayRow from './rows/payday-row.vue';
 import TransactionFieldRows from './rows/transaction-field-rows.vue';
 import TransactionRows from './rows/transaction-rows.vue';
 import WebhookIngestSection from './rows/webhook-ingest-section.vue';
+import WorkHoursSection from './rows/work-hours-section.vue';
 </script>

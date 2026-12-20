@@ -341,6 +341,9 @@
       <div :class="['text-amount text-right', amountColorClass]">
         <CurrencyAmount :amount="signedRowAmount" :owner="tx" />
       </div>
+      <div v-if="workHoursLabel" class="text-muted-foreground/80 text-right text-[11px] tabular-nums">
+        ≈ {{ workHoursLabel }}
+      </div>
       <div v-if="formattedPaymentShare" class="text-muted-foreground text-amount text-right text-xs">
         ≈ {{ formattedPaymentShare }}
       </div>
@@ -370,6 +373,7 @@ import type { BulkUnselectableReason } from '@/composable/transaction-selection'
 import { useTransactionPortfolioLink } from '@/composable/data-queries/portfolio-transfers';
 import { useTransactionVentureLink } from '@/composable/data-queries/venture/events';
 import { usePayeeLogos } from '@/composable/use-payee-logos';
+import { useWorkHours } from '@/composable/use-work-hours';
 import {
   getPaymentMainCurrencyCode,
   getPaymentRowAmounts,
@@ -631,5 +635,14 @@ const formattedPaymentShare = computed(() => {
   if (!own || !isAccountScopedPaymentRow({ transaction: transaction.value }) || own.currencyCode === mainCurrencyCode)
     return '';
   return formatUIAmount(own.paymentAmount, { currency: mainCurrencyCode });
+});
+
+const { settings: workHoursSettings, formatWorkHours } = useWorkHours();
+
+const workHoursLabel = computed(() => {
+  if (!workHoursSettings.value.showInTransactionList) return null;
+  if (transaction.value.transactionType !== TRANSACTION_TYPES.expense) return null;
+  if (transaction.value.transferNature !== TRANSACTION_TRANSFER_NATURE.not_transfer) return null;
+  return formatWorkHours(Math.abs(transaction.value.refAmount));
 });
 </script>

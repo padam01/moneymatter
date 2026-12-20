@@ -3,6 +3,7 @@ import { getWrapped } from '@/api/stats';
 import { Button } from '@/components/lib/ui/button';
 import { Card } from '@/components/lib/ui/card';
 import { useFormatCurrency } from '@/composable/formatters';
+import { useWorkHours } from '@/composable/use-work-hours';
 import { cn } from '@/lib/utils';
 import {
   ArrowLeftIcon,
@@ -24,6 +25,7 @@ import { useI18n } from 'vue-i18n';
 
 const { t, locale } = useI18n();
 const { formatBaseCurrency } = useFormatCurrency();
+const { formatWorkHours } = useWorkHours();
 
 const year = ref(new Date().getFullYear());
 const viewMode = ref<'story' | 'grid'>('story');
@@ -200,6 +202,12 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown));
             <div class="mt-1 text-xl font-bold text-rose-500 tabular-nums">
               -{{ formatBaseCurrency(data.totalExpense) }}
             </div>
+            <div
+              v-if="formatWorkHours(data.totalExpense, { ignoreThreshold: true, includeDays: true })"
+              class="text-muted-foreground mt-0.5 text-[11px] tabular-nums"
+            >
+              ≈ {{ formatWorkHours(data.totalExpense, { ignoreThreshold: true, includeDays: true }) }}
+            </div>
           </div>
           <div class="bg-background/60 rounded-xl border p-4 backdrop-blur-sm">
             <div class="text-muted-foreground text-xs">{{ t('analytics.wrapped.savingsRate') }}</div>
@@ -292,7 +300,15 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown));
                 {{ idx + 1 }}. {{ cat.name }}
                 <span class="text-muted-foreground text-xs font-normal">({{ cat.percentage }}%)</span>
               </span>
-              <span class="font-bold tabular-nums">{{ formatBaseCurrency(cat.total) }}</span>
+              <span class="font-bold tabular-nums">
+                {{ formatBaseCurrency(cat.total) }}
+                <span
+                  v-if="formatWorkHours(cat.total, { ignoreThreshold: true })"
+                  class="text-muted-foreground ml-1 text-xs font-normal"
+                >
+                  (≈ {{ formatWorkHours(cat.total, { ignoreThreshold: true }) }})
+                </span>
+              </span>
             </div>
             <div class="bg-muted h-2.5 overflow-hidden rounded-full">
               <div

@@ -8,6 +8,7 @@ import {
   rotateTransactionWebhookToken,
   updateTransactionWebhook,
 } from '@services/webhooks/ingest-notification.service';
+import { getWidgetSummaryByToken } from '@services/webhooks/widget-summary.service';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
 
@@ -25,6 +26,8 @@ export const createTransactionWebhookController = createController(
       name: z.string().trim().min(1).max(120).optional(),
       defaultAccountId: z.string().uuid().nullable().optional(),
       saveAsPlannedOnSynced: z.boolean().optional(),
+      allowSummaryRead: z.boolean().optional(),
+      summaryFields: z.array(z.string().trim().min(1).max(64)).max(20).nullable().optional(),
     }),
   }),
   async ({ user, body }) => ({
@@ -40,6 +43,8 @@ export const updateTransactionWebhookController = createController(
       defaultAccountId: z.string().uuid().nullable().optional(),
       isEnabled: z.boolean().optional(),
       saveAsPlannedOnSynced: z.boolean().optional(),
+      allowSummaryRead: z.boolean().optional(),
+      summaryFields: z.array(z.string().trim().min(1).max(64)).max(20).nullable().optional(),
     }),
   }),
   async ({ user, params, body }) => ({
@@ -71,6 +76,23 @@ export const handleIngestWebhook = async (req: Request, res: Response) => {
       rawBody: req.body,
     });
     return res.status(result.status === 'created' ? 201 : 200).json(result);
+  } catch (error) {
+    return errorHandler(res, error as Error);
+  }
+};
+
+/** Public token-authenticated read-only summary endpoint for iOS Shortcuts / Scriptable / Widgy widgets. */
+export const handleSummaryWebhook = async (req: Request, res: Response) => {
+  try {
+    const rawToken = typeof req.params.token === 'string' ? req.params.token : '';
+    const fieldsParam = typeof req.query.fields === 'string' ? req.query.fields : undefined;
+    const timezoneParam = typeof req.query.tz === 'string' ? req.query.tz : undefined;
+    const summary = await getWidgetSummaryByToken({
+      rawToken,
+      fieldsParam,
+      timezoneParam,
+    });
+    return res.status(200).json(summary);
   } catch (error) {
     return errorHandler(res, error as Error);
   }

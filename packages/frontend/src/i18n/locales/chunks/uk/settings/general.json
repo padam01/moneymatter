@@ -143,7 +143,42 @@
         "guideStep4": "Оберіть метод POST, вставте URL вебхука та передайте поля JSON нижче.",
         "iosNote": "Примітка: iOS автоматично запускає транзакції Apple Pay у Командах. iOS не дозволяє читати сповіщення сторонніх додатків, але пересилачі тексту (напр. Android/Tasker або скрипти) можуть надсилати {\"text\": \"...\"} на ту саму URL-адресу.",
         "applePayJson": "JSON ярлика Apple Pay",
-        "rawNotificationJson": "JSON тексту сповіщення"
+        "rawNotificationJson": "JSON тексту сповіщення",
+        "summaryUrlLabel": "Універсальний URL зведення / віджета",
+        "summarySectionTitle": "Універсальний API зведення / віджета (тільки читання)",
+        "allowSummaryRead": "Увімкнути URL зведення",
+        "summaryFields": {
+          "todayExpense": "Витрати сьогодні",
+          "todayIncome": "Дохід сьогодні",
+          "todayNet": "Нетто сьогодні",
+          "monthIncome": "Дохід за місяць",
+          "monthExpense": "Витрати за місяць",
+          "monthNet": "Нетто за місяць",
+          "savingsRate": "Норма заощаджень",
+          "liquidBalance": "Ліквідний баланс",
+          "portfolioValue": "Вартість портфеля",
+          "netWorth": "Чистий капітал",
+          "activeAccountCount": "Активні рахунки",
+          "plannedDelta": "Очікувані заплановані"
+        }
+      },
+      "workHours": {
+        "label": "Вартість у робочих годинах",
+        "description": "Показує, скільки робочих годин коштувала витрата, на основі вашої чистої погодинної ставки.",
+        "enableLabel": "Показувати витрати в робочих годинах",
+        "enableDescription": "Лише відображення (збережені суми не змінюються). Зберігається в цьому браузері.",
+        "modeLabel": "Розрахунок ставки",
+        "modes": {
+          "hourly": "Фіксована ставка за годину",
+          "monthly": "Місячний дохід ÷ години"
+        },
+        "hourlyRateLabel": "Чиста ставка за годину (базова валюта)",
+        "monthlyIncomeLabel": "Чистий дохід за місяць (базова валюта)",
+        "monthlyHoursLabel": "Робочих годин на місяць",
+        "hoursPerWorkdayLabel": "Годин у робочому дні",
+        "minThresholdLabel": "Показувати лише понад суму",
+        "showInTransactionList": "Показувати позначку у списку транзакцій",
+        "effectiveRate": "Ефективна ставка"
       },
       "showUpcomingTransactions": {
         "label": "Показувати найближчі транзакції",

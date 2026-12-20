@@ -39,6 +39,8 @@ const serializeWebhook = (row: TransactionWebhooks): TransactionWebhookInfo => (
   defaultAccountId: row.defaultAccountId ?? null,
   isEnabled: row.isEnabled,
   saveAsPlannedOnSynced: row.saveAsPlannedOnSynced,
+  allowSummaryRead: row.allowSummaryRead,
+  summaryFields: row.summaryFields ?? null,
   lastTriggeredAt: row.lastTriggeredAt ? row.lastTriggeredAt.toISOString() : null,
   lastStatus: row.lastStatus ?? null,
   lastPayloadSummary: row.lastPayloadSummary ?? null,
@@ -47,6 +49,7 @@ const serializeWebhook = (row: TransactionWebhooks): TransactionWebhookInfo => (
 });
 
 const buildIngestPath = (rawToken: string): string => `/api/v1/webhooks/ingest/${rawToken}`;
+const buildSummaryPath = (rawToken: string): string => `/api/v1/webhooks/summary/${rawToken}`;
 
 export const listTransactionWebhooks = async ({
   userId,
@@ -81,12 +84,15 @@ export const createTransactionWebhook = async ({
     defaultAccountId: payload.defaultAccountId ?? null,
     isEnabled: true,
     saveAsPlannedOnSynced: payload.saveAsPlannedOnSynced ?? true,
+    allowSummaryRead: payload.allowSummaryRead ?? true,
+    summaryFields: payload.summaryFields ?? null,
   });
 
   return {
     webhook: serializeWebhook(created),
     token: rawToken,
     ingestPath: buildIngestPath(rawToken),
+    summaryPath: buildSummaryPath(rawToken),
   };
 };
 
@@ -111,6 +117,8 @@ export const updateTransactionWebhook = async ({
   if (payload.defaultAccountId !== undefined) webhook.defaultAccountId = payload.defaultAccountId as RecordId | null;
   if (payload.isEnabled !== undefined) webhook.isEnabled = payload.isEnabled;
   if (payload.saveAsPlannedOnSynced !== undefined) webhook.saveAsPlannedOnSynced = payload.saveAsPlannedOnSynced;
+  if (payload.allowSummaryRead !== undefined) webhook.allowSummaryRead = payload.allowSummaryRead;
+  if (payload.summaryFields !== undefined) webhook.summaryFields = payload.summaryFields;
 
   await webhook.save();
   return serializeWebhook(webhook);
@@ -135,6 +143,7 @@ export const rotateTransactionWebhookToken = async ({
     webhook: serializeWebhook(webhook),
     token: rawToken,
     ingestPath: buildIngestPath(rawToken),
+    summaryPath: buildSummaryPath(rawToken),
   };
 };
 

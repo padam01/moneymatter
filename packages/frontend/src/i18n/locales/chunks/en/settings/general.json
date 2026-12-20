@@ -143,7 +143,42 @@
         "guideStep4": "Set Method to POST, paste the webhook URL, and pass the JSON fields below.",
         "iosNote": "Note: iOS automatically triggers Apple Pay transactions in Shortcuts. iOS does not allow reading arbitrary notifications from other apps, but raw text forwarding (e.g. Android/Tasker or scripts) can send {\"text\": \"...\"} to the same URL.",
         "applePayJson": "Apple Pay Shortcut JSON",
-        "rawNotificationJson": "Notification text JSON"
+        "rawNotificationJson": "Notification text JSON",
+        "summaryUrlLabel": "Universal Summary / Widget URL",
+        "summarySectionTitle": "Universal Summary / Widget API (read-only)",
+        "allowSummaryRead": "Enable Summary URL",
+        "summaryFields": {
+          "todayExpense": "Today spent",
+          "todayIncome": "Today income",
+          "todayNet": "Today net",
+          "monthIncome": "Month income",
+          "monthExpense": "Month spent",
+          "monthNet": "Month net",
+          "savingsRate": "Savings rate",
+          "liquidBalance": "Liquid balance",
+          "portfolioValue": "Portfolio value",
+          "netWorth": "Net worth",
+          "activeAccountCount": "Active accounts",
+          "plannedDelta": "Pending planned"
+        }
+      },
+      "workHours": {
+        "label": "Work-Hours Cost View",
+        "description": "See how many hours of work an expense cost, based on your net hourly rate.",
+        "enableLabel": "Show expenses in work hours",
+        "enableDescription": "Display-only conversion (never changes stored amounts). Saved in this browser.",
+        "modeLabel": "Rate calculation",
+        "modes": {
+          "hourly": "Fixed hourly rate",
+          "monthly": "Monthly net ÷ hours"
+        },
+        "hourlyRateLabel": "Net hourly rate (base currency)",
+        "monthlyIncomeLabel": "Monthly net income (base currency)",
+        "monthlyHoursLabel": "Hours worked per month",
+        "hoursPerWorkdayLabel": "Hours per workday",
+        "minThresholdLabel": "Only show above amount",
+        "showInTransactionList": "Show badge in transactions list",
+        "effectiveRate": "Effective rate"
       },
       "showUpcomingTransactions": {
         "label": "Show upcoming transactions",

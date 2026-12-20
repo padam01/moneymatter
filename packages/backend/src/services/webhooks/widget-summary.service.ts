@@ -1,0 +1,275 @@
+import {
+  ACCOUNT_STATUSES,
+  TRANSACTION_TYPES,
+  WIDGET_SUMMARY_FIELDS,
+  type WidgetSummaryCard,
+  type WidgetSummaryField,
+  type WidgetSummaryResponse,
+} from '@bt/shared/types';
+import { getReportBaseCurrencyPrecision } from '@common/lib/currency-precision';
+import { toZonedDateString } from '@common/utils/date';
+import { Unauthorized } from '@js/errors';
+import Accounts from '@models/accounts.model';
+import TransactionWebhooks from '@models/transaction-webhooks.model';
+import Transactions from '@models/transactions.model';
+import { getBaseCurrency } from '@models/users-currencies.model';
+import { redisClient } from '@root/redis-client';
+import { getPortfolioSummaries } from '@services/investments/portfolios/get-portfolio-summaries.service';
+import { statsTransactions } from '@services/stats/stats-transactions';
+import crypto from 'node:crypto';
+import { Op } from 'sequelize';
+
+const CACHE_TTL_SECONDS = 60;
+
+const DEFAULT_FIELDS: WidgetSummaryField[] = [
+  'todayExpense',
+  'monthIncome',
+  'monthExpense',
+  'monthNet',
+  'liquidBalance',
+  'portfolioValue',
+  'netWorth',
+];
+
+const FIELD_META: Record<WidgetSummaryField, { label: string; kind: 'currency' | 'percent' | 'count' }> = {
+  todayExpense: { label: 'Today spent', kind: 'currency' },
+  todayIncome: { label: 'Today income', kind: 'currency' },
+  todayNet: { label: 'Today net', kind: 'currency' },
+  monthIncome: { label: 'Month income', kind: 'currency' },
+  monthExpense: { label: 'Month spent', kind: 'currency' },
+  monthNet: { label: 'Month net', kind: 'currency' },
+  savingsRate: { label: 'Savings rate', kind: 'percent' },
+  liquidBalance: { label: 'Liquid balance', kind: 'currency' },
+  portfolioValue: { label: 'Portfolio value', kind: 'currency' },
+  netWorth: { label: 'Net worth', kind: 'currency' },
+  activeAccountCount: { label: 'Active accounts', kind: 'count' },
+  plannedDelta: { label: 'Pending planned', kind: 'currency' },
+};
+
+const VALID_FIELD_SET = new Set<string>(WIDGET_SUMMARY_FIELDS);
+
+const hashToken = (token: string): string => crypto.createHash('sha256').update(token).digest('hex');
+
+const safeTokenEqual = (hashA: string, hashB: string): boolean => {
+  const bufA = Buffer.from(hashA, 'hex');
+  const bufB = Buffer.from(hashB, 'hex');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+};
+
+const roundAmount = (value: number, decimals: number): number => {
+  const factor = 10 ** decimals;
+  return Math.round(value * factor) / factor;
+};
+
+const formatValue = (value: number, kind: 'currency' | 'percent' | 'count', currency: string): string => {
+  if (kind === 'percent') return `${value.toFixed(1)}%`;
+  if (kind === 'count') return `${Math.round(value)}`;
+  const decimals = currency === 'HUF' || currency === 'JPY' ? 0 : 2;
+  const num = new Intl.NumberFormat('hu-HU', {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
+  }).format(value);
+  return `${num} ${currency}`;
+};
+
+const sanitizeTimezone = (tz?: string): string => {
+  if (!tz) return 'Europe/Budapest';
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: tz });
+    return tz;
+  } catch {
+    return 'UTC';
+  }
+};
+
+const resolveSelectedFields = ({
+  queryFields,
+  configuredFields,
+}: {
+  queryFields?: string;
+  configuredFields?: string[] | null;
+}): WidgetSummaryField[] => {
+  if (queryFields?.trim()) {
+    const parsed = queryFields
+      .split(',')
+      .map((s) => s.trim())
+      .filter((s): s is WidgetSummaryField => VALID_FIELD_SET.has(s));
+    if (parsed.length > 0) return parsed;
+  }
+  if (Array.isArray(configuredFields) && configuredFields.length > 0) {
+    const parsed = configuredFields.filter((s): s is WidgetSummaryField => VALID_FIELD_SET.has(s));
+    if (parsed.length > 0) return parsed;
+  }
+  return DEFAULT_FIELDS;
+};
+
+export const getWidgetSummaryByToken = async ({
+  rawToken,
+  fieldsParam,
+  timezoneParam,
+}: {
+  rawToken: string;
+  fieldsParam?: string;
+  timezoneParam?: string;
+}): Promise<WidgetSummaryResponse> => {
+  if (!rawToken || rawToken.length < 16) {
+    throw new Unauthorized({ message: 'Invalid summary token' });
+  }
+
+  const incomingHash = hashToken(rawToken);
+  const webhook = await TransactionWebhooks.findOne({ where: { tokenHash: incomingHash } });
+  if (!webhook || !safeTokenEqual(webhook.tokenHash, incomingHash)) {
+    throw new Unauthorized({ message: 'Invalid summary token' });
+  }
+  if (!webhook.isEnabled || !webhook.allowSummaryRead) {
+    throw new Unauthorized({ message: 'Summary API is disabled for this token' });
+  }
+
+  const timezone = sanitizeTimezone(timezoneParam);
+  const selectedFields = resolveSelectedFields({
+    queryFields: fieldsParam,
+    configuredFields: webhook.summaryFields,
+  });
+
+  const cacheKey = `widget_summary:${webhook.id}:${timezone}:${selectedFields.join(',')}`;
+  try {
+    const cached = await redisClient.get(cacheKey);
+    if (cached) {
+      return JSON.parse(cached) as WidgetSummaryResponse;
+    }
+  } catch {
+    // Cache failure must not break the summary endpoint.
+  }
+
+  const userId = webhook.userId;
+  const needsPortfolio =
+    selectedFields.includes('portfolioValue') || selectedFields.includes('netWorth');
+  const needsPlanned = selectedFields.includes('plannedDelta');
+  const todayStr = toZonedDateString({ date: new Date(), timezone });
+  const monthStartStr = `${todayStr.slice(0, 7)}-01`;
+
+  const [{ decimals }, baseCurrency, activeAccounts, monthStats, portfolioSummaries, plannedRows] =
+    await Promise.all([
+      getReportBaseCurrencyPrecision({ userId }),
+      getBaseCurrency({ userId }),
+      Accounts.findAll({
+        where: { userId, status: ACCOUNT_STATUSES.active },
+        attributes: ['refCurrentBalance', 'excludeFromStats'],
+      }),
+      statsTransactions({
+        access: { accessibleTo: userId },
+        planned: 'exclude',
+        refunds: 'ignore',
+        loanPrincipal: 'gross',
+        transfers: 'exclude',
+        window: { from: monthStartStr, to: todayStr, timezone },
+        where: {
+          transactionType: {
+            [Op.in]: [TRANSACTION_TYPES.income, TRANSACTION_TYPES.expense],
+          },
+        },
+        attributes: ['time', 'refAmount', 'transactionType'],
+      }),
+      needsPortfolio ? getPortfolioSummaries({ userId }).catch(() => []) : Promise.resolve([]),
+      needsPlanned
+        ? Transactions.findAll({
+            where: { userId, isPlanned: true },
+            attributes: ['refAmount', 'transactionType'],
+          })
+        : Promise.resolve([]),
+    ]);
+
+  const currency = baseCurrency?.currencyCode ?? 'HUF';
+  let todayIncome = 0;
+  let todayExpense = 0;
+  let monthIncome = 0;
+  let monthExpense = 0;
+
+  for (const row of monthStats.rows) {
+    const val = Math.abs(row.refAmount.toNumber());
+    const dateKey = toZonedDateString({ date: new Date(row.time), timezone });
+    const isIncome = row.transactionType === TRANSACTION_TYPES.income;
+    if (isIncome) {
+      monthIncome += val;
+      if (dateKey === todayStr) todayIncome += val;
+    } else {
+      monthExpense += val;
+      if (dateKey === todayStr) todayExpense += val;
+    }
+  }
+
+  let liquidBalance = 0;
+  for (const acc of activeAccounts) {
+    if (!acc.excludeFromStats) {
+      liquidBalance += acc.refCurrentBalance.toNumber();
+    }
+  }
+
+  let portfolioValue = 0;
+  for (const summary of portfolioSummaries) {
+    const parsed = Number(summary.totalPortfolioValueInBaseCurrency);
+    if (Number.isFinite(parsed)) portfolioValue += parsed;
+  }
+
+  let plannedDelta = 0;
+  for (const row of plannedRows) {
+    const val = Math.abs(row.refAmount.toNumber());
+    plannedDelta += row.transactionType === TRANSACTION_TYPES.income ? val : -val;
+  }
+
+  const rTodayIncome = roundAmount(todayIncome, decimals);
+  const rTodayExpense = roundAmount(todayExpense, decimals);
+  const rMonthIncome = roundAmount(monthIncome, decimals);
+  const rMonthExpense = roundAmount(monthExpense, decimals);
+  const rMonthNet = roundAmount(rMonthIncome - rMonthExpense, decimals);
+  const rLiquidBalance = roundAmount(liquidBalance, decimals);
+  const rPortfolioValue = roundAmount(portfolioValue, decimals);
+
+  const allMetrics: Record<WidgetSummaryField, number> = {
+    todayExpense: rTodayExpense,
+    todayIncome: rTodayIncome,
+    todayNet: roundAmount(rTodayIncome - rTodayExpense, decimals),
+    monthIncome: rMonthIncome,
+    monthExpense: rMonthExpense,
+    monthNet: rMonthNet,
+    savingsRate: rMonthIncome > 0 ? Math.round((rMonthNet / rMonthIncome) * 1000) / 10 : 0,
+    liquidBalance: rLiquidBalance,
+    portfolioValue: rPortfolioValue,
+    netWorth: roundAmount(rLiquidBalance + rPortfolioValue, decimals),
+    activeAccountCount: activeAccounts.length,
+    plannedDelta: roundAmount(plannedDelta, decimals),
+  };
+
+  const metrics: Partial<Record<WidgetSummaryField, number>> = {};
+  const cards: WidgetSummaryCard[] = [];
+  for (const field of selectedFields) {
+    const meta = FIELD_META[field];
+    const value = allMetrics[field];
+    metrics[field] = value;
+    cards.push({
+      key: field,
+      label: meta.label,
+      value,
+      formatted: formatValue(value, meta.kind, currency),
+      kind: meta.kind,
+    });
+  }
+
+  const response: WidgetSummaryResponse = {
+    currency,
+    updatedAt: new Date().toISOString(),
+    timezone,
+    metrics,
+    cards,
+    displayText: cards.map((c) => `${c.label}: ${c.formatted}`).join('\n'),
+  };
+
+  try {
+    await redisClient.set(cacheKey, JSON.stringify(response), 'EX', CACHE_TTL_SECONDS);
+  } catch {
+    // Ignore Redis cache write errors.
+  }
+
+  return response;
+};

@@ -39,6 +39,12 @@ export default class TransactionWebhooks extends Model {
   @Column({ type: DataType.BOOLEAN, allowNull: false, defaultValue: true })
   saveAsPlannedOnSynced!: boolean;
 
+  @Column({ type: DataType.BOOLEAN, allowNull: false, defaultValue: true })
+  allowSummaryRead!: boolean;
+
+  @Column({ type: DataType.JSONB, allowNull: true })
+  summaryFields!: string[] | null;
+
   @Column({ type: DataType.DATE, allowNull: true })
   lastTriggeredAt!: Date | null;
 

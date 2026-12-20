@@ -136,6 +136,8 @@ export interface TransactionWebhookInfo {
   defaultAccountId: string | null;
   isEnabled: boolean;
   saveAsPlannedOnSynced: boolean;
+  allowSummaryRead: boolean;
+  summaryFields: string[] | null;
   lastTriggeredAt: string | null;
   lastStatus: string | null;
   lastPayloadSummary: string | null;
@@ -149,12 +151,16 @@ export interface CreateTransactionWebhookResponse {
   token: string;
   /** Relative ingest endpoint path (/api/v1/webhooks/ingest/<token>). */
   ingestPath: string;
+  /** Relative read-only widget summary path (/api/v1/webhooks/summary/<token>). */
+  summaryPath: string;
 }
 
 export interface CreateTransactionWebhookPayload {
   name?: string;
   defaultAccountId?: string | null;
   saveAsPlannedOnSynced?: boolean;
+  allowSummaryRead?: boolean;
+  summaryFields?: string[] | null;
 }
 
 export interface UpdateTransactionWebhookPayload {
@@ -162,6 +168,8 @@ export interface UpdateTransactionWebhookPayload {
   defaultAccountId?: string | null;
   isEnabled?: boolean;
   saveAsPlannedOnSynced?: boolean;
+  allowSummaryRead?: boolean;
+  summaryFields?: string[] | null;
 }
 
 export interface WebhookIngestResult {

@@ -9,6 +9,7 @@ import { Button } from '@/components/lib/ui/button';
 import { Card } from '@/components/lib/ui/card';
 import { Switch } from '@/components/lib/ui/switch';
 import { useFormatCurrency } from '@/composable/formatters';
+import { useWorkHours } from '@/composable/use-work-hours';
 import { cn } from '@/lib/utils';
 import type { DailyCalendarDay } from '@bt/shared/types';
 import { ArrowLeftIcon, ArrowRightIcon, Loader2Icon } from '@lucide/vue';
@@ -20,6 +21,7 @@ type DisplayMode = 'net' | 'expense' | 'income';
 
 const { t, locale } = useI18n();
 const { formatBaseCurrency } = useFormatCurrency();
+const { formatWorkHours } = useWorkHours();
 
 const now = new Date();
 const currentYear = ref(now.getFullYear());
@@ -332,6 +334,12 @@ const dayTitle = (dateStr: string): string => {
           <div class="text-sm font-semibold text-rose-500 tabular-nums">
             -{{ formatBaseCurrency(data.totalExpense) }}
           </div>
+          <div
+            v-if="formatWorkHours(data.totalExpense, { ignoreThreshold: true, includeDays: true })"
+            class="text-muted-foreground text-[11px] tabular-nums"
+          >
+            ≈ {{ formatWorkHours(data.totalExpense, { ignoreThreshold: true, includeDays: true }) }}
+          </div>
         </div>
         <div>
           <div class="text-muted-foreground text-[11px] uppercase tracking-wider">
@@ -521,15 +529,23 @@ const dayTitle = (dateStr: string): string => {
               </span>
             </div>
           </div>
-          <div
-            :class="
-              cn(
-                'shrink-0 text-sm font-semibold tabular-nums',
-                tx.transactionType === 'income' ? 'text-emerald-500' : 'text-rose-500',
-              )
-            "
-          >
-            {{ tx.transactionType === 'income' ? '+' : '-' }}{{ formatBaseCurrency(Math.abs(Number(tx.refAmount))) }}
+          <div class="shrink-0 text-right">
+            <div
+              :class="
+                cn(
+                  'text-sm font-semibold tabular-nums',
+                  tx.transactionType === 'income' ? 'text-emerald-500' : 'text-rose-500',
+                )
+              "
+            >
+              {{ tx.transactionType === 'income' ? '+' : '-' }}{{ formatBaseCurrency(Math.abs(Number(tx.refAmount))) }}
+            </div>
+            <div
+              v-if="tx.transactionType === 'expense' && formatWorkHours(Math.abs(Number(tx.refAmount)))"
+              class="text-muted-foreground text-[11px] tabular-nums"
+            >
+              ≈ {{ formatWorkHours(Math.abs(Number(tx.refAmount))) }}
+            </div>
           </div>
         </div>
       </div>

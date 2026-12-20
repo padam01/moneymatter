@@ -12,15 +12,8 @@ import { Button } from '@/components/lib/ui/button';
 import { Switch } from '@/components/lib/ui/switch';
 import { useNotificationCenter } from '@/components/notification-center';
 import { getApiErrorMessage } from '@/js/errors';
-import type { TransactionWebhookInfo } from '@bt/shared/types';
-import {
-  CheckIcon,
-  CopyIcon,
-  PlusIcon,
-  RefreshCwIcon,
-  SmartphoneIcon,
-  Trash2Icon,
-} from '@lucide/vue';
+import { WIDGET_SUMMARY_FIELDS, type TransactionWebhookInfo } from '@bt/shared/types';
+import { CheckIcon, CopyIcon, PlusIcon, RefreshCwIcon, SmartphoneIcon, Trash2Icon } from '@lucide/vue';
 import { useQuery, useQueryClient } from '@tanstack/vue-query';
 import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
@@ -29,11 +22,22 @@ const { t } = useI18n();
 const queryClient = useQueryClient();
 const { addSuccessNotification, addErrorNotification } = useNotificationCenter();
 
+const DEFAULT_SUMMARY_FIELDS = [
+  'todayExpense',
+  'monthIncome',
+  'monthExpense',
+  'monthNet',
+  'liquidBalance',
+  'portfolioValue',
+  'netWorth',
+];
+
 const newName = ref('Apple Pay / iOS Shortcut');
 const newDefaultAccountId = ref('');
 const newSaveAsPlannedOnSynced = ref(true);
 const isCreating = ref(false);
 const revealedUrl = ref<string | null>(null);
+const revealedSummaryUrl = ref<string | null>(null);
 const revealedName = ref<string | null>(null);
 const copiedKey = ref<string | null>(null);
 
@@ -56,21 +60,37 @@ const samplePayload = JSON.stringify(
   {
     merchant: 'Lidl',
     amount: '4 890 Ft',
-    currency: 'HUF',
     card: 'Visa',
+    name: 'Lidl',
     isApplePay: true,
   },
   null,
   2,
 );
 
-const sampleRawPayload = JSON.stringify(
-  {
-    text: 'Kártyás vásárlás: 3 490 Ft helyszín: Rossmann',
-  },
-  null,
-  2,
-);
+const sampleScriptable = `const URL = "PASTE_YOUR_SUMMARY_URL_HERE";
+const data = await new Request(URL).loadJSON();
+const w = new ListWidget();
+w.backgroundColor = new Color("#111318");
+const title = w.addText("MoneyMatter");
+title.font = Font.boldSystemFont(12);
+title.textColor = new Color("#a78bfa");
+w.addSpacer(4);
+for (const card of (data.cards || []).slice(0, 4)) {
+  const row = w.addText(card.label + ": " + card.formatted);
+  row.font = Font.systemFont(11);
+  row.textColor = Color.white();
+}
+Script.setWidget(w);
+Script.complete();`;
+
+const errorText = (err: unknown): string =>
+  getApiErrorMessage({
+    e: err,
+    t,
+    conflictKey: 'settings.general.webhookIngest.actionFailed',
+    fallbackKey: 'settings.general.webhookIngest.actionFailed',
+  });
 
 const copyText = async (value: string, key: string) => {
   try {
@@ -85,14 +105,6 @@ const copyText = async (value: string, key: string) => {
   }
 };
 
-const errorText = (err: unknown): string =>
-  getApiErrorMessage({
-    e: err,
-    t,
-    conflictKey: 'settings.general.webhookIngest.actionFailed',
-    fallbackKey: 'settings.general.webhookIngest.actionFailed',
-  });
-
 const handleCreate = async () => {
   isCreating.value = true;
   try {
@@ -100,8 +112,11 @@ const handleCreate = async () => {
       name: newName.value.trim() || 'Apple Pay / iOS Shortcut',
       defaultAccountId: newDefaultAccountId.value || null,
       saveAsPlannedOnSynced: newSaveAsPlannedOnSynced.value,
+      allowSummaryRead: true,
+      summaryFields: [...DEFAULT_SUMMARY_FIELDS],
     });
     revealedUrl.value = `${origin.value}${result.ingestPath}`;
+    revealedSummaryUrl.value = `${origin.value}${result.summaryPath}`;
     revealedName.value = result.webhook.name;
     await queryClient.invalidateQueries({ queryKey: ['transaction-webhooks'] });
     addSuccessNotification(t('settings.general.webhookIngest.created'));
@@ -130,6 +145,37 @@ const handleTogglePlanned = async (webhook: TransactionWebhookInfo, value: boole
   }
 };
 
+const handleToggleSummaryRead = async (webhook: TransactionWebhookInfo, value: boolean) => {
+  try {
+    await updateTransactionWebhook({ id: webhook.id, payload: { allowSummaryRead: value } });
+    await queryClient.invalidateQueries({ queryKey: ['transaction-webhooks'] });
+  } catch (err) {
+    addErrorNotification(errorText(err));
+  }
+};
+
+const activeSummaryFields = (webhook: TransactionWebhookInfo): string[] =>
+  webhook.summaryFields && webhook.summaryFields.length > 0 ? webhook.summaryFields : DEFAULT_SUMMARY_FIELDS;
+
+const handleToggleSummaryField = async (webhook: TransactionWebhookInfo, field: string) => {
+  const current = new Set(activeSummaryFields(webhook));
+  if (current.has(field)) {
+    if (current.size <= 1) return;
+    current.delete(field);
+  } else {
+    current.add(field);
+  }
+  try {
+    await updateTransactionWebhook({
+      id: webhook.id,
+      payload: { summaryFields: [...current] },
+    });
+    await queryClient.invalidateQueries({ queryKey: ['transaction-webhooks'] });
+  } catch (err) {
+    addErrorNotification(errorText(err));
+  }
+};
+
 const handleAccountChange = async (webhook: TransactionWebhookInfo, event: Event) => {
   const target = event.target as HTMLSelectElement;
   try {
@@ -148,6 +194,7 @@ const handleRotate = async (webhook: TransactionWebhookInfo) => {
   try {
     const result = await rotateTransactionWebhookToken({ id: webhook.id });
     revealedUrl.value = `${origin.value}${result.ingestPath}`;
+    revealedSummaryUrl.value = `${origin.value}${result.summaryPath}`;
     revealedName.value = result.webhook.name;
     await queryClient.invalidateQueries({ queryKey: ['transaction-webhooks'] });
     addSuccessNotification(t('settings.general.webhookIngest.rotated'));
@@ -174,10 +221,10 @@ const formatTimestamp = (iso: string | null): string => {
 
 <template>
   <div class="space-y-4 p-4">
-    <!-- Newly created / rotated secret URL banner -->
+    <!-- Newly created / rotated secret URLs banner -->
     <div
       v-if="revealedUrl"
-      class="space-y-2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 p-3 text-sm"
+      class="space-y-3 rounded-lg border border-emerald-500/40 bg-emerald-500/10 p-3 text-sm"
     >
       <div class="font-semibold text-emerald-500">
         {{ t('settings.general.webhookIngest.secretBannerTitle', { name: revealedName ?? '' }) }}
@@ -185,15 +232,33 @@ const formatTimestamp = (iso: string | null): string => {
       <p class="text-muted-foreground text-xs">
         {{ t('settings.general.webhookIngest.secretBannerHint') }}
       </p>
-      <div class="flex flex-wrap items-center gap-2">
-        <code class="bg-background/80 flex-1 overflow-x-auto rounded border px-2.5 py-1.5 text-xs break-all">
-          {{ revealedUrl }}
-        </code>
-        <Button size="sm" variant="outline" @click="copyText(revealedUrl, 'secret-url')">
-          <CheckIcon v-if="copiedKey === 'secret-url'" class="mr-1 size-3.5 text-emerald-500" />
-          <CopyIcon v-else class="mr-1 size-3.5" />
-          {{ t('settings.general.webhookIngest.copy') }}
-        </Button>
+
+      <div class="space-y-1">
+        <div class="text-xs font-medium">POST — Apple Pay / Ingest URL</div>
+        <div class="flex flex-wrap items-center gap-2">
+          <code class="bg-background/80 flex-1 overflow-x-auto rounded border px-2.5 py-1.5 text-xs break-all">
+            {{ revealedUrl }}
+          </code>
+          <Button size="sm" variant="outline" @click="copyText(revealedUrl, 'secret-url')">
+            <CheckIcon v-if="copiedKey === 'secret-url'" class="mr-1 size-3.5 text-emerald-500" />
+            <CopyIcon v-else class="mr-1 size-3.5" />
+            {{ t('settings.general.webhookIngest.copy') }}
+          </Button>
+        </div>
+      </div>
+
+      <div v-if="revealedSummaryUrl" class="space-y-1">
+        <div class="text-xs font-medium">GET — {{ t('settings.general.webhookIngest.summaryUrlLabel') }}</div>
+        <div class="flex flex-wrap items-center gap-2">
+          <code class="bg-background/80 flex-1 overflow-x-auto rounded border px-2.5 py-1.5 text-xs break-all">
+            {{ revealedSummaryUrl }}
+          </code>
+          <Button size="sm" variant="outline" @click="copyText(revealedSummaryUrl, 'summary-url')">
+            <CheckIcon v-if="copiedKey === 'summary-url'" class="mr-1 size-3.5 text-emerald-500" />
+            <CopyIcon v-else class="mr-1 size-3.5" />
+            {{ t('settings.general.webhookIngest.copy') }}
+          </Button>
+        </div>
       </div>
     </div>
 
@@ -203,11 +268,7 @@ const formatTimestamp = (iso: string | null): string => {
     </div>
 
     <div v-else-if="webhooks.length > 0" class="space-y-3">
-      <div
-        v-for="wh in webhooks"
-        :key="wh.id"
-        class="border-border/70 space-y-3 rounded-lg border p-3"
-      >
+      <div v-for="wh in webhooks" :key="wh.id" class="border-border/70 space-y-3 rounded-lg border p-3">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="min-w-0">
             <div class="flex items-center gap-2">
@@ -219,7 +280,7 @@ const formatTimestamp = (iso: string | null): string => {
             </div>
             <div class="text-muted-foreground mt-1 text-xs">
               {{ t('settings.general.webhookIngest.lastTriggered') }}: {{ formatTimestamp(wh.lastTriggeredAt) }}
-              <span v-if="wh.lastStatus" class="ml-1 rounded bg-muted px-1.5 py-0.5 font-mono text-[10px]">
+              <span v-if="wh.lastStatus" class="bg-muted ml-1 rounded px-1.5 py-0.5 font-mono text-[10px]">
                 {{ wh.lastStatus }}
               </span>
             </div>
@@ -273,6 +334,37 @@ const formatTimestamp = (iso: string | null): string => {
             <span>{{ t('settings.general.webhookIngest.saveAsPlannedOnSynced') }}</span>
           </label>
         </div>
+
+        <!-- Universal Summary / Widget API settings -->
+        <div class="border-border/50 space-y-2 border-t pt-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="text-xs font-medium">{{ t('settings.general.webhookIngest.summarySectionTitle') }}</div>
+            <label class="text-muted-foreground flex cursor-pointer items-center gap-2 text-xs">
+              <Switch
+                :model-value="wh.allowSummaryRead"
+                @update:model-value="(val) => handleToggleSummaryRead(wh, val)"
+              />
+              <span>{{ t('settings.general.webhookIngest.allowSummaryRead') }}</span>
+            </label>
+          </div>
+
+          <div v-if="wh.allowSummaryRead" class="flex flex-wrap gap-1.5">
+            <button
+              v-for="field in WIDGET_SUMMARY_FIELDS"
+              :key="field"
+              type="button"
+              :class="[
+                'rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors',
+                activeSummaryFields(wh).includes(field)
+                  ? 'border-primary/50 bg-primary/15 text-primary'
+                  : 'border-border text-muted-foreground hover:text-foreground',
+              ]"
+              @click="handleToggleSummaryField(wh, field)"
+            >
+              {{ t(`settings.general.webhookIngest.summaryFields.${field}`) }}
+            </button>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -300,10 +392,7 @@ const formatTimestamp = (iso: string | null): string => {
       </div>
       <div class="flex flex-wrap items-center justify-between gap-2">
         <label class="text-muted-foreground flex cursor-pointer items-center gap-2 text-xs">
-          <Switch
-            :model-value="newSaveAsPlannedOnSynced"
-            @update:model-value="newSaveAsPlannedOnSynced = $event"
-          />
+          <Switch :model-value="newSaveAsPlannedOnSynced" @update:model-value="newSaveAsPlannedOnSynced = $event" />
           <span>{{ t('settings.general.webhookIngest.saveAsPlannedOnSynced') }}</span>
         </label>
         <Button size="sm" :disabled="isCreating" @click="handleCreate">
@@ -322,9 +411,7 @@ const formatTimestamp = (iso: string | null): string => {
         <li>{{ t('settings.general.webhookIngest.guideStep3') }}</li>
         <li>{{ t('settings.general.webhookIngest.guideStep4') }}</li>
       </ol>
-      <p class="text-muted-foreground pt-1">
-        {{ t('settings.general.webhookIngest.iosNote') }}
-      </p>
+      <p class="text-muted-foreground pt-1">{{ t('settings.general.webhookIngest.iosNote') }}</p>
       <div class="grid gap-2 pt-1 sm:grid-cols-2">
         <div class="space-y-1">
           <div class="flex items-center justify-between font-medium">
@@ -343,18 +430,18 @@ const formatTimestamp = (iso: string | null): string => {
         </div>
         <div class="space-y-1">
           <div class="flex items-center justify-between font-medium">
-            <span>{{ t('settings.general.webhookIngest.rawNotificationJson') }}</span>
+            <span>iOS Scriptable Widget (GET summary URL)</span>
             <button
               type="button"
               class="text-primary inline-flex items-center gap-1 hover:underline"
-              @click="copyText(sampleRawPayload, 'sample-raw')"
+              @click="copyText(sampleScriptable, 'sample-scriptable')"
             >
-              <CheckIcon v-if="copiedKey === 'sample-raw'" class="size-3" />
+              <CheckIcon v-if="copiedKey === 'sample-scriptable'" class="size-3" />
               <CopyIcon v-else class="size-3" />
               {{ t('settings.general.webhookIngest.copy') }}
             </button>
           </div>
-          <pre class="bg-muted/50 overflow-x-auto rounded p-2 text-[11px]">{{ sampleRawPayload }}</pre>
+          <pre class="bg-muted/50 max-h-40 overflow-auto rounded p-2 text-[11px]">{{ sampleScriptable }}</pre>
         </div>
       </div>
     </div>
