@@ -204,10 +204,15 @@ export const loadPendingEmailReceipts = async ({
 
 export const searchEmailInboxTransactions = async ({
   query,
+  aroundDate,
 }: {
   query?: string;
+  aroundDate?: string;
 } = {}): Promise<EmailReceiptCandidateMatch[]> =>
-  api.get('/receipt-items/email-inbox/transactions', { q: query?.trim() || undefined });
+  api.get('/receipt-items/email-inbox/transactions', {
+    q: query?.trim() || undefined,
+    aroundDate: aroundDate || undefined,
+  });
 
 export const loadPendingEmailReceiptFile = async ({
   id,

@@ -357,6 +357,7 @@ const listEmailInboxSchema = z.object({
 const searchEmailInboxTxSchema = z.object({
   query: z.object({
     q: z.string().trim().max(120).optional(),
+    aroundDate: z.string().trim().max(40).optional(),
   }),
 });
 
@@ -389,6 +390,7 @@ export const searchEmailInboxTransactionsController = createController(
     const data = await searchEmailInboxTransactions({
       userId: user.id,
       query: query.q,
+      aroundDate: query.aroundDate,
     });
     return { data };
   },

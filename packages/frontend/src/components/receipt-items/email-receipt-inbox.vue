@@ -144,10 +144,10 @@ const downloadPreviewFile = () => {
   link.click();
 };
 
-const runSearch = async (query: string) => {
+const runSearch = async ({ query, aroundDate }: { query: string; aroundDate?: string }) => {
   isSearching.value = true;
   try {
-    searchResults.value = await searchEmailInboxTransactions({ query });
+    searchResults.value = await searchEmailInboxTransactions({ query, aroundDate });
   } catch (err) {
     addErrorNotification(err instanceof Error ? err.message : t('analytics.receiptItems.inbox.searchFailed'));
   } finally {
@@ -155,24 +155,24 @@ const runSearch = async (query: string) => {
   }
 };
 
-const toggleManualSearch = (receiptId: string) => {
-  if (searchOpenReceiptId.value === receiptId) {
+const toggleManualSearch = (receipt: PendingEmailReceiptModel) => {
+  if (searchOpenReceiptId.value === receipt.id) {
     searchOpenReceiptId.value = null;
     searchQuery.value = '';
     searchResults.value = [];
     return;
   }
-  searchOpenReceiptId.value = receiptId;
+  searchOpenReceiptId.value = receipt.id;
   searchQuery.value = '';
-  void runSearch('');
+  void runSearch({ query: '', aroundDate: receipt.emailDate });
 };
 
-const handleSearchInput = (event: Event) => {
+const handleSearchInput = ({ event, aroundDate }: { event: Event; aroundDate: string }) => {
   const val = (event.target as HTMLInputElement).value;
   searchQuery.value = val;
   if (searchTimer !== null) window.clearTimeout(searchTimer);
   searchTimer = window.setTimeout(() => {
-    void runSearch(val);
+    void runSearch({ query: val, aroundDate });
   }, 250);
 };
 
@@ -306,7 +306,7 @@ const handleDismissAll = async () => {
               type="button"
               variant="outline"
               size="sm"
-              @click="toggleManualSearch(receipt.id)"
+              @click="toggleManualSearch(receipt)"
             >
               <SearchIcon class="mr-1.5 size-3.5" />
               {{ t('analytics.receiptItems.inbox.pickOther') }}
@@ -413,7 +413,7 @@ const handleDismissAll = async () => {
               :value="searchQuery"
               :placeholder="t('analytics.receiptItems.inbox.searchPlaceholder')"
               class="border-input bg-background text-foreground placeholder:text-muted-foreground h-9 w-full rounded-md border pr-3 pl-8 text-sm focus:ring-primary focus:ring-1 focus:outline-none"
-              @input="handleSearchInput"
+              @input="(event) => handleSearchInput({ event, aroundDate: receipt.emailDate })"
             />
           </div>
 
@@ -436,6 +436,13 @@ const handleDismissAll = async () => {
                     {{ formatMoney({ value: tx.amount, currencyCode: tx.currencyCode }) }}
                   </span>
                   <span v-if="tx.accountName" class="text-muted-foreground">· {{ tx.accountName }}</span>
+                  <span
+                    v-if="tx.attachmentCount > 0"
+                    class="inline-flex items-center gap-1 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-500"
+                  >
+                    <TriangleAlertIcon class="size-3" />
+                    {{ t('analytics.receiptItems.inbox.hasAttachments', { count: tx.attachmentCount }) }}
+                  </span>
                 </div>
                 <div v-if="tx.note && tx.payeeName" class="text-muted-foreground truncate text-[11px]">
                   {{ tx.note }}

@@ -81,7 +81,15 @@ const stripAccentsLower = (raw: string): string =>
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase();
 
-const extractBrandTokens = ({ sender, subject }: { sender: string | null; subject: string | null }): string[] => {
+const extractBrandTokens = ({
+  sender,
+  subject,
+  filename,
+}: {
+  sender: string | null;
+  subject: string | null;
+  filename?: string | null;
+}): string[] => {
   const tokens = new Set<string>();
   const addWords = (text: string) => {
     for (const part of stripAccentsLower(text).split(/[^a-z0-9]+/)) {
@@ -101,7 +109,6 @@ const extractBrandTokens = ({ sender, subject }: { sender: string | null; subjec
       for (const part of domainParts) {
         if (part.length >= 3 && !STOP_WORDS.has(part)) {
           tokens.add(part);
-          // Also match shortened prefix e.g. "mavcsoport" -> "mav" is handled via substring in scorer
         }
       }
     }
@@ -115,7 +122,12 @@ const extractBrandTokens = ({ sender, subject }: { sender: string | null; subjec
     addWords(subject);
   }
 
-  return Array.from(tokens).slice(0, 12);
+  if (filename) {
+    const withoutExt = filename.replace(/\.[a-z0-9]{2,5}$/i, '');
+    addWords(withoutExt);
+  }
+
+  return Array.from(tokens).slice(0, 16);
 };
 
 const toIso = (val: Date | string | null | undefined): string | null => {
@@ -176,22 +188,90 @@ const fetchAttachmentCounts = async (txIds: string[]): Promise<Map<string, numbe
   return counts;
 };
 
+interface FlatExpenseTx {
+  id: string;
+  time: Date | string;
+  amount: string | number;
+  currencyCode: string;
+  note: string | null;
+  payeeId: string | null;
+  accountId: string | null;
+}
+
+const loadFlatExpensesAndLookups = async ({
+  userId,
+  minDate,
+  maxDate,
+}: {
+  userId: number;
+  minDate?: Date;
+  maxDate?: Date;
+}): Promise<{
+  txs: FlatExpenseTx[];
+  payeeNames: Map<string, string>;
+  accountNames: Map<string, string>;
+}> => {
+  const where: WhereOptions =
+    minDate && maxDate
+      ? {
+          userId,
+          transactionType: TRANSACTION_TYPES.expense,
+          time: { [Op.gte]: minDate, [Op.lte]: maxDate },
+        }
+      : {
+          userId,
+          transactionType: TRANSACTION_TYPES.expense,
+        };
+
+  const [txs, payees, accounts] = await Promise.all([
+    Transactions.findAll({
+      where,
+      attributes: ['id', 'time', 'amount', 'currencyCode', 'note', 'payeeId', 'accountId'],
+      order: [['time', 'DESC']],
+      limit: 15000,
+      raw: true,
+    }) as unknown as Promise<FlatExpenseTx[]>,
+    Payees.findAll({
+      where: { userId },
+      attributes: ['id', 'name'],
+      raw: true,
+    }) as unknown as Promise<Array<{ id: string; name: string }>>,
+    Accounts.findAll({
+      where: { userId },
+      attributes: ['id', 'name'],
+      raw: true,
+    }) as unknown as Promise<Array<{ id: string; name: string }>>,
+  ]);
+
+  const payeeNames = new Map<string, string>();
+  for (const p of payees) payeeNames.set(String(p.id), p.name);
+
+  const accountNames = new Map<string, string>();
+  for (const a of accounts) accountNames.set(String(a.id), a.name);
+
+  return { txs, payeeNames, accountNames };
+};
+
 const scoreTransactionForReceipt = ({
   receipt,
   tokens,
   tx,
+  payeeName,
+  accountName,
   attachmentCount,
 }: {
   receipt: PendingEmailReceipts;
   tokens: string[];
-  tx: Transactions;
+  tx: FlatExpenseTx;
+  payeeName: string | null;
+  accountName: string | null;
   attachmentCount: number;
 }): EmailReceiptCandidateMatch => {
   const reasons: EmailReceiptCandidateMatch['matchReasons'] = [];
   let score = 0;
 
   const parsedAmount = toNum(receipt.parsedAmount);
-  const absTxAmount = Math.abs(tx.amount.toNumber());
+  const absTxAmount = Math.abs(Number(tx.amount));
   const parsedCurr = receipt.parsedCurrencyCode?.toUpperCase() ?? null;
   const txCurr = tx.currencyCode.toUpperCase();
 
@@ -206,14 +286,13 @@ const scoreTransactionForReceipt = ({
     }
   }
 
-  const haystack = stripAccentsLower(`${tx.payee?.name ?? ''} ${tx.note ?? ''}`);
+  const haystack = stripAccentsLower(`${payeeName ?? ''} ${tx.note ?? ''}`);
   if (haystack.trim() && tokens.length) {
+    const payeeWords = stripAccentsLower(payeeName ?? '')
+      .split(/[^a-z0-9]+/)
+      .filter((w) => w.length >= 3 && !STOP_WORDS.has(w));
     const matched = tokens.some((tok) => {
       if (haystack.includes(tok)) return true;
-      // Handle e.g. sender domain "mavcsoport" vs payee "MÁV"
-      const payeeWords = stripAccentsLower(tx.payee?.name ?? '')
-        .split(/[^a-z0-9]+/)
-        .filter((w) => w.length >= 3 && !STOP_WORDS.has(w));
       return payeeWords.some((pw) => tok.includes(pw) || pw.includes(tok));
     });
     if (matched) {
@@ -240,12 +319,12 @@ const scoreTransactionForReceipt = ({
   }
 
   return {
-    transactionId: tx.id,
+    transactionId: tx.id as EmailReceiptCandidateMatch['transactionId'],
     time: toIso(tx.time) ?? new Date().toISOString(),
     amount: absTxAmount,
     currencyCode: tx.currencyCode,
-    payeeName: tx.payee?.name ?? null,
-    accountName: tx.account?.name ?? null,
+    payeeName,
+    accountName,
     note: tx.note?.trim() || null,
     attachmentCount,
     score,
@@ -274,7 +353,9 @@ export const listPendingEmailReceipts = async ({
   if (!rows.length) return [];
 
   const pendingRows = rows.filter((r) => r.status === 'pending');
-  let candidatesPool: Transactions[] = [];
+  let candidatesPool: FlatExpenseTx[] = [];
+  let payeeNames = new Map<string, string>();
+  let accountNames = new Map<string, string>();
   let attCounts = new Map<string, number>();
 
   if (pendingRows.length > 0) {
@@ -284,29 +365,23 @@ export const listPendingEmailReceipts = async ({
     const minTs = Math.min(...timestamps) - 14 * 86_400_000;
     const maxTs = Math.max(...timestamps) + 7 * 86_400_000;
 
-    candidatesPool = await Transactions.findAll({
-      where: {
-        userId,
-        transactionType: TRANSACTION_TYPES.expense,
-        time: { [Op.gte]: new Date(minTs), [Op.lte]: new Date(maxTs) },
-      },
-      attributes: ['id', 'time', 'amount', 'currencyCode', 'note', 'payeeId', 'accountId', 'isPlanned'],
-      include: [
-        { model: Payees, as: 'payee', attributes: ['id', 'name'], required: false },
-        { model: Accounts, as: 'account', attributes: ['id', 'name'], required: false },
-      ],
-      order: [['time', 'DESC']],
-      limit: 500,
+    // Flat query without a 500-row cap so older 2024/2025 emails still see their matching transactions.
+    const pool = await loadFlatExpensesAndLookups({
+      userId,
+      minDate: new Date(minTs),
+      maxDate: new Date(maxTs),
     });
-
-    attCounts = await fetchAttachmentCounts(candidatesPool.map((tx) => String(tx.id)));
+    candidatesPool = pool.txs;
+    payeeNames = pool.payeeNames;
+    accountNames = pool.accountNames;
   }
 
-  return rows.map((row) => {
-    if (row.status !== 'pending' || !candidatesPool.length) {
-      return serializeReceipt({ row });
-    }
-    const tokens = extractBrandTokens({ sender: row.sender, subject: row.subject });
+  const candidateIdsToCount = new Set<string>();
+  const prelimByReceipt = new Map<string, EmailReceiptCandidateMatch[]>();
+
+  for (const row of pendingRows) {
+    if (!candidatesPool.length) continue;
+    const tokens = extractBrandTokens({ sender: row.sender, subject: row.subject, filename: row.filename });
     const emailTs = row.emailDate instanceof Date ? row.emailDate.getTime() : Date.parse(String(row.emailDate));
     const winStart = emailTs - 14 * 86_400_000;
     const winEnd = emailTs + 7 * 86_400_000;
@@ -321,67 +396,96 @@ export const listPendingEmailReceipts = async ({
           receipt: row,
           tokens,
           tx,
-          attachmentCount: attCounts.get(String(tx.id)) ?? 0,
+          payeeName: tx.payeeId ? (payeeNames.get(String(tx.payeeId)) ?? null) : null,
+          accountName: tx.accountId ? (accountNames.get(String(tx.accountId)) ?? null) : null,
+          attachmentCount: 0,
         }),
       )
-      .filter((c) => c.score >= 12)
+      // Require an actual store or amount signal — never suggest random unrelated stores on date alone.
+      .filter((c) => c.matchReasons.some((reason) => reason !== 'date_close'))
       .sort((a, b) => b.score - a.score || b.time.localeCompare(a.time))
       .slice(0, 5);
 
-    return serializeReceipt({ row, candidates: ranked });
+    prelimByReceipt.set(String(row.id), ranked);
+    for (const c of ranked) candidateIdsToCount.add(String(c.transactionId));
+  }
+
+  if (candidateIdsToCount.size > 0) {
+    attCounts = await fetchAttachmentCounts(Array.from(candidateIdsToCount));
+  }
+
+  return rows.map((row) => {
+    const prelim = prelimByReceipt.get(String(row.id));
+    if (row.status !== 'pending' || !prelim) {
+      return serializeReceipt({ row });
+    }
+    const candidates = prelim
+      .map((c) => {
+        const attachmentCount = attCounts.get(String(c.transactionId)) ?? 0;
+        return {
+          ...c,
+          attachmentCount,
+          score: attachmentCount > 0 ? c.score - 15 : c.score,
+        };
+      })
+      .sort((a, b) => b.score - a.score || b.time.localeCompare(a.time));
+    return serializeReceipt({ row, candidates });
   });
 };
 
 export const searchEmailInboxTransactions = async ({
   userId,
   query,
+  aroundDate,
 }: {
   userId: number;
   query?: string;
+  aroundDate?: string;
 }): Promise<EmailReceiptCandidateMatch[]> => {
   const q = query?.trim() ?? '';
-  const where: WhereOptions = {
-    userId,
-    transactionType: TRANSACTION_TYPES.expense,
-  };
+  const aroundMs = aroundDate && !Number.isNaN(Date.parse(aroundDate)) ? Date.parse(aroundDate) : null;
 
-  const txs = await Transactions.findAll({
-    where,
-    attributes: ['id', 'time', 'amount', 'currencyCode', 'note', 'payeeId', 'accountId'],
-    include: [
-      { model: Payees, as: 'payee', attributes: ['id', 'name'], required: false },
-      { model: Accounts, as: 'account', attributes: ['id', 'name'], required: false },
-    ],
-    order: [['time', 'DESC']],
-    limit: q ? 300 : 40,
-  });
+  const { txs, payeeNames, accountNames } = await loadFlatExpensesAndLookups({ userId });
 
   let filtered = txs;
   if (q) {
-    const qNorm = stripAccentsLower(q);
+    const terms = stripAccentsLower(q).split(/\s+/).filter(Boolean);
     const numQuery = Number(q.replace(/[\s\u00A0]/g, '').replace(',', '.'));
-    const hasNumeric = Number.isFinite(numQuery) && numQuery > 0;
+    const hasSingleNumeric = terms.length === 1 && Number.isFinite(numQuery) && numQuery > 0;
 
     filtered = txs.filter((tx) => {
-      const hay = stripAccentsLower(`${tx.payee?.name ?? ''} ${tx.note ?? ''} ${tx.account?.name ?? ''}`);
-      if (hay.includes(qNorm)) return true;
-      if (hasNumeric && Math.abs(Math.abs(tx.amount.toNumber()) - numQuery) <= Math.max(1, numQuery * 0.01)) {
+      const payeeName = tx.payeeId ? (payeeNames.get(String(tx.payeeId)) ?? '') : '';
+      const accountName = tx.accountId ? (accountNames.get(String(tx.accountId)) ?? '') : '';
+      const dateStr = toIso(tx.time)?.slice(0, 10) ?? '';
+      const absAmount = Math.abs(Number(tx.amount));
+      const amountStr = String(Math.round(absAmount));
+      const hay = stripAccentsLower(`${payeeName} ${tx.note ?? ''} ${accountName} ${dateStr} ${amountStr}`);
+
+      if (hasSingleNumeric && Math.abs(absAmount - numQuery) <= Math.max(1, numQuery * 0.01)) {
         return true;
       }
-      return false;
+      return terms.every((term) => hay.includes(term));
     });
   }
 
-  const sliced = filtered.slice(0, 30);
+  if (aroundMs !== null) {
+    filtered = [...filtered].sort((a, b) => {
+      const ta = a.time instanceof Date ? a.time.getTime() : Date.parse(String(a.time));
+      const tb = b.time instanceof Date ? b.time.getTime() : Date.parse(String(b.time));
+      return Math.abs(ta - aroundMs) - Math.abs(tb - aroundMs);
+    });
+  }
+
+  const sliced = filtered.slice(0, 40);
   const attCounts = await fetchAttachmentCounts(sliced.map((tx) => String(tx.id)));
 
   return sliced.map((tx) => ({
-    transactionId: tx.id,
+    transactionId: tx.id as EmailReceiptCandidateMatch['transactionId'],
     time: toIso(tx.time) ?? new Date().toISOString(),
-    amount: Math.abs(tx.amount.toNumber()),
+    amount: Math.abs(Number(tx.amount)),
     currencyCode: tx.currencyCode,
-    payeeName: tx.payee?.name ?? null,
-    accountName: tx.account?.name ?? null,
+    payeeName: tx.payeeId ? (payeeNames.get(String(tx.payeeId)) ?? null) : null,
+    accountName: tx.accountId ? (accountNames.get(String(tx.accountId)) ?? null) : null,
     note: tx.note?.trim() || null,
     attachmentCount: attCounts.get(String(tx.id)) ?? 0,
     score: 0,
