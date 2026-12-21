@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { loadPayeeLookup } from '@/api/payees';
+import CategorySelectField from '@/components/fields/category-select-field.vue';
+import PayeeSelectField from '@/components/fields/payee-select-field.vue';
 import { updateProduct } from '@/api/receipt-items';
 import { getDataQuality } from '@/api/stats';
 import { loadTags } from '@/api/tags';
@@ -128,15 +129,7 @@ const { data: tagsData } = useQuery({
   queryFn: () => loadTags(),
 });
 
-const { data: payeesData } = useQuery({
-  queryKey: ['payees-for-data-quality'],
-  queryFn: () => loadPayeeLookup(),
-});
-
 const tags = computed(() => tagsData.value ?? []);
-const payees = computed(() =>
-  [...(payeesData.value ?? [])].sort((a, b) => a.name.localeCompare(b.name)),
-);
 
 const dismissedSet = computed(() => new Set(dismissedDuplicateKeys.value));
 
@@ -224,8 +217,7 @@ const handleDialogClose = async () => {
   await refreshAudit();
 };
 
-const assignPayee = async (txId: string, event: Event) => {
-  const payeeId = (event.target as HTMLSelectElement).value;
+const assignPayee = async (txId: string, payeeId: string | null) => {
   if (!payeeId) return;
   savingTxId.value = txId;
   try {
@@ -313,6 +305,23 @@ const handleDeleteDuplicateTx = async (txId: string) => {
     addErrorNotification(t('analytics.dataQuality.updateFailed'));
   } finally {
     savingTxId.value = null;
+  }
+};
+
+const setProductCategory = async (product: DataQualityProductItem, category: { id: string } | null) => {
+  if (!category) return;
+  savingProductId.value = product.id;
+  try {
+    await updateProduct({
+      productId: product.id,
+      categoryId: category.id,
+    });
+    await refreshAudit();
+    addSuccessNotification(t('analytics.dataQuality.productUpdated'));
+  } catch {
+    addErrorNotification(t('analytics.dataQuality.productUpdateFailed'));
+  } finally {
+    savingProductId.value = null;
   }
 };
 
@@ -485,6 +494,18 @@ const addTagToProduct = async (product: DataQualityProductItem, event: Event) =>
             </div>
 
             <div class="flex flex-wrap items-center gap-2">
+              <div v-if="product.missing.includes('category')" class="w-52">
+                <CategorySelectField
+                  :model-value="null"
+                  :values="categoriesStore.formattedCategories"
+                  :placeholder="t('analytics.dataQuality.pickCategory')"
+                  :disabled="savingProductId === product.id"
+                  :clearable="false"
+                  size="xs"
+                  @update:model-value="(cat) => setProductCategory(product, cat)"
+                />
+              </div>
+
               <select
                 v-if="product.missing.includes('unit')"
                 :disabled="savingProductId === product.id"
@@ -762,15 +783,15 @@ const addTagToProduct = async (product: DataQualityProductItem, event: Event) =>
             </button>
 
             <div class="flex shrink-0 items-center gap-2">
-              <select
-                v-if="payees.length > 0"
-                :disabled="savingTxId === tx.id"
-                :class="[controlClass, 'max-w-44']"
-                @change="(e) => assignPayee(tx.id, e)"
-              >
-                <option value="">{{ t('analytics.dataQuality.pickPayee') }}</option>
-                <option v-for="p in payees" :key="p.id" :value="p.id">{{ p.name }}</option>
-              </select>
+              <div class="w-56">
+                <PayeeSelectField
+                  :model-value="null"
+                  :placeholder="t('analytics.dataQuality.pickPayee')"
+                  :disabled="savingTxId === tx.id"
+                  size="xs"
+                  @update:model-value="(payeeId) => assignPayee(tx.id, payeeId)"
+                />
+              </div>
               <span class="min-w-24 text-right text-sm font-semibold text-rose-500 tabular-nums">
                 {{ maskAmountText({ text: `-${formatBaseCurrency(tx.refAmount)}` }) }}
               </span>

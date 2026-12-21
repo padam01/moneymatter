@@ -248,7 +248,7 @@ export const loadSubscriptionOccurrences = async ({
   api.get('/subscriptions/occurrences', {
     from: format(from, 'yyyy-MM-dd'),
     to: format(to, 'yyyy-MM-dd'),
-    excludePlanned,
+    excludePlanned: String(excludePlanned),
   });
 
 export const skipSubscriptionPeriod = async ({

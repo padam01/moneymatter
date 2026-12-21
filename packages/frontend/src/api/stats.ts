@@ -466,11 +466,13 @@ export const getDailyCalendar = async ({
   excludePlanned?: boolean;
   includeTransfers?: boolean;
 }): Promise<DailyCalendarResponse> => {
+  // Stringify booleans because api.get() drops falsy values (e.g. excludePlanned: false),
+  // which otherwise makes the backend fall back to its default excludePlanned = true.
   return api.get('/stats/daily-calendar', {
     year,
     month,
-    excludePlanned,
-    includeTransfers,
+    excludePlanned: String(excludePlanned),
+    includeTransfers: String(includeTransfers),
   });
 };
 
@@ -489,7 +491,7 @@ export const getDataQuality = async ({
 } = {}): Promise<DataQualityResponse> => {
   const params: Record<string, string | number | boolean> = {};
   if (receiptThreshold !== undefined) params.receiptThreshold = receiptThreshold;
-  if (strictDuplicates !== undefined) params.strictDuplicates = strictDuplicates;
+  if (strictDuplicates !== undefined) params.strictDuplicates = String(strictDuplicates);
   if (excludedCategoryIds !== undefined) params.excludedCategoryIds = excludedCategoryIds.join(',');
   return api.get('/stats/data-quality', Object.keys(params).length ? params : undefined);
 };

@@ -30,6 +30,7 @@
       "openProductGroups": "Product groups",
       "openTransactions": "Transactions",
       "unnamedTx": "Transaction",
+      "pickCategory": "Set category...",
       "pickUnit": "Set unit...",
       "pickTag": "Add tag...",
       "pickPayee": "Assign payee...",
