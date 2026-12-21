@@ -99,6 +99,13 @@ const formatMoney = ({ value, currencyCode }: { value: number; currencyCode: str
     text: `${new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(value)} ${currencyCode}`,
   });
 
+const formatDateTime = (iso: string): string => {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso.slice(0, 10);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+};
+
 const reasonLabel = (reason: EmailReceiptCandidateMatch['matchReasons'][number]): string => {
   switch (reason) {
     case 'exact_amount':
@@ -282,8 +289,8 @@ const handleDismissAll = async () => {
                 </StatusBadge>
               </div>
               <div v-if="receipt.subject" class="truncate text-xs font-medium">{{ receipt.subject }}</div>
-              <div class="text-muted-foreground truncate text-xs">
-                {{ receipt.emailDate.slice(0, 10) }}
+              <div class="text-muted-foreground truncate text-xs tabular-nums">
+                {{ formatDateTime(receipt.emailDate) }}
                 <template v-if="receipt.sender"> · {{ receipt.sender }}</template>
               </div>
             </div>
@@ -349,10 +356,18 @@ const handleDismissAll = async () => {
             :key="cand.transactionId"
             class="border-border/50 bg-card flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2"
           >
-            <div class="min-w-0 flex-1 space-y-0.5">
+            <button
+              type="button"
+              class="hover:bg-muted/60 min-w-0 flex-1 cursor-pointer space-y-0.5 rounded px-1.5 py-0.5 text-left transition-colors"
+              :title="t('analytics.receiptItems.inbox.openTransaction')"
+              @click="emit('openTransaction', cand.transactionId)"
+            >
               <div class="flex flex-wrap items-center gap-2 text-xs">
-                <span class="font-medium">{{ cand.payeeName ?? cand.note ?? t('analytics.receiptItems.unprocessed.unknownStore') }}</span>
-                <span class="text-muted-foreground tabular-nums">{{ cand.time.slice(0, 10) }}</span>
+                <span class="inline-flex items-center gap-1 font-medium underline-offset-2 hover:underline">
+                  {{ cand.payeeName ?? cand.note ?? t('analytics.receiptItems.unprocessed.unknownStore') }}
+                  <ExternalLinkIcon class="text-muted-foreground size-3 shrink-0" />
+                </span>
+                <span class="text-muted-foreground tabular-nums">{{ formatDateTime(cand.time) }}</span>
                 <span class="font-semibold tabular-nums">
                   {{ formatMoney({ value: cand.amount, currencyCode: cand.currencyCode }) }}
                 </span>
@@ -377,7 +392,7 @@ const handleDismissAll = async () => {
                   {{ cand.note }}
                 </span>
               </div>
-            </div>
+            </button>
             <Button
               type="button"
               size="sm"
@@ -428,10 +443,18 @@ const handleDismissAll = async () => {
               :key="tx.transactionId"
               class="border-border/50 bg-card flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-1.5"
             >
-              <div class="min-w-0 flex-1 text-xs">
+              <button
+                type="button"
+                class="hover:bg-muted/60 min-w-0 flex-1 cursor-pointer rounded px-1.5 py-0.5 text-left text-xs transition-colors"
+                :title="t('analytics.receiptItems.inbox.openTransaction')"
+                @click="emit('openTransaction', tx.transactionId)"
+              >
                 <div class="flex flex-wrap items-center gap-2">
-                  <span class="font-medium">{{ tx.payeeName ?? tx.note ?? t('analytics.receiptItems.unprocessed.unknownStore') }}</span>
-                  <span class="text-muted-foreground tabular-nums">{{ tx.time.slice(0, 10) }}</span>
+                  <span class="inline-flex items-center gap-1 font-medium underline-offset-2 hover:underline">
+                    {{ tx.payeeName ?? tx.note ?? t('analytics.receiptItems.unprocessed.unknownStore') }}
+                    <ExternalLinkIcon class="text-muted-foreground size-3 shrink-0" />
+                  </span>
+                  <span class="text-muted-foreground tabular-nums">{{ formatDateTime(tx.time) }}</span>
                   <span class="font-semibold tabular-nums">
                     {{ formatMoney({ value: tx.amount, currencyCode: tx.currencyCode }) }}
                   </span>
@@ -447,7 +470,7 @@ const handleDismissAll = async () => {
                 <div v-if="tx.note && tx.payeeName" class="text-muted-foreground truncate text-[11px]">
                   {{ tx.note }}
                 </div>
-              </div>
+              </button>
               <Button
                 type="button"
                 variant="outline"

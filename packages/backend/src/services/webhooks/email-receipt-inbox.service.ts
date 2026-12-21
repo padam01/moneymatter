@@ -18,6 +18,11 @@ import { autoExtractReceiptItemsForAttachment } from '@services/receipt-items/re
 import type { Readable } from 'node:stream';
 import { Op, type WhereOptions, col, fn } from 'sequelize';
 
+import { extractInvoiceAmountFromPdf } from './extract-pdf-invoice-amount';
+
+const attemptedPdfBackfillIds = new Set<string>();
+const MAX_PDF_BACKFILL_PER_LIST = 12;
+
 /** Kept outside `STORAGE_KEY_PATTERN` so the attachment orphan sweep never deletes inbox blobs. */
 export const emailInboxStorageKey = ({ userId, id }: { userId: number; id: string }): string =>
   `email-inbox/${userId}/${id}`;
@@ -353,6 +358,38 @@ export const listPendingEmailReceipts = async ({
   if (!rows.length) return [];
 
   const pendingRows = rows.filter((r) => r.status === 'pending');
+
+  // Lazily parse payable totals from existing pending PDFs (capped per request, persisted once to DB).
+  const pdfsNeedingAmount = pendingRows
+    .filter(
+      (r) =>
+        r.mimeType === 'application/pdf' &&
+        r.storageKey &&
+        r.parsedAmount == null &&
+        !attemptedPdfBackfillIds.has(String(r.id)),
+    )
+    .slice(0, MAX_PDF_BACKFILL_PER_LIST);
+
+  for (const row of pdfsNeedingAmount) {
+    attemptedPdfBackfillIds.add(String(row.id));
+    try {
+      const stream = await getObjectStream({ key: row.storageKey! });
+      const bytes = await streamToBuffer(stream);
+      const pdfTotal = await extractInvoiceAmountFromPdf(bytes);
+      if (pdfTotal) {
+        await row.update({
+          parsedAmount: pdfTotal.amount,
+          parsedCurrencyCode: pdfTotal.currencyCode ?? row.parsedCurrencyCode ?? null,
+        });
+      }
+    } catch (err) {
+      logger.warn('[Email Inbox] PDF amount backfill failed', {
+        receiptId: row.id,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
   let candidatesPool: FlatExpenseTx[] = [];
   let payeeNames = new Map<string, string>();
   let accountNames = new Map<string, string>();

@@ -10,6 +10,7 @@ import crypto from 'node:crypto';
 import { v7 as uuidv7 } from 'uuid';
 
 import { emailInboxStorageKey } from './email-receipt-inbox.service';
+import { extractInvoiceAmountFromPdf } from './extract-pdf-invoice-amount';
 import {
   extractFromText,
   hashToken,
@@ -164,8 +165,18 @@ export const ingestWebhookReceipt = async ({
   } else if (parsedFromSubject.amount !== null) {
     parsedAmount = parsedFromSubject.amount;
   }
-  const absAmount = parsedAmount !== null && parsedAmount !== 0 ? Math.abs(parsedAmount) : null;
-  const parsedCurrencyCode = normalizeCurrency(currencyParam) ?? parsedFromSubject.currencyCode ?? null;
+  let absAmount = parsedAmount !== null && parsedAmount !== 0 ? Math.abs(parsedAmount) : null;
+  let parsedCurrencyCode = normalizeCurrency(currencyParam) ?? parsedFromSubject.currencyCode ?? null;
+
+  // Prefer the actual payable total extracted locally from PDF invoices (zero AI cost).
+  if (mimeType === 'application/pdf') {
+    const pdfTotal = await extractInvoiceAmountFromPdf(bytes);
+    if (pdfTotal) {
+      absAmount = pdfTotal.amount;
+      parsedCurrencyCode = pdfTotal.currencyCode ?? parsedCurrencyCode;
+    }
+  }
+
   const emailDate = date && !Number.isNaN(Date.parse(date)) ? new Date(date) : new Date();
 
   const id = uuidv7();
