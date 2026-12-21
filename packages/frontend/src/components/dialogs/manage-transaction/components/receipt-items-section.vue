@@ -283,6 +283,15 @@ watch(isDialogOpen, (open) => {
       Boolean(item.normalizedQuantity && item.normalizedQuantity > 0) &&
       isCountUnit(item.unit ?? '') &&
       Boolean(savedProdUnit && savedProdUnit !== 'pcs');
+    const savedPackageSize =
+      hasNormalizedMassVol && item.quantity > 0
+        ? Number(
+            (
+              (item.normalizedQuantity! / item.quantity) *
+              (savedProdUnit === 'kg' ? 1000 : savedProdUnit === 'l' ? 1000 : 1)
+            ).toFixed(2),
+          )
+        : null;
     return {
       key: item.id,
       rawName: item.rawName,
@@ -293,19 +302,16 @@ watch(isDialogOpen, (open) => {
       brand: item.brand ?? '',
       quantity: item.quantity,
       unit: normalizeDisplayUnitKey(item.unit) || 'pcs',
-      packageSize:
-        parsedFromName?.size ??
-        (hasNormalizedMassVol && item.quantity > 0
-          ? Number(
-              (
-                (item.normalizedQuantity! / item.quantity) *
-                (savedProdUnit === 'kg' ? 1000 : savedProdUnit === 'l' ? 1000 : 1)
-              ).toFixed(2),
-            )
-          : null),
+      // Always prefer the saved normalizedQuantity/quantity over regex-parsing rawName (fixes e.g. "3X35G" * 3 -> 105g).
+      packageSize: savedPackageSize ?? parsedFromName?.size ?? null,
       packageUnit:
-        parsedFromName?.unit ??
-        (hasNormalizedMassVol ? (savedProdUnit === 'kg' ? 'g' : savedProdUnit === 'l' ? 'ml' : 'g') : 'g'),
+        savedPackageSize !== null
+          ? savedProdUnit === 'kg'
+            ? 'g'
+            : savedProdUnit === 'l'
+              ? 'ml'
+              : 'g'
+          : (parsedFromName?.unit ?? 'g'),
       normalizedQuantity: item.normalizedQuantity,
       unitPrice: item.unitPrice,
       totalPrice: item.totalPrice,

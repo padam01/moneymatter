@@ -885,12 +885,14 @@ export async function getReceiptItemsAnalytics({
           unit: row.unit,
           rawName: row.rawName,
         });
+    // Trust a saved normalizedQuantity on kg/l products before regex-parsing rawName
+    // (prevents e.g. "KINDER MAXI KING 3X35G" with qty=3, saved=0.105kg from becoming 0.315kg).
     const useStoredPackageQuantity =
       !isCountLikeForPcsProduct &&
       Boolean(row.normalizedQuantity && row.normalizedQuantity > 0) &&
-      inferred.normalizedUnit === 'pcs' &&
       productDefaultUnit !== null &&
-      productDefaultUnit !== 'pcs';
+      productDefaultUnit !== 'pcs' &&
+      (inferred.normalizedUnit === null || inferred.normalizedUnit === 'pcs' || !row.unit?.trim() || explicit.normalizedUnit === 'pcs');
     const useInferred =
       isCountLikeForPcsProduct ||
       (!useStoredPackageQuantity &&
