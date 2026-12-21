@@ -1,17 +1,15 @@
 import { toZonedWallClock } from '@common/utils/date';
 
 /**
- * OTP card-purchase entry references have been observed as
- * YYYYMMDDHHmm + a bank-generated suffix. Treat that prefix as transaction
- * time only when its date is independently confirmed by the remittance note.
+ * OTP Hungary entry references have been observed as
+ * YYYYMMDDHHmm + a bank-generated sequence suffix (e.g. `202612181002003556`).
+ * Parse that local wall-clock prefix directly as the transaction timestamp.
  */
 export function getOtpEntryReferenceTime({
   entryReference,
-  note,
   timezone,
 }: {
   entryReference: string | undefined;
-  note: string;
   timezone: string;
 }): Date | null {
   if (!entryReference || !/^\d{13,}$/.test(entryReference)) return null;
@@ -27,12 +25,6 @@ export function getOtpEntryReferenceTime({
   const minute = Number(minuteText);
 
   if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59) return null;
-
-  const datePrefix = `${yearText}${monthText}${dayText}`;
-  const noteHasSameDate = [...note.matchAll(/(?:^|\D)(\d{4})[.]?(\d{2})[.]?(\d{2})(?=\D|$)/g)].some(
-    (dateMatch) => dateMatch.slice(1).join('') === datePrefix,
-  );
-  if (!noteHasSameDate) return null;
 
   const wallClockMs = Date.UTC(year, month - 1, day, hour, minute);
   const checkDate = new Date(wallClockMs);

@@ -700,7 +700,7 @@ export class EnableBankingProvider extends BaseBankDataProvider {
       // Get the transaction date using priority-based selection
       const description = deriveNoteFromRaw({ rawTransaction: tx });
       const inferredEntryReferenceTime = isOtpHungary
-        ? getOtpEntryReferenceTime({ entryReference: tx.entry_reference, note: description, timezone })
+        ? getOtpEntryReferenceTime({ entryReference: tx.entry_reference, timezone })
         : null;
       const transactionDateString = getTransactionDateString({ tx });
       const inferredDateMatchesProviderDate =
@@ -1255,7 +1255,6 @@ export class EnableBankingProvider extends BaseBankDataProvider {
 
       const inferredDate = getOtpEntryReferenceTime({
         entryReference: String(externalData?.entryReference ?? ''),
-        note: deriveNoteFromRaw({ rawTransaction }),
         timezone,
       });
       if (!inferredDate) continue;
