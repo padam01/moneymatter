@@ -867,24 +867,36 @@ export async function getReceiptItemsAnalytics({
       ? row.discountAmount.toNumber() * fxRate
       : Math.max(0, baseOriginalTotalSpent - baseTotalSpent);
     const unitBasisSpent = priceBasis === 'original' ? baseOriginalTotalSpent : baseTotalSpent;
-    const inferred = normalizeReceiptItemQuantity({
+    const explicit = normalizeReceiptItemQuantity({
       quantity: row.quantity,
       unit: row.unit,
-      rawName: row.rawName,
     });
     const productDefaultUnit = isBaseUnit({ unit: row.product?.defaultUnit })
       ? (row.product!.defaultUnit as BaseProductUnit)
       : null;
+    // Keep count/unlabeled items on `pcs` products as `pcs` so names like "KINDER BUENO 39G"
+    // or legacy `unit: NULL` rows aren't silently hijacked to `kg` or excluded as unknown.
+    const isCountLikeForPcsProduct =
+      productDefaultUnit === 'pcs' && (!row.unit?.trim() || explicit.normalizedUnit === 'pcs');
+    const inferred = isCountLikeForPcsProduct
+      ? { normalizedQuantity: row.quantity, normalizedUnit: 'pcs' as BaseProductUnit }
+      : normalizeReceiptItemQuantity({
+          quantity: row.quantity,
+          unit: row.unit,
+          rawName: row.rawName,
+        });
     const useStoredPackageQuantity =
+      !isCountLikeForPcsProduct &&
       Boolean(row.normalizedQuantity && row.normalizedQuantity > 0) &&
       inferred.normalizedUnit === 'pcs' &&
       productDefaultUnit !== null &&
       productDefaultUnit !== 'pcs';
     const useInferred =
-      !useStoredPackageQuantity &&
-      inferred.normalizedQuantity !== null &&
-      inferred.normalizedUnit !== null &&
-      (!row.normalizedQuantity || inferred.normalizedUnit !== 'pcs');
+      isCountLikeForPcsProduct ||
+      (!useStoredPackageQuantity &&
+        inferred.normalizedQuantity !== null &&
+        inferred.normalizedUnit !== null &&
+        (!row.normalizedQuantity || inferred.normalizedUnit !== 'pcs'));
     const effectiveQuantity = useInferred
       ? inferred.normalizedQuantity!
       : row.normalizedQuantity && row.normalizedQuantity > 0

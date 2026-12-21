@@ -6,6 +6,7 @@ import {
   ChartTooltipHero,
   ChartTooltipRow,
 } from '@/components/common/charts/chart-tooltip';
+import { formatProductUnit } from '@/components/receipt-items/format-unit';
 import { areAmountsHidden, maskAmountText } from '@/js/helpers/formatters';
 import { cn } from '@/lib/utils';
 import BrandLogo from '@/components/common/brand-logo.vue';
@@ -13,6 +14,9 @@ import { toEntityLogoDisplayProps } from '@/components/common/logo-selection';
 import type { PayeeLookupItem, ReceiptAnalyticsMetric, ReceiptAnalyticsPoint, ReceiptAnalyticsSeries } from '@bt/shared/types';
 import * as d3 from 'd3';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { useI18n } from 'vue-i18n';
+
+const { t } = useI18n();
 
 const props = defineProps<{
   series: ReceiptAnalyticsSeries[];
@@ -80,16 +84,17 @@ const toggleSeries = ({ key }: { key: string }) => {
 
 const formatValue = ({ value }: { value: number }): string => {
   const formatted = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(value);
+  const localizedUnit = formatProductUnit(props.unitLabel, t);
   if (props.metric === 'unitPrice') {
     if (areAmountsHidden.value) return maskAmountText({ text: '' });
-    return props.unitLabel
-      ? `${formatted} ${props.currencyCode}/${props.unitLabel}`
+    return localizedUnit
+      ? `${formatted} ${props.currencyCode}/${localizedUnit}`
       : `${formatted} ${props.currencyCode}`;
   }
   if (props.metric === 'totalSpent') {
     return maskAmountText({ text: `${formatted} ${props.currencyCode}` });
   }
-  return props.unitLabel ? `${formatted} ${props.unitLabel}` : formatted;
+  return localizedUnit ? `${formatted} ${localizedUnit}` : formatted;
 };
 
 const formatCompactAxis = ({ value }: { value: number }): string => {

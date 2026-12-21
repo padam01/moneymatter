@@ -492,9 +492,9 @@ const addTagToProduct = async (product: DataQualityProductItem, event: Event) =>
                 @change="(e) => setProductUnit(product, e)"
               >
                 <option value="">{{ t('analytics.dataQuality.pickUnit') }}</option>
-                <option value="pcs">pcs</option>
-                <option value="kg">kg</option>
-                <option value="l">l</option>
+                <option value="pcs">{{ t('analytics.receiptItems.units.pcs') }}</option>
+                <option value="kg">{{ t('analytics.receiptItems.units.kg') }}</option>
+                <option value="l">{{ t('analytics.receiptItems.units.l') }}</option>
               </select>
 
               <select

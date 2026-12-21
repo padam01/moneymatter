@@ -40,6 +40,7 @@ import { useQuery, useQueryClient } from '@tanstack/vue-query';
 import { computed, nextTick, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 
+import { formatProductUnit } from './format-unit';
 import OpenTransactionModal from './open-transaction-modal.vue';
 import ReceiptMultiSelect, { type ReceiptMultiSelectOption } from './receipt-multi-select.vue';
 
@@ -545,7 +546,7 @@ const handleMerge = async () => {
               {{ $t('analytics.receiptItems.products.unitNone') }}
             </option>
             <option v-for="u in BASE_PRODUCT_UNITS" :key="u" :value="u" class="bg-popover text-popover-foreground">
-              {{ u }}
+              {{ formatProductUnit(u, $t) }}
             </option>
           </select>
           <div class="w-52 shrink-0">
@@ -793,7 +794,7 @@ const handleMerge = async () => {
                         <div class="font-semibold">
                           {{ formatMoney({ value: item.totalPrice, currencyCode: item.currencyCode }) }}
                         </div>
-                        <div class="text-muted-foreground">{{ item.quantity }} {{ item.unit ?? '' }}</div>
+                        <div class="text-muted-foreground">{{ item.quantity }} {{ formatProductUnit(item.unit, $t) }}</div>
                       </div>
                       <Button
                         type="button"

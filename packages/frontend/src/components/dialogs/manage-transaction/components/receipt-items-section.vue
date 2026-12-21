@@ -16,6 +16,7 @@ import { Checkbox } from '@/components/lib/ui/checkbox';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/lib/ui/select';
 import { StatusBadge } from '@/components/lib/ui/status-badge';
 import { useNotificationCenter } from '@/components/notification-center';
+import { formatProductUnit, normalizeDisplayUnitKey } from '@/components/receipt-items/format-unit';
 import { useUserSettings } from '@/composable/data-queries/user-settings';
 import { type BaseProductUnit, BASE_PRODUCT_UNITS, type ProductSummary, type SaveReceiptItemInput } from '@bt/shared/types';
 import {
@@ -36,7 +37,7 @@ import FormRow from './form-row.vue';
 const NEW_GROUP_SENTINEL = '__new__';
 const NONE_SENTINEL = '__none__';
 
-const QUICK_UNITS = ['db', 'pcs', 'kg', 'dkg', 'g', 'l', 'dl', 'ml'] as const;
+const QUICK_UNITS = ['pcs', 'kg', 'dkg', 'g', 'l', 'dl', 'ml'] as const;
 const PACKAGE_UNITS = ['g', 'dkg', 'kg', 'ml', 'dl', 'l'] as const;
 const QUICK_PACK_PRESETS: Array<{ label: string; size: number; unit: string }> = [
   { label: '80g', size: 80, unit: 'g' },
@@ -291,7 +292,7 @@ watch(isDialogOpen, (open) => {
       categoryId: null,
       brand: item.brand ?? '',
       quantity: item.quantity,
-      unit: item.unit ?? 'db',
+      unit: normalizeDisplayUnitKey(item.unit) || 'pcs',
       packageSize:
         parsedFromName?.size ??
         (hasNormalizedMassVol && item.quantity > 0
@@ -325,7 +326,7 @@ const addEmptyRow = () => {
     categoryId: null,
     brand: '',
     quantity: 1,
-    unit: 'db',
+    unit: 'pcs',
     packageSize: null,
     packageUnit: 'g',
     normalizedQuantity: null,
@@ -360,7 +361,7 @@ const handleExtract = async () => {
         categoryId: item.suggestedCategoryId ?? null,
         brand: item.brand ?? '',
         quantity: item.quantity,
-        unit: item.unit ?? 'db',
+        unit: normalizeDisplayUnitKey(item.unit) || 'pcs',
         packageSize: aiOrAliasSize ?? parsedFromName?.size ?? null,
         packageUnit: aiOrAliasUnit ?? parsedFromName?.unit ?? 'g',
         normalizedQuantity: item.normalizedQuantity,
@@ -577,7 +578,7 @@ const handleSave = async () => {
               class="bg-muted text-muted-foreground hidden shrink-0 rounded-md px-2 py-1 text-[11px] font-medium tabular-nums sm:inline-block"
               :title="$t('dialogs.manageTransaction.form.receiptItems.unitPricePreviewHint')"
             >
-              ≈ {{ formatPreviewPrice(computeItemPreview(item)!.unitPrice) }}/{{ computeItemPreview(item)!.unit }}
+              ≈ {{ formatPreviewPrice(computeItemPreview(item)!.unitPrice) }}/{{ formatProductUnit(computeItemPreview(item)!.unit, $t) }}
             </span>
             <Button
               type="button"
@@ -606,7 +607,7 @@ const handleSave = async () => {
                     {{ $t('dialogs.manageTransaction.form.receiptItems.newGroupOption') }}
                   </SelectItem>
                   <SelectItem v-for="product in products ?? []" :key="product.id" :value="product.id">
-                    {{ product.name }}{{ product.defaultUnit ? ` (${product.defaultUnit})` : '' }}
+                    {{ product.name }}{{ product.defaultUnit ? ` (${formatProductUnit(product.defaultUnit, $t)})` : '' }}
                   </SelectItem>
                 </SelectContent>
               </Select>
@@ -618,7 +619,7 @@ const handleSave = async () => {
                 class="border-input bg-input-background focus:border-ring focus:ring-ring/25 h-9 min-w-0 flex-1 rounded-md border px-2.5 text-sm focus:ring-[3px] focus:outline-hidden"
               />
               <StatusBadge v-else-if="getSelectedProductDefaultUnit(item)" variant="neutral" class="shrink-0">
-                {{ getSelectedProductDefaultUnit(item) }}
+                {{ formatProductUnit(getSelectedProductDefaultUnit(item), $t) }}
               </StatusBadge>
             </div>
 
@@ -637,7 +638,7 @@ const handleSave = async () => {
                 class="border-input bg-input-background focus:border-ring focus:ring-ring/25 h-9 rounded-md border px-2 text-sm [color-scheme:dark] focus:ring-[3px] focus:outline-hidden"
                 @change="handleQuickUnitChange(item, ($event.target as HTMLSelectElement).value === 'custom' ? '' : ($event.target as HTMLSelectElement).value)"
               >
-                <option v-for="u in QUICK_UNITS" :key="u" :value="u">{{ u }}</option>
+                <option v-for="u in QUICK_UNITS" :key="u" :value="u">{{ formatProductUnit(u, $t) }}</option>
                 <option value="custom">{{ $t('dialogs.manageTransaction.form.receiptItems.customUnit') }}</option>
               </select>
               <input
@@ -733,7 +734,7 @@ const handleSave = async () => {
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem :value="NONE_SENTINEL">-</SelectItem>
-                  <SelectItem v-for="u in BASE_PRODUCT_UNITS" :key="u" :value="u">{{ u }}</SelectItem>
+                  <SelectItem v-for="u in BASE_PRODUCT_UNITS" :key="u" :value="u">{{ formatProductUnit(u, $t) }}</SelectItem>
                 </SelectContent>
               </Select>
             </div>

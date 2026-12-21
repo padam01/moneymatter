@@ -165,6 +165,11 @@
         "inbox": "Email Inbox ({count})",
         "unprocessed": "Unprocessed Receipts ({count})"
       },
+      "units": {
+        "pcs": "pcs",
+        "kg": "kg",
+        "l": "l"
+      },
       "inbox": {
         "description": "Incoming email invoices wait here for your approval — nothing is auto-attached or added to your ledger until you confirm.",
         "statusPending": "Pending",

@@ -16,6 +16,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { StatusBadge } from '@/components/lib/ui/status-badge';
 import { useNotificationCenter } from '@/components/notification-center';
 import EmailReceiptInbox from '@/components/receipt-items/email-receipt-inbox.vue';
+import { formatProductUnit } from '@/components/receipt-items/format-unit';
 import OpenTransactionModal from '@/components/receipt-items/open-transaction-modal.vue';
 import ProductGroupsManager from '@/components/receipt-items/product-groups-manager.vue';
 import ReceiptMultiSelect, { type ReceiptMultiSelectOption } from '@/components/receipt-items/receipt-multi-select.vue';
@@ -386,7 +387,8 @@ const formatUnitPrice = ({
   unitLabel: string | null;
 }): string => {
   if (areAmountsHidden.value) return maskAmountText({ text: '' });
-  return unitLabel ? `${formatMoney({ value, currencyCode })}/${unitLabel}` : formatMoney({ value, currencyCode });
+  const label = formatProductUnit(unitLabel, t);
+  return label ? `${formatMoney({ value, currencyCode })}/${label}` : formatMoney({ value, currencyCode });
 };
 
 const processSingleAttachment = async ({ attachment }: { attachment: UnprocessedReceiptAttachment }) => {
@@ -510,7 +512,10 @@ const handleProcessAll = async () => {
                 {{
                   overviewAnalytics.unitWarnings
                     .slice(0, 4)
-                    .map((w) => `${w.productName} (${w.detectedUnits.join(' / ')})`)
+                    .map((w) => {
+                      const units = w.detectedUnits.map((u) => formatProductUnit(u, t)).filter(Boolean).join(' / ');
+                      return units ? `${w.productName} (${units})` : w.productName;
+                    })
                     .join(', ')
                 }}
                 <span v-if="overviewAnalytics.unitWarnings.length > 4">
@@ -764,7 +769,7 @@ const handleProcessAll = async () => {
               <div class="min-w-0">
                 <div class="flex items-center gap-2">
                   <span class="truncate text-sm font-medium">{{ item.productName }}</span>
-                  <StatusBadge v-if="item.unitLabel" variant="neutral">{{ item.unitLabel }}</StatusBadge>
+                  <StatusBadge v-if="item.unitLabel" variant="neutral">{{ formatProductUnit(item.unitLabel, t) }}</StatusBadge>
                   <StatusBadge v-if="item.spreadPercent >= 10" variant="warning">
                     ±{{ item.spreadPercent }}%
                   </StatusBadge>
@@ -1142,7 +1147,7 @@ const handleProcessAll = async () => {
             <div class="text-muted-foreground mt-1 text-xs tabular-nums">
               {{
                 $t('analytics.receiptItems.summary.totalQuantity', {
-                  value: `${analytics.summary.totalQuantity} ${analytics.summary.unitLabel ?? ''}`.trim(),
+                  value: `${analytics.summary.totalQuantity} ${formatProductUnit(analytics.summary.unitLabel, t)}`.trim(),
                 })
               }}
             </div>
@@ -1178,7 +1183,7 @@ const handleProcessAll = async () => {
             <div class="text-muted-foreground mt-1 text-xs tabular-nums">
               {{
                 $t('analytics.receiptItems.summary.totalQuantity', {
-                  value: `${analytics.summary.totalQuantity} ${analytics.summary.unitLabel ?? ''}`.trim(),
+                  value: `${analytics.summary.totalQuantity} ${formatProductUnit(analytics.summary.unitLabel, t)}`.trim(),
                 })
               }}
             </div>
