@@ -67,18 +67,21 @@ export const updateProduct = async ({
   name,
   defaultUnit,
   categoryId,
+  excludeFromPriceAnalytics,
   tagIds,
 }: {
   productId: string;
   name?: string;
   defaultUnit?: BaseProductUnit | null;
   categoryId?: string | null;
+  excludeFromPriceAnalytics?: boolean;
   tagIds?: string[];
 }): Promise<ProductSummary> =>
   api.patch(`/receipt-items/products/${productId}`, {
     name,
     defaultUnit,
     categoryId,
+    excludeFromPriceAnalytics,
     tagIds,
   });
 
@@ -146,6 +149,7 @@ export const updateReceiptItem = async ({
 export interface LoadReceiptAnalyticsParams {
   productIds?: string[];
   categoryIds?: string[];
+  excludeCategoryIds?: string[];
   tagIds?: string[];
   payeeIds?: string[];
   brands?: string[];
@@ -160,6 +164,7 @@ export interface LoadReceiptAnalyticsParams {
 export const loadReceiptItemsAnalytics = async ({
   productIds,
   categoryIds,
+  excludeCategoryIds,
   tagIds,
   payeeIds,
   brands,
@@ -173,6 +178,7 @@ export const loadReceiptItemsAnalytics = async ({
   api.get('/receipt-items/analytics', {
     productIds: productIds?.length ? productIds.join(',') : undefined,
     categoryIds: categoryIds?.length ? categoryIds.join(',') : undefined,
+    excludeCategoryIds: excludeCategoryIds?.length ? excludeCategoryIds.join(',') : undefined,
     tagIds: tagIds?.length ? tagIds.join(',') : undefined,
     payeeIds: payeeIds?.length ? payeeIds.join(',') : undefined,
     brands: brands?.length ? brands.join(',') : undefined,

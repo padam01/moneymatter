@@ -112,6 +112,7 @@ export async function listProducts({ userId, search }: { userId: number; search?
     normalizedName: product.normalizedName,
     defaultUnit: product.defaultUnit,
     categoryId: product.categoryId,
+    excludeFromPriceAnalytics: Boolean(product.excludeFromPriceAnalytics),
     createdAt: toIso({ value: product.createdAt }),
     updatedAt: toIso({ value: product.updatedAt }),
     itemCount: itemCountByProduct.get(product.id) ?? 0,
@@ -127,6 +128,7 @@ export async function updateProduct({
   name,
   defaultUnit,
   categoryId,
+  excludeFromPriceAnalytics,
   tagIds,
 }: {
   userId: number;
@@ -134,6 +136,7 @@ export async function updateProduct({
   name?: string;
   defaultUnit?: BaseProductUnit | null;
   categoryId?: RecordId | null;
+  excludeFromPriceAnalytics?: boolean;
   tagIds?: RecordId[];
 }): Promise<ProductSummary> {
   const product = await Products.findOne({ where: { id: productId, userId } });
@@ -146,6 +149,7 @@ export async function updateProduct({
     normalizedName: string;
     defaultUnit: string | null;
     categoryId: RecordId | null;
+    excludeFromPriceAnalytics: boolean;
   }> = {};
 
   if (name !== undefined) {
@@ -167,6 +171,7 @@ export async function updateProduct({
   }
 
   if (defaultUnit !== undefined) updates.defaultUnit = defaultUnit;
+  if (excludeFromPriceAnalytics !== undefined) updates.excludeFromPriceAnalytics = excludeFromPriceAnalytics;
   if (categoryId !== undefined) {
     if (categoryId !== null) {
       const category = await Categories.findOne({ where: { id: categoryId, userId } });
@@ -240,6 +245,7 @@ export async function updateProduct({
     normalizedName: product.normalizedName,
     defaultUnit: product.defaultUnit,
     categoryId: product.categoryId,
+    excludeFromPriceAnalytics: Boolean(product.excludeFromPriceAnalytics),
     createdAt: toIso({ value: product.createdAt }),
     updatedAt: toIso({ value: product.updatedAt }),
     itemCount,
@@ -334,6 +340,7 @@ export async function mergeProducts({
     normalizedName: target.normalizedName,
     defaultUnit: target.defaultUnit,
     categoryId: target.categoryId,
+    excludeFromPriceAnalytics: Boolean(target.excludeFromPriceAnalytics),
     createdAt: toIso({ value: target.createdAt }),
     updatedAt: toIso({ value: target.updatedAt }),
     itemCount,
@@ -486,6 +493,7 @@ export async function getProductDetails({
       normalizedName: product.normalizedName,
       defaultUnit: product.defaultUnit,
       categoryId: product.categoryId,
+      excludeFromPriceAnalytics: Boolean(product.excludeFromPriceAnalytics),
       createdAt: toIso({ value: product.createdAt }),
       updatedAt: toIso({ value: product.updatedAt }),
       itemCount: items.length,

@@ -203,6 +203,9 @@
         "searchFailed": "Не вдалося виконати пошук транзакцій."
       },
       "overview": {
+        "scopeAll": "Усі",
+        "scopeGroceries": "Щоденні продукти",
+        "scopeOther": "Інші витрати",
         "searchPlaceholder": "Пошук товарів або магазинів...",
         "cheapestStore": "Найдешевший магазин",
         "cheapestStoreMeta": "Найдешевше у {wins} із {shared} спільних товарів",
@@ -246,7 +249,8 @@
         "granularity": "Період",
         "dateFrom": "Від дати",
         "dateTo": "До дати",
-        "moreFilters": "Більше фільтрів"
+        "moreFilters": "Більше фільтрів",
+        "reset": "Скинути"
       },
       "metrics": {
         "unitPrice": "Ціна за одиницю",
@@ -325,12 +329,16 @@
         "change": "Зміна"
       },
       "products": {
+        "loading": "Завантаження...",
+        "empty": "Груп товарів не знайдено.",
         "searchPlaceholder": "Пошук груп товарів...",
         "mergeTarget": "Ціль: {name}",
         "mergeButton": "Об'єднати ({count})",
         "unitNone": "Од.: -",
         "categoryNone": "Категорія: -",
         "tagsNone": "Теги: -",
+        "excludeFromPriceAnalytics": "Без цінової статистики",
+        "excludeFromPriceAnalyticsHint": "Виключити цю групу з аналітики цін за одиницю та інфляції (залишається у загальних витратах).",
         "counts": "{items} поз. · {aliases} псевдонімів",
         "save": "Зберегти",
         "saveChanges": "Зберегти зміни ({count})",
@@ -366,9 +374,14 @@
       },
       "unprocessed": {
         "description": "Раніше завантажені чеки, з яких ще не розпізнано позиції.",
-        "processAll": "Обробити всі ({count})",
+        "processAll": "Розпізнати всі ({count})",
         "progress": "Обробка: {done} / {total}",
+        "cancel": "Скасувати",
         "extract": "Розпізнати",
+        "status": {
+          "pending": "Очікує",
+          "failed": "Помилка"
+        },
         "unknownStore": "Невідомий магазин",
         "empty": "Усі вкладені чеки вже оброблено!"
       },
@@ -388,7 +401,8 @@
         "extractedOne": "{filename}: розпізнано та збережено позицій — {count}.",
         "extractFailed": "Помилка обробки {filename}",
         "batchDone": "Усі {total} чеків оброблено.",
-        "batchPartial": "Готово ({succeeded}/{total} успішно, {failed} з помилкою)."
+        "batchPartial": "Готово ({succeeded}/{total} успішно, {failed} з помилкою).",
+        "batchCancelled": "Скасовано (оброблено {done} із {total})."
       }
     },
     "cashFlow": {

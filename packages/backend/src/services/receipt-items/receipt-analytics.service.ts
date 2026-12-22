@@ -47,6 +47,7 @@ export interface AnalyticsNormalizedEntry {
   productId: RecordId | null;
   productName: string | null;
   productDefaultUnit: BaseProductUnit | null;
+  excludeFromPriceAnalytics?: boolean;
   normalizedUnit?: BaseProductUnit | null;
   rawUnit?: string | null;
   categoryId: RecordId | null;
@@ -283,7 +284,7 @@ export function computeStoreBasketComparison({
   >();
 
   for (const entry of entries) {
-    if (!entry.productId || !entry.payeeId) continue;
+    if (!entry.productId || !entry.payeeId || entry.excludeFromPriceAnalytics) continue;
     const current = byProduct.get(entry.productId);
     if (current) {
       current.entries.push(entry);
@@ -426,29 +427,39 @@ export function computeStoreBasketComparison({
     }
   }
 
-  const storeBasketComparison: ReceiptStoreBasketRow[] = [...storeStats.values()]
-    .map((stat) => {
-      const weightedRatio = stat.totalSharedSpent > 0 ? stat.weightedRatioSum / stat.totalSharedSpent : 1;
-      const basketIndex = Number((weightedRatio * 100).toFixed(1));
-      return {
-        payeeId: stat.payeeId,
-        storeName: stat.storeName,
-        sharedProductCount: stat.sharedProductCount,
-        cheapestWinsCount: stat.cheapestWinsCount,
-        avgDiffVsCheapestPercent: roundPercent({ value: (weightedRatio - 1) * 100 }),
-        basketIndex,
-        totalSharedSpent: roundMoney({ value: stat.totalSharedSpent }),
-      };
-    })
-    .toSorted((a, b) => {
-      if (a.avgDiffVsCheapestPercent !== b.avgDiffVsCheapestPercent) {
-        return a.avgDiffVsCheapestPercent - b.avgDiffVsCheapestPercent;
-      }
-      if (b.sharedProductCount !== a.sharedProductCount) {
-        return b.sharedProductCount - a.sharedProductCount;
-      }
-      return a.storeName.localeCompare(b.storeName);
-    });
+  const rawBasketRows: ReceiptStoreBasketRow[] = [...storeStats.values()].map((stat) => {
+    const weightedRatio = stat.totalSharedSpent > 0 ? stat.weightedRatioSum / stat.totalSharedSpent : 1;
+    const basketIndex = Number((weightedRatio * 100).toFixed(1));
+    return {
+      payeeId: stat.payeeId,
+      storeName: stat.storeName,
+      sharedProductCount: stat.sharedProductCount,
+      cheapestWinsCount: stat.cheapestWinsCount,
+      avgDiffVsCheapestPercent: roundPercent({ value: (weightedRatio - 1) * 100 }),
+      basketIndex,
+      totalSharedSpent: roundMoney({ value: stat.totalSharedSpent }),
+    };
+  });
+
+  // Require at least 3 shared products (when any store reaches 3) so 1-item outliers
+  // cannot steal "Cheapest store overall" from stores with broad overlapping baskets.
+  const maxSharedCount = rawBasketRows.reduce((max, row) => Math.max(max, row.sharedProductCount), 0);
+  const minSharedForRanking = Math.min(3, maxSharedCount);
+
+  const storeBasketComparison = rawBasketRows.toSorted((a, b) => {
+    const aQualified = a.sharedProductCount >= minSharedForRanking;
+    const bQualified = b.sharedProductCount >= minSharedForRanking;
+    if (aQualified !== bQualified) {
+      return aQualified ? -1 : 1;
+    }
+    if (a.avgDiffVsCheapestPercent !== b.avgDiffVsCheapestPercent) {
+      return a.avgDiffVsCheapestPercent - b.avgDiffVsCheapestPercent;
+    }
+    if (b.sharedProductCount !== a.sharedProductCount) {
+      return b.sharedProductCount - a.sharedProductCount;
+    }
+    return a.storeName.localeCompare(b.storeName);
+  });
 
   sharedProducts.sort((a, b) => {
     if (b.spreadPercent !== a.spreadPercent) return b.spreadPercent - a.spreadPercent;
@@ -768,6 +779,7 @@ export async function getReceiptItemsAnalytics({
   userId,
   productIds,
   categoryIds,
+  excludeCategoryIds,
   tagIds,
   payeeIds,
   brands,
@@ -781,6 +793,7 @@ export async function getReceiptItemsAnalytics({
   userId: number;
   productIds?: RecordId[];
   categoryIds?: RecordId[];
+  excludeCategoryIds?: RecordId[];
   tagIds?: RecordId[];
   payeeIds?: RecordId[];
   brands?: string[];
@@ -828,7 +841,7 @@ export async function getReceiptItemsAnalytics({
       {
         model: Products,
         as: 'product',
-        attributes: ['id', 'name', 'defaultUnit', 'categoryId'],
+        attributes: ['id', 'name', 'defaultUnit', 'categoryId', 'excludeFromPriceAnalytics'],
         where: categoryIds?.length ? { categoryId: { [Op.in]: categoryIds } } : undefined,
         required: Boolean(categoryIds?.length),
         include: [
@@ -850,9 +863,16 @@ export async function getReceiptItemsAnalytics({
   });
 
   const tagFilterSet = tagIds?.length ? new Set(tagIds) : null;
-  const filteredRows = tagFilterSet
-    ? rows.filter((row) => (row.product?.tags ?? []).some((tag) => tagFilterSet.has(tag.id)))
-    : rows;
+  const excludeCategorySet = excludeCategoryIds?.length ? new Set(excludeCategoryIds) : null;
+  const filteredRows = rows.filter((row) => {
+    if (tagFilterSet && !(row.product?.tags ?? []).some((tag) => tagFilterSet.has(tag.id))) {
+      return false;
+    }
+    if (excludeCategorySet && row.product?.categoryId && excludeCategorySet.has(row.product.categoryId)) {
+      return false;
+    }
+    return true;
+  });
 
   const baseCurrency = await getBaseCurrency({ userId });
   const currencyCode = filteredRows[0]?.transaction.refCurrencyCode ?? baseCurrency?.currency.code ?? 'USD';
@@ -922,6 +942,7 @@ export async function getReceiptItemsAnalytics({
       productId: row.productId ?? null,
       productName: row.product?.name ?? null,
       productDefaultUnit,
+      excludeFromPriceAnalytics: Boolean(row.product?.excludeFromPriceAnalytics),
       normalizedUnit,
       rawUnit: row.unit,
       categoryId: row.product?.categoryId ?? null,
@@ -936,13 +957,15 @@ export async function getReceiptItemsAnalytics({
     };
   });
 
+  const priceAnalyticsRows = normalizedRows.filter((entry) => !entry.row.product?.excludeFromPriceAnalytics);
+
   // Detect mixed/incompatible units per product group
   const unitWarnings: ReceiptUnitWarning[] = [];
   const entriesByProductForWarnings = new Map<
     RecordId,
     { productName: string; defaultUnit: BaseProductUnit | null; entries: typeof normalizedRows }
   >();
-  for (const entry of normalizedRows) {
+  for (const entry of priceAnalyticsRows) {
     if (!entry.productId) continue;
     const group = entriesByProductForWarnings.get(entry.productId) ?? {
       productName: entry.productName ?? 'Unknown',
@@ -980,7 +1003,11 @@ export async function getReceiptItemsAnalytics({
         })
       : null;
   const compatibleSeriesRows =
-    metric === 'unitPrice' && singleProductPartition ? singleProductPartition.compatible : normalizedRows;
+    metric === 'unitPrice'
+      ? singleProductPartition
+        ? singleProductPartition.compatible
+        : priceAnalyticsRows
+      : normalizedRows;
 
   // Build series
   const seriesMap = new Map<
@@ -1075,7 +1102,7 @@ export async function getReceiptItemsAnalytics({
       ? ([...units][0] as BaseProductUnit)
       : singleProductPartition?.targetUnit ?? null;
 
-  const priceStatsRows = singleProductPartition ? singleProductPartition.compatible : compatibleSeriesRows;
+  const priceStatsRows = singleProductPartition ? singleProductPartition.compatible : priceAnalyticsRows;
   let minEntry = priceStatsRows[0] ?? null;
   let maxEntry = priceStatsRows[0] ?? null;
   for (const entry of priceStatsRows) {
@@ -1102,10 +1129,10 @@ export async function getReceiptItemsAnalytics({
     value: normalizedRows.reduce((sum, entry) => sum + entry.baseDiscountSaved, 0),
   });
   const storeComparison = computeStoreComparison({ entries: priceStatsRows });
-  const { storeBasketComparison, sharedProducts } = computeStoreBasketComparison({ entries: normalizedRows });
+  const { storeBasketComparison, sharedProducts } = computeStoreBasketComparison({ entries: priceAnalyticsRows });
   const categoryBreakdown = computeCategoryBreakdown({ entries: normalizedRows, grandTotalSpent: rawTotalSpent });
   const tagBreakdown = computeTagBreakdown({ entries: normalizedRows, grandTotalSpent: rawTotalSpent });
-  const inflation = computePersonalInflation({ entries: normalizedRows });
+  const inflation = computePersonalInflation({ entries: priceAnalyticsRows });
 
   return {
     metric,

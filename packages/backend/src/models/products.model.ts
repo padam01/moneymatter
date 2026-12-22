@@ -54,6 +54,13 @@ export default class Products extends Model {
   })
   declare categoryId: RecordId | null;
 
+  @Column({
+    type: DataType.BOOLEAN,
+    allowNull: false,
+    defaultValue: false,
+  })
+  declare excludeFromPriceAnalytics: boolean;
+
   @BelongsTo(() => Users)
   declare user: Users;
 

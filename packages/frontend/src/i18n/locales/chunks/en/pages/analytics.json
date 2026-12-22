@@ -203,6 +203,9 @@
         "searchFailed": "Failed to search transactions."
       },
       "overview": {
+        "scopeAll": "All",
+        "scopeGroceries": "Daily groceries",
+        "scopeOther": "Other expenses",
         "searchPlaceholder": "Search products or stores...",
         "cheapestStore": "Cheapest store overall",
         "cheapestStoreMeta": "Cheapest on {wins} of {shared} shared items",
@@ -246,7 +249,8 @@
         "granularity": "Interval",
         "dateFrom": "From date",
         "dateTo": "To date",
-        "moreFilters": "More filters"
+        "moreFilters": "More filters",
+        "reset": "Reset"
       },
       "metrics": {
         "unitPrice": "Unit price",
@@ -325,12 +329,16 @@
         "change": "Change"
       },
       "products": {
+        "loading": "Loading...",
+        "empty": "No product groups found.",
         "searchPlaceholder": "Search product groups...",
         "mergeTarget": "Target: {name}",
         "mergeButton": "Merge ({count})",
         "unitNone": "Unit: -",
         "categoryNone": "Category: -",
         "tagsNone": "Tags: -",
+        "excludeFromPriceAnalytics": "Exclude from price stats",
+        "excludeFromPriceAnalyticsHint": "Exclude this product group from unit-price and inflation analytics (still included in total spending).",
         "counts": "{items} items · {aliases} aliases",
         "save": "Save",
         "saveChanges": "Save changes ({count})",
@@ -366,9 +374,14 @@
       },
       "unprocessed": {
         "description": "Previously uploaded receipt attachments whose line items have not been extracted yet.",
-        "processAll": "Process all ({count})",
+        "processAll": "Extract all ({count})",
         "progress": "Processing: {done} / {total}",
+        "cancel": "Cancel",
         "extract": "Extract",
+        "status": {
+          "pending": "Pending",
+          "failed": "Failed"
+        },
         "unknownStore": "Unknown store",
         "empty": "All your receipt attachments have been processed!"
       },
@@ -388,7 +401,8 @@
         "extractedOne": "{filename}: extracted and saved {count} items.",
         "extractFailed": "Error processing {filename}",
         "batchDone": "Processed all {total} receipts.",
-        "batchPartial": "Finished ({succeeded}/{total} succeeded, {failed} failed)."
+        "batchPartial": "Finished ({succeeded}/{total} succeeded, {failed} failed).",
+        "batchCancelled": "Cancelled ({done}/{total} processed)."
       }
     },
     "cashFlow": {

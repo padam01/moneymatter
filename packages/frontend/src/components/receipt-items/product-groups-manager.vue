@@ -107,6 +107,7 @@ const mergeTargetId = ref<string>('');
 const editingName = ref<Record<string, string>>({});
 const editingUnit = ref<Record<string, BaseProductUnit | null>>({});
 const editingCategory = ref<Record<string, string | null>>({});
+const editingExcludePrice = ref<Record<string, boolean>>({});
 const editingTags = ref<Record<string, string[]>>({});
 const activeCategoryProductId = ref<string | null>(null);
 const activeCategoryFieldRef = ref<InstanceType<typeof CategorySelectField> | null>(null);
@@ -218,6 +219,11 @@ const getEffectiveCategory = ({ product }: { product: ProductSummary }): Formatt
 const getEffectiveTags = ({ product }: { product: ProductSummary }): string[] =>
   product.id in editingTags.value ? editingTags.value[product.id]! : product.tagIds;
 
+const getEffectiveExcludePrice = ({ product }: { product: ProductSummary }): boolean =>
+  product.id in editingExcludePrice.value
+    ? editingExcludePrice.value[product.id]!
+    : Boolean(product.excludeFromPriceAnalytics);
+
 const areStringArraysEqual = ({ a, b }: { a: string[]; b: string[] }): boolean => {
   if (a.length !== b.length) return false;
   const sortedA = [...a].sort();
@@ -230,6 +236,7 @@ const isProductDirty = ({ product }: { product: ProductSummary }): boolean => {
   if (nextName !== product.name) return true;
   if (getEffectiveUnit({ product }) !== product.defaultUnit) return true;
   if (getEffectiveCategoryId({ product }) !== product.categoryId) return true;
+  if (getEffectiveExcludePrice({ product }) !== Boolean(product.excludeFromPriceAnalytics)) return true;
   if (!areStringArraysEqual({ a: getEffectiveTags({ product }), b: product.tagIds })) return true;
   return false;
 };
@@ -258,6 +265,7 @@ const discardAllChanges = () => {
   editingName.value = {};
   editingUnit.value = {};
   editingCategory.value = {};
+  editingExcludePrice.value = {};
   editingTags.value = {};
 };
 
@@ -279,11 +287,13 @@ const handleSaveAllChanges = async () => {
             name: (editingName.value[product.id] ?? product.name).trim(),
             defaultUnit: getEffectiveUnit({ product }),
             categoryId: getEffectiveCategoryId({ product }),
+            excludeFromPriceAnalytics: getEffectiveExcludePrice({ product }),
             tagIds: getEffectiveTags({ product }),
           });
           delete editingName.value[product.id];
           delete editingUnit.value[product.id];
           delete editingCategory.value[product.id];
+          delete editingExcludePrice.value[product.id];
           delete editingTags.value[product.id];
           savedCount += 1;
         }),
@@ -505,7 +515,7 @@ const handleMerge = async () => {
 
     <div v-if="isProductsLoading" class="text-muted-foreground flex items-center gap-2 py-8 text-sm">
       <LoaderCircleIcon class="size-4 animate-spin" />
-      {{ $t('analytics.receiptItems.chart.loading') }}
+      {{ $t('analytics.receiptItems.products.loading') }}
     </div>
 
     <div v-else-if="filteredProducts.length" class="divide-border divide-y">
@@ -642,6 +652,16 @@ const handleMerge = async () => {
               <ChevronDownIcon class="text-muted-foreground size-4 shrink-0 opacity-60" />
             </button>
           </div>
+          <label
+            class="text-muted-foreground hover:text-foreground flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border border-transparent px-2 text-xs select-none"
+            :title="$t('analytics.receiptItems.products.excludeFromPriceAnalyticsHint')"
+          >
+            <Checkbox
+              :model-value="getEffectiveExcludePrice({ product })"
+              @update:model-value="editingExcludePrice[product.id] = Boolean($event)"
+            />
+            <span>{{ $t('analytics.receiptItems.products.excludeFromPriceAnalytics') }}</span>
+          </label>
           <button type="button" class="cursor-pointer" @click="toggleExpand({ productId: product.id })">
             <StatusBadge variant="neutral">
               {{
@@ -672,7 +692,7 @@ const handleMerge = async () => {
         >
           <div v-if="isDetailsLoading" class="text-muted-foreground flex items-center gap-2 py-2 text-xs">
             <LoaderCircleIcon class="size-3.5 animate-spin" />
-            {{ $t('analytics.receiptItems.chart.loading') }}
+            {{ $t('analytics.receiptItems.products.loading') }}
           </div>
           <template v-else-if="expandedDetails">
             <!-- Aliases -->
@@ -820,7 +840,7 @@ const handleMerge = async () => {
     </div>
 
     <p v-else class="text-muted-foreground py-8 text-center text-sm">
-      {{ $t('analytics.receiptItems.chart.empty') }}
+      {{ $t('analytics.receiptItems.products.empty') }}
     </p>
 
     <OpenTransactionModal ref="openTransactionModalRef" />

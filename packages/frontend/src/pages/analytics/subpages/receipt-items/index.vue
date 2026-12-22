@@ -81,7 +81,9 @@ onMounted(() => {
 });
 
 type ActiveTab = 'inflation' | 'chart' | 'products' | 'inbox' | 'unprocessed';
+type OverviewScope = 'all' | 'groceries' | 'other';
 const activeTab = ref<ActiveTab>('inflation');
+const overviewScope = ref<OverviewScope>('all');
 const openTransactionModalRef = ref<InstanceType<typeof OpenTransactionModal> | null>(null);
 const showMoreFilters = ref(false);
 const overviewSearch = ref('');
@@ -105,6 +107,7 @@ const granularity = ref<ReceiptAnalyticsGranularity>('purchase');
 // Batch backfill state
 const processingAttachmentId = ref<string | null>(null);
 const batchProgress = ref<{ done: number; total: number } | null>(null);
+const batchCancelled = ref(false);
 
 const { data: allProducts } = useQuery({
   queryKey: ['receipt-products'],
@@ -233,6 +236,13 @@ const activeMoreFiltersCount = computed(
     (priceBasis.value !== 'paid' ? 1 : 0),
 );
 
+const hasActiveChartFilters = computed(
+  () =>
+    selectedProductIds.value.length > 0 ||
+    selectedPayeeIds.value.length > 0 ||
+    activeMoreFiltersCount.value > 0,
+);
+
 const resetChartFilters = () => {
   selectedProductIds.value = [];
   selectedCategoryIds.value = [];
@@ -273,14 +283,48 @@ const analyticsParams = computed(() => ({
   granularity: granularity.value,
 }));
 
-const overviewParams = computed(() => ({
-  dateFrom: format(selectedPeriod.value.from, 'yyyy-MM-dd'),
-  dateTo: format(selectedPeriod.value.to, 'yyyy-MM-dd'),
-  metric: 'totalSpent' as ReceiptAnalyticsMetric,
-  priceBasis: 'paid' as ReceiptAnalyticsPriceBasis,
-  seriesBy: 'store' as ReceiptAnalyticsSeriesBy,
-  granularity: 'month' as ReceiptAnalyticsGranularity,
-}));
+const DAILY_GROCERY_CATEGORY_NAMES = new Set([
+  'groceries',
+  'household & cleaning',
+  'personal care & hygiene',
+]);
+
+const dailyGroceryCategoryIds = computed<string[]>(() => {
+  const ids: string[] = [];
+  const walk = (nodes: FormattedCategory[], inSubtree = false) => {
+    for (const node of nodes) {
+      const isMatch = inSubtree || DAILY_GROCERY_CATEGORY_NAMES.has(node.name.trim().toLowerCase());
+      if (isMatch) {
+        ids.push(node.id);
+      }
+      if (node.subCategories?.length) {
+        walk(node.subCategories, isMatch);
+      }
+    }
+  };
+  walk(categoriesStore.formattedCategories);
+  return ids;
+});
+
+const overviewScopeTabs = computed<PillTabItem[]>(() => [
+  { value: 'all', label: t('analytics.receiptItems.overview.scopeAll') },
+  { value: 'groceries', label: t('analytics.receiptItems.overview.scopeGroceries') },
+  { value: 'other', label: t('analytics.receiptItems.overview.scopeOther') },
+]);
+
+const overviewParams = computed(() => {
+  const groceryIds = dailyGroceryCategoryIds.value;
+  return {
+    categoryIds: overviewScope.value === 'groceries' && groceryIds.length ? groceryIds : undefined,
+    excludeCategoryIds: overviewScope.value === 'other' && groceryIds.length ? groceryIds : undefined,
+    dateFrom: format(selectedPeriod.value.from, 'yyyy-MM-dd'),
+    dateTo: format(selectedPeriod.value.to, 'yyyy-MM-dd'),
+    metric: 'totalSpent' as ReceiptAnalyticsMetric,
+    priceBasis: 'paid' as ReceiptAnalyticsPriceBasis,
+    seriesBy: 'store' as ReceiptAnalyticsSeriesBy,
+    granularity: 'month' as ReceiptAnalyticsGranularity,
+  };
+});
 
 const { data: overviewAnalytics, isLoading: isOverviewLoading } = useQuery({
   queryKey: computed(() => ['receipt-analytics', 'overview', overviewParams.value]),
@@ -444,32 +488,48 @@ const handleProcessOne = async ({ attachment }: { attachment: UnprocessedReceipt
   }
 };
 
+const handleCancelBatch = () => {
+  batchCancelled.value = true;
+};
+
 const handleProcessAll = async () => {
   const list = [...(unprocessed.value ?? [])];
   if (!list.length) return;
+  batchCancelled.value = false;
   batchProgress.value = { done: 0, total: list.length };
   let failed = 0;
+  let processed = 0;
 
   try {
     for (const attachment of list) {
+      if (batchCancelled.value) break;
       try {
         await processSingleAttachment({ attachment, skipInvalidate: true });
       } catch {
         failed += 1;
       }
-      batchProgress.value = { done: batchProgress.value.done + 1, total: list.length };
+      processed += 1;
+      batchProgress.value = { done: processed, total: list.length };
     }
   } finally {
+    const wasCancelled = batchCancelled.value;
+    batchCancelled.value = false;
     batchProgress.value = null;
     await invalidateAll();
-  }
 
-  const succeeded = list.length - failed;
-  addSuccessNotification(
-    failed
-      ? t('analytics.receiptItems.notifications.batchPartial', { succeeded, total: list.length, failed })
-      : t('analytics.receiptItems.notifications.batchDone', { total: list.length }),
-  );
+    if (wasCancelled) {
+      addSuccessNotification(
+        t('analytics.receiptItems.notifications.batchCancelled', { done: processed, total: list.length }),
+      );
+    } else {
+      const succeeded = processed - failed;
+      addSuccessNotification(
+        failed
+          ? t('analytics.receiptItems.notifications.batchPartial', { succeeded, total: processed, failed })
+          : t('analytics.receiptItems.notifications.batchDone', { total: processed }),
+      );
+    }
+  }
 };
 </script>
 
@@ -481,6 +541,12 @@ const handleProcessAll = async () => {
     <!-- TAB 1: INFLATION & STORES (zero-filter simple view) -->
     <template v-if="activeTab === 'inflation'">
       <ReportControls v-model:period="selectedPeriod">
+        <PillTabs
+          :model-value="overviewScope"
+          :items="overviewScopeTabs"
+          size="sm"
+          @update:model-value="overviewScope = $event as OverviewScope"
+        />
         <div class="relative w-full min-w-[200px] sm:w-64">
           <SearchIcon class="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2" />
           <input
@@ -939,8 +1005,8 @@ const handleProcessAll = async () => {
     <!-- TAB 2: CHART & FILTERS (simplified default view with collapsible More filters) -->
     <template v-else-if="activeTab === 'chart'">
       <ReportControls v-model:period="selectedPeriod">
-        <Button type="button" variant="ghost" size="sm" @click="resetChartFilters">
-          {{ $t('analytics.dataQuality.resetDismissed') }}
+        <Button v-if="hasActiveChartFilters" type="button" variant="ghost" size="sm" @click="resetChartFilters">
+          {{ $t('analytics.receiptItems.filters.reset') }}
         </Button>
         <Button type="button" variant="outline" size="sm" @click="showMoreFilters = !showMoreFilters">
           <span>{{ $t('analytics.receiptItems.filters.moreFilters') }}</span>
@@ -1627,24 +1693,35 @@ const handleProcessAll = async () => {
           <p class="text-muted-foreground text-sm">
             {{ $t('analytics.receiptItems.unprocessed.description') }}
           </p>
-          <Button
-            v-if="unprocessed?.length"
-            type="button"
-            size="sm"
-            :disabled="Boolean(batchProgress) || Boolean(processingAttachmentId)"
-            @click="handleProcessAll"
-          >
-            <LoaderCircleIcon v-if="batchProgress" class="mr-1.5 size-4 animate-spin" />
-            <PlayIcon v-else class="mr-1.5 size-4" />
-            {{
-              batchProgress
-                ? $t('analytics.receiptItems.unprocessed.progress', {
-                    done: batchProgress.done,
-                    total: batchProgress.total,
-                  })
-                : $t('analytics.receiptItems.unprocessed.processAll', { count: unprocessed.length })
-            }}
-          </Button>
+          <div v-if="unprocessed?.length" class="flex items-center gap-2">
+            <Button
+              v-if="batchProgress"
+              type="button"
+              variant="outline"
+              size="sm"
+              :disabled="batchCancelled"
+              @click="handleCancelBatch"
+            >
+              {{ $t('analytics.receiptItems.unprocessed.cancel') }}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              :disabled="Boolean(batchProgress) || Boolean(processingAttachmentId)"
+              @click="handleProcessAll"
+            >
+              <LoaderCircleIcon v-if="batchProgress" class="mr-1.5 size-4 animate-spin" />
+              <PlayIcon v-else class="mr-1.5 size-4" />
+              {{
+                batchProgress
+                  ? $t('analytics.receiptItems.unprocessed.progress', {
+                      done: batchProgress.done,
+                      total: batchProgress.total,
+                    })
+                  : $t('analytics.receiptItems.unprocessed.processAll', { count: unprocessed.length })
+              }}
+            </Button>
+          </div>
         </div>
 
         <!-- Batch progress bar -->
@@ -1669,7 +1746,11 @@ const handleProcessAll = async () => {
                 <div class="flex items-center gap-2">
                   <span class="truncate text-sm font-medium">{{ att.filename }}</span>
                   <StatusBadge :variant="att.itemsExtractionStatus === 'failed' ? 'destructive' : 'warning'">
-                    {{ att.itemsExtractionStatus ?? 'pending' }}
+                    {{
+                      $t(
+                        `analytics.receiptItems.unprocessed.status.${att.itemsExtractionStatus === 'failed' ? 'failed' : 'pending'}`,
+                      )
+                    }}
                   </StatusBadge>
                 </div>
                 <div class="text-muted-foreground text-xs tabular-nums">

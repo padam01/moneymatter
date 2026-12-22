@@ -6,6 +6,7 @@ import {
   type AnalyticsNormalizedEntry,
   computeCategoryBreakdown,
   computePersonalInflation,
+  computeStoreBasketComparison,
   computeStoreComparison,
   computeTagBreakdown,
 } from '@services/receipt-items/receipt-analytics.service';
@@ -139,6 +140,115 @@ describe('Receipt items unit helpers', () => {
         purchaseCount: 2,
         diffFromCheapestPercent: 25,
       });
+    });
+  });
+
+  describe('computeStoreBasketComparison', () => {
+    const sparId = asRecordId({ value: '11111111-1111-4111-8111-111111111111' });
+    const aldiId = asRecordId({ value: '22222222-2222-4222-8222-222222222222' });
+    const lidlId = asRecordId({ value: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' });
+    const p1 = asRecordId({ value: '33333333-3333-4333-8333-333333333333' });
+    const p2 = asRecordId({ value: '44444444-4444-4444-8444-444444444444' });
+    const p3 = asRecordId({ value: '55555555-5555-4555-8555-555555555555' });
+    const pExcluded = asRecordId({ value: '66666666-6666-4666-8666-666666666666' });
+
+    const makeEntry = ({
+      payeeId,
+      storeName,
+      productId,
+      productName,
+      price,
+      excludeFromPriceAnalytics,
+    }: {
+      payeeId: RecordId;
+      storeName: string;
+      productId: RecordId;
+      productName: string;
+      price: number;
+      excludeFromPriceAnalytics?: boolean;
+    }): AnalyticsNormalizedEntry => ({
+      dateStr: '2026-10-01',
+      payeeId,
+      storeName,
+      productId,
+      productName,
+      productDefaultUnit: 'pcs',
+      excludeFromPriceAnalytics,
+      categoryId: null,
+      categoryName: null,
+      categoryColor: null,
+      baseTotalSpent: price,
+      effectiveQuantity: 1,
+      effectiveUnitPrice: price,
+    });
+
+    it('excludes entries marked with excludeFromPriceAnalytics from basket and shared products', () => {
+      const entries: AnalyticsNormalizedEntry[] = [
+        makeEntry({ payeeId: aldiId, storeName: 'Aldi', productId: p1, productName: 'Milk', price: 400 }),
+        makeEntry({ payeeId: sparId, storeName: 'Spar', productId: p1, productName: 'Milk', price: 500 }),
+        makeEntry({
+          payeeId: aldiId,
+          storeName: 'Aldi',
+          productId: pExcluded,
+          productName: 'Deposit Bottle',
+          price: 1000,
+          excludeFromPriceAnalytics: true,
+        }),
+        makeEntry({
+          payeeId: sparId,
+          storeName: 'Spar',
+          productId: pExcluded,
+          productName: 'Deposit Bottle',
+          price: 50,
+          excludeFromPriceAnalytics: true,
+        }),
+      ];
+
+      const { storeBasketComparison, sharedProducts } = computeStoreBasketComparison({ entries });
+      expect(sharedProducts).toHaveLength(1);
+      expect(sharedProducts[0]?.productId).toBe(p1);
+      expect(storeBasketComparison).toHaveLength(2);
+      expect(storeBasketComparison[0]?.storeName).toBe('Aldi');
+      expect(storeBasketComparison[0]?.sharedProductCount).toBe(1);
+      expect(storeBasketComparison[0]?.avgDiffVsCheapestPercent).toBe(0);
+      expect(storeBasketComparison[1]?.storeName).toBe('Spar');
+      expect(storeBasketComparison[1]?.avgDiffVsCheapestPercent).toBe(25);
+    });
+
+    it('prioritizes stores meeting minSharedForRanking (3) over 1-item cheaper outliers', () => {
+      const entries: AnalyticsNormalizedEntry[] = [
+        // 3 shared products between Aldi and Spar; Aldi is cheaper on 2, Spar on 1
+        makeEntry({ payeeId: aldiId, storeName: 'Aldi', productId: p1, productName: 'Milk', price: 400 }),
+        makeEntry({ payeeId: sparId, storeName: 'Spar', productId: p1, productName: 'Milk', price: 500 }),
+        makeEntry({ payeeId: aldiId, storeName: 'Aldi', productId: p2, productName: 'Bread', price: 500 }),
+        makeEntry({ payeeId: sparId, storeName: 'Spar', productId: p2, productName: 'Bread', price: 600 }),
+        makeEntry({ payeeId: aldiId, storeName: 'Aldi', productId: p3, productName: 'Eggs', price: 900 }),
+        makeEntry({ payeeId: sparId, storeName: 'Spar', productId: p3, productName: 'Eggs', price: 1000 }),
+        // Lidl only shares 1 product (Eggs) and is the cheapest on that single item
+        makeEntry({ payeeId: lidlId, storeName: 'Lidl', productId: p3, productName: 'Eggs', price: 700 }),
+      ];
+
+      const { storeBasketComparison } = computeStoreBasketComparison({ entries });
+      expect(storeBasketComparison.map((r) => r.storeName)).toEqual(['Aldi', 'Spar', 'Lidl']);
+      expect(storeBasketComparison[2]).toMatchObject({
+        storeName: 'Lidl',
+        sharedProductCount: 1,
+        avgDiffVsCheapestPercent: 0,
+      });
+    });
+
+    it('falls back to maxSharedCount when no store reaches 3 shared products', () => {
+      const entries: AnalyticsNormalizedEntry[] = [
+        makeEntry({ payeeId: aldiId, storeName: 'Aldi', productId: p1, productName: 'Milk', price: 400 }),
+        makeEntry({ payeeId: sparId, storeName: 'Spar', productId: p1, productName: 'Milk', price: 500 }),
+        makeEntry({ payeeId: aldiId, storeName: 'Aldi', productId: p2, productName: 'Bread', price: 500 }),
+        makeEntry({ payeeId: sparId, storeName: 'Spar', productId: p2, productName: 'Bread', price: 600 }),
+        // Lidl only shares 1 product and is cheapest on it, so it ranks behind the 2-product stores
+        makeEntry({ payeeId: lidlId, storeName: 'Lidl', productId: p2, productName: 'Bread', price: 350 }),
+      ];
+
+      const { storeBasketComparison } = computeStoreBasketComparison({ entries });
+      expect(storeBasketComparison.map((r) => r.storeName)).toEqual(['Aldi', 'Spar', 'Lidl']);
     });
   });
 

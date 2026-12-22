@@ -20,6 +20,10 @@ export const updateProductTool = defineTool({
       .optional()
       .describe('Base unit for analytics (pcs, kg, l), or null to clear.'),
     categoryId: recordId().nullable().optional().describe('Category id for auto-split sync, or null to clear.'),
+    excludeFromPriceAnalytics: z
+      .boolean()
+      .optional()
+      .describe('When true, exclude this product group from unit-price and inflation analytics while keeping totalSpent.'),
     tagIds: z
       .array(recordId())
       .max(50)
@@ -33,6 +37,7 @@ export const updateProductTool = defineTool({
       name: args.name,
       defaultUnit: args.defaultUnit,
       categoryId: args.categoryId,
+      excludeFromPriceAnalytics: args.excludeFromPriceAnalytics,
       tagIds: args.tagIds,
     }),
 });

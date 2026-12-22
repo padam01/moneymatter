@@ -15,6 +15,7 @@ export interface ProductModel {
   normalizedName: string;
   defaultUnit: string | null;
   categoryId: RecordId | null;
+  excludeFromPriceAnalytics: boolean;
   createdAt: string;
   updatedAt: string;
 }

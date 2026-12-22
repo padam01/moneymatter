@@ -158,6 +158,7 @@ const updateProductSchema = z.object({
     name: z.string().trim().min(1).max(200).optional(),
     defaultUnit: z.enum(BASE_PRODUCT_UNITS).nullable().optional(),
     categoryId: recordId().nullable().optional(),
+    excludeFromPriceAnalytics: z.boolean().optional(),
     tagIds: z.array(recordId()).max(50).optional(),
   }),
 });
@@ -175,6 +176,7 @@ const analyticsSchema = z.object({
   query: z.object({
     productIds: z.preprocess((value) => toStringArray({ value }), z.array(recordId()).optional()),
     categoryIds: z.preprocess((value) => toStringArray({ value }), z.array(recordId()).optional()),
+    excludeCategoryIds: z.preprocess((value) => toStringArray({ value }), z.array(recordId()).optional()),
     tagIds: z.preprocess((value) => toStringArray({ value }), z.array(recordId()).optional()),
     payeeIds: z.preprocess((value) => toStringArray({ value }), z.array(recordId()).optional()),
     brands: z.preprocess((value) => toStringArray({ value }), z.array(z.string().max(120)).optional()),
@@ -199,6 +201,7 @@ export const updateProductController = createController(updateProductSchema, asy
     name: body.name,
     defaultUnit: body.defaultUnit,
     categoryId: body.categoryId,
+    excludeFromPriceAnalytics: body.excludeFromPriceAnalytics,
     tagIds: body.tagIds,
   });
   return { data };
@@ -228,6 +231,7 @@ export const receiptItemsAnalyticsController = createController(analyticsSchema,
     userId: user.id,
     productIds: query.productIds,
     categoryIds: query.categoryIds,
+    excludeCategoryIds: query.excludeCategoryIds,
     tagIds: query.tagIds,
     payeeIds: query.payeeIds,
     brands: query.brands,
