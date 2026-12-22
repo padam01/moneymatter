@@ -17,6 +17,7 @@ import {
   withDateOrder,
 } from '@common/lib/zod/custom-types';
 import { requestTimezone } from '@controllers/helpers/request-timezone';
+import { CacheClient } from '@js/utils/cache';
 import { getBalanceHistoryReport } from '@services/stats/reports/balance-history.report';
 import { getCashFlowReport } from '@services/stats/reports/cash-flow.report';
 import { getCombinedBalanceHistoryReport } from '@services/stats/reports/combined-balance-history.report';
@@ -38,9 +39,38 @@ import {
 } from '@services/stats/reports/spendings-by-categories.report';
 import { getTotalBalanceReport } from '@services/stats/reports/total-balance.report';
 import { getVentureContributionsReport } from '@services/stats/reports/venture-contributions.report';
+import { createHash } from 'node:crypto';
 import { z } from 'zod';
 
 import { createController } from './helpers/controller-factory';
+
+const STATS_CACHE_TTL_SECONDS = 30;
+const statsCache = new CacheClient({ logPrefix: 'StatsCache', ttl: STATS_CACHE_TTL_SECONDS });
+
+const cachedStatsReport = async <T>({
+  report,
+  userId,
+  params,
+  load,
+}: {
+  report: string;
+  userId: number;
+  params: unknown;
+  load: () => Promise<T>;
+}): Promise<T> => {
+  if (process.env.NODE_ENV === 'test') {
+    return load();
+  }
+  const digest = createHash('sha1').update(JSON.stringify(params)).digest('hex').slice(0, 16);
+  const key = `stats:${report}:${userId}:${digest}`;
+  const cached = await statsCache.read(key);
+  if (cached !== null) {
+    return cached as T;
+  }
+  const result = await load();
+  await statsCache.write({ key, value: result });
+  return result;
+};
 
 const statsScopeQuery = {
   accountIds: optionalCommaSeparatedIds(),
@@ -90,10 +120,24 @@ export const getSpendingsByCategories = createController(spendingsByCategoriesSc
   const params = { userId: user.id, ...filters, timezone: await requestTimezone({ req }) };
 
   if (groupByType) {
-    return { data: await getSpendingsByCategoriesByTypeReport(params) };
+    return {
+      data: await cachedStatsReport({
+        report: 'spendings-by-type',
+        userId: user.id,
+        params,
+        load: () => getSpendingsByCategoriesByTypeReport(params),
+      }),
+    };
   }
 
-  return { data: await getSpendingsByCategoriesReport({ ...params, transactionType }) };
+  return {
+    data: await cachedStatsReport({
+      report: 'spendings',
+      userId: user.id,
+      params: { ...params, transactionType },
+      load: () => getSpendingsByCategoriesReport({ ...params, transactionType }),
+    }),
+  };
 });
 
 const monthlySpendingsByCategoriesSchema = z.object({
@@ -111,16 +155,22 @@ export const getMonthlySpendingsByCategories = createController(
   monthlySpendingsByCategoriesSchema,
   async ({ user, query, req }) => {
     const { from, to, categoryIds, excludePlanned, includeRecurring } = query;
+    const params = {
+      userId: user.id,
+      from,
+      to,
+      categoryIds,
+      excludePlanned,
+      includeRecurring,
+      timezone: await requestTimezone({ req }),
+    };
 
     return {
-      data: await getMonthlySpendingsByCategoriesReport({
+      data: await cachedStatsReport({
+        report: 'spendings-monthly',
         userId: user.id,
-        from,
-        to,
-        categoryIds,
-        excludePlanned,
-        includeRecurring,
-        timezone: await requestTimezone({ req }),
+        params,
+        load: () => getMonthlySpendingsByCategoriesReport(params),
       }),
     };
   },
@@ -172,9 +222,17 @@ const cashFlowSchema = z.object({
   ),
 });
 
-export const getCashFlow = createController(cashFlowSchema, async ({ user, query, req }) => ({
-  data: await getCashFlowReport({ userId: user.id, ...query, timezone: await requestTimezone({ req }) }),
-}));
+export const getCashFlow = createController(cashFlowSchema, async ({ user, query, req }) => {
+  const params = { userId: user.id, ...query, timezone: await requestTimezone({ req }) };
+  return {
+    data: await cachedStatsReport({
+      report: 'cash-flow',
+      userId: user.id,
+      params,
+      load: () => getCashFlowReport(params),
+    }),
+  };
+});
 
 const netWorthDriversSchema = z.object({
   query: withDateOrder(
@@ -305,13 +363,21 @@ const wrappedSchema = z.object({
   }),
 });
 
-export const getWrapped = createController(wrappedSchema, async ({ user, query, req }) => ({
-  data: await getWrappedReport({
+export const getWrapped = createController(wrappedSchema, async ({ user, query, req }) => {
+  const params = {
     userId: user.id,
     year: query.year,
     timezone: await requestTimezone({ req }),
-  }),
-}));
+  };
+  return {
+    data: await cachedStatsReport({
+      report: 'wrapped',
+      userId: user.id,
+      params,
+      load: () => getWrappedReport(params),
+    }),
+  };
+});
 
 const dataQualitySchema = z.object({
   query: z.object({
@@ -321,12 +387,20 @@ const dataQualitySchema = z.object({
   }),
 });
 
-export const getDataQuality = createController(dataQualitySchema, async ({ user, query, req }) => ({
-  data: await getDataQualityReport({
+export const getDataQuality = createController(dataQualitySchema, async ({ user, query, req }) => {
+  const params = {
     userId: user.id,
     receiptThreshold: query.receiptThreshold,
     strictDuplicates: query.strictDuplicates,
     excludedCategoryIds: query.excludedCategoryIds,
     timezone: await requestTimezone({ req }),
-  }),
-}));
+  };
+  return {
+    data: await cachedStatsReport({
+      report: 'data-quality',
+      userId: user.id,
+      params,
+      load: () => getDataQualityReport(params),
+    }),
+  };
+});

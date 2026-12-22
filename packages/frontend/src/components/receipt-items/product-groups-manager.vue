@@ -56,6 +56,7 @@ const MASS_QUICK_PACKS: Array<{ label: string; size: number; unit: string }> = [
   { label: '330g', size: 330, unit: 'g' },
   { label: '450g', size: 450, unit: 'g' },
   { label: '500g', size: 500, unit: 'g' },
+  { label: '1kg', size: 1, unit: 'kg' },
 ];
 const VOLUME_QUICK_PACKS: Array<{ label: string; size: number; unit: string }> = [
   { label: '250ml', size: 250, unit: 'ml' },
@@ -74,12 +75,23 @@ const isCountItemUnit = (unit: string | null | undefined): boolean => {
 const quickPacksForProduct = (defaultUnit: string | null) =>
   defaultUnit === 'l' ? VOLUME_QUICK_PACKS : MASS_QUICK_PACKS;
 
-const needsQuickPack = (item: ProductDetailItem, defaultUnit: string | null): boolean => {
+const needsQuickPack = (
+  item: ProductDetailItem,
+  defaultUnit: string | null,
+  aliases: Array<{ rawName: string; defaultPackageSize?: number | null }> = [],
+): boolean => {
   if (!isCountItemUnit(item.unit)) return false;
   if (defaultUnit !== 'kg' && defaultUnit !== 'l') return false;
-  // Already normalized to a fractional/different weight or volume than raw quantity
-  if (item.normalizedQuantity !== null && item.normalizedQuantity > 0 && item.normalizedQuantity !== item.quantity) {
-    return false;
+  if (item.normalizedQuantity !== null && item.normalizedQuantity > 0) {
+    if (item.normalizedQuantity !== item.quantity) return false;
+    // 1 kg / 1000 g / 1 l packages yield normalizedQuantity === quantity; check alias or rawName.
+    const rawLower = item.rawName.trim().toLowerCase();
+    const hasAliasPack = aliases.some(
+      (a) => a.rawName.trim().toLowerCase() === rawLower && (a.defaultPackageSize ?? 0) > 0,
+    );
+    if (hasAliasPack || /\b(?:1\s*(?:kg|l|liter)|1000\s*(?:g|ml))\b/i.test(item.rawName)) {
+      return false;
+    }
   }
   return true;
 };
@@ -794,7 +806,7 @@ const handleMerge = async () => {
                         <span v-if="item.brand"> · {{ item.brand }}</span>
                       </div>
                       <div
-                        v-if="needsQuickPack(item, product.defaultUnit)"
+                        v-if="needsQuickPack(item, product.defaultUnit, expandedDetails.aliases)"
                         class="mt-1.5 flex flex-wrap items-center gap-1"
                       >
                         <button

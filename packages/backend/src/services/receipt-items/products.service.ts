@@ -48,7 +48,7 @@ export async function listProducts({ userId, search }: { userId: number; search?
   const countUnits = new Set(['', 'db', 'pcs', 'pc', 'piece', 'cs', 'csomag', 'pack', 'box', 'bag', 'can', 'bottle']);
 
   // Run separate GROUP BY / FK lookups instead of a 3-way multi-collection join, which causes a Cartesian explosion.
-  const [itemCountRows, aliasCountRows, tagRows, massVolItems] = await Promise.all([
+  const [itemCountRows, aliasCountRows, tagRows, massVolItems, massVolAliases] = await Promise.all([
     ReceiptItems.findAll({
       attributes: ['productId', [fn('COUNT', col('id')), 'count']],
       where: { userId, productId: { [Op.in]: productIds } },
@@ -68,14 +68,34 @@ export async function listProducts({ userId, search }: { userId: number; search?
     }) as unknown as Promise<Array<{ productId: RecordId; tagId: RecordId }>>,
     massVolIds.length
       ? (ReceiptItems.findAll({
-          attributes: ['productId', 'quantity', 'unit', 'normalizedQuantity'],
+          attributes: ['productId', 'quantity', 'unit', 'normalizedQuantity', 'rawName'],
           where: { userId, productId: { [Op.in]: massVolIds } },
           raw: true,
         }) as unknown as Promise<
-          Array<{ productId: RecordId; quantity: string | number; unit: string | null; normalizedQuantity: string | number | null }>
+          Array<{
+            productId: RecordId;
+            quantity: string | number;
+            unit: string | null;
+            normalizedQuantity: string | number | null;
+            rawName: string;
+          }>
+        >)
+      : Promise.resolve([]),
+    massVolIds.length
+      ? (ProductAliases.findAll({
+          attributes: ['productId', 'normalizedName', 'defaultPackageSize'],
+          where: { userId, productId: { [Op.in]: massVolIds }, defaultPackageSize: { [Op.gt]: 0 } },
+          raw: true,
+        }) as unknown as Promise<
+          Array<{ productId: RecordId; normalizedName: string; defaultPackageSize: string | number | null }>
         >)
       : Promise.resolve([]),
   ]);
+
+  const aliasesWithPackSize = new Set(
+    massVolAliases.map((alias) => `${alias.productId}:${alias.normalizedName}`),
+  );
+  const defaultUnitById = new Map(products.map((p) => [p.id, p.defaultUnit]));
 
   const missingPackSizeByProduct = new Map<RecordId, number>();
   for (const row of massVolItems) {
@@ -83,8 +103,18 @@ export async function listProducts({ userId, search }: { userId: number; search?
     if (!countUnits.has(unitKey)) continue;
     const qty = Number(row.quantity);
     const norm = row.normalizedQuantity == null ? null : Number(row.normalizedQuantity);
-    if (norm === null || norm <= 0 || norm === qty) {
+    if (norm === null || norm <= 0) {
       missingPackSizeByProduct.set(row.productId, (missingPackSizeByProduct.get(row.productId) ?? 0) + 1);
+      continue;
+    }
+    if (norm === qty) {
+      const normalizedRaw = normalizeProductText({ raw: row.rawName });
+      const hasAliasPackSize = aliasesWithPackSize.has(`${row.productId}:${normalizedRaw}`);
+      const inferred = normalizeReceiptItemQuantity({ quantity: qty, unit: row.unit, rawName: row.rawName });
+      const matchesDefaultUnit = inferred.normalizedUnit !== null && inferred.normalizedUnit === defaultUnitById.get(row.productId);
+      if (!hasAliasPackSize && !matchesDefaultUnit) {
+        missingPackSizeByProduct.set(row.productId, (missingPackSizeByProduct.get(row.productId) ?? 0) + 1);
+      }
     }
   }
 

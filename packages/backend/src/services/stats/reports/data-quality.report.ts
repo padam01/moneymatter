@@ -41,17 +41,35 @@ const notesMatch = (a: string, b: string): boolean => {
   return false;
 };
 
-const mapTx = (tx: Transactions, timezone: string): DataQualityTxItem => ({
+interface RawDataQualityTx {
+  id: string;
+  time: Date | string;
+  amount: string | number;
+  refAmount: string | number;
+  currencyCode: string;
+  note: string | null;
+  categoryId: string | null;
+  accountId: string;
+  payeeId: string | null;
+  transactionType: string;
+}
+
+const mapTx = (
+  tx: RawDataQualityTx,
+  timezone: string,
+  categoryNameMap: Map<string, string>,
+  accountNameMap: Map<string, string>,
+): DataQualityTxItem => ({
   id: tx.id,
   date: toZonedDateString({ date: new Date(tx.time), timezone }),
-  amount: Math.abs(tx.amount.toNumber()),
-  refAmount: Math.abs(tx.refAmount.toNumber()),
+  amount: Math.abs(Number(tx.amount)),
+  refAmount: Math.abs(Number(tx.refAmount)),
   currencyCode: tx.currencyCode,
   note: tx.note ?? '',
   categoryId: tx.categoryId ?? null,
-  categoryName: tx.category?.name ?? null,
+  categoryName: tx.categoryId ? (categoryNameMap.get(tx.categoryId) ?? null) : null,
   accountId: tx.accountId,
-  accountName: tx.account?.name ?? null,
+  accountName: accountNameMap.get(tx.accountId) ?? null,
   transactionType: tx.transactionType === TRANSACTION_TYPES.income ? 'income' : 'expense',
 });
 
@@ -75,54 +93,66 @@ export const getDataQualityReport = async ({
     excludedCategoryIds ?? userSettings.dataQuality?.excludedReceiptCategoryIds ?? [],
   );
 
-  const [baseCurrency, allNonTransferTxs, receiptTxIdsRaw, products, productTags, portfolios] = await Promise.all([
-    getBaseCurrency({ userId }),
-    Transactions.findAll({
-      where: {
-        userId,
-        transferNature: TRANSACTION_TRANSFER_NATURE.not_transfer,
-        transactionType: { [Op.in]: [TRANSACTION_TYPES.expense, TRANSACTION_TYPES.income] },
-        isPlanned: false,
-      },
-      include: [
-        { model: Categories, attributes: ['id', 'name'], required: false },
-        { model: Accounts, attributes: ['id', 'name'], required: false },
-      ],
-      attributes: [
-        'id',
-        'time',
-        'amount',
-        'refAmount',
-        'currencyCode',
-        'note',
-        'categoryId',
-        'accountId',
-        'payeeId',
-        'transactionType',
-      ],
-      order: [['time', 'DESC']],
-    }),
-    ReceiptItems.findAll({
-      where: { userId },
-      attributes: ['transactionId'],
-      group: ['transactionId'],
-      raw: true,
-    }),
-    Products.findAll({
-      where: { userId },
-      attributes: ['id', 'name', 'defaultUnit', 'categoryId'],
-      order: [['name', 'ASC']],
-    }),
-    ProductTags.findAll({
-      attributes: ['productId', 'tagId'],
-      raw: true,
-    }),
-    Portfolios.findAll({
-      where: { userId },
-      attributes: ['id', 'name'],
-    }),
-  ]);
+  const [baseCurrency, allNonTransferTxs, receiptTxIdsRaw, products, productTags, portfolios, categories, accounts] =
+    await Promise.all([
+      getBaseCurrency({ userId }),
+      Transactions.findAll({
+        where: {
+          userId,
+          transferNature: TRANSACTION_TRANSFER_NATURE.not_transfer,
+          transactionType: { [Op.in]: [TRANSACTION_TYPES.expense, TRANSACTION_TYPES.income] },
+          isPlanned: false,
+        },
+        attributes: [
+          'id',
+          'time',
+          'amount',
+          'refAmount',
+          'currencyCode',
+          'note',
+          'categoryId',
+          'accountId',
+          'payeeId',
+          'transactionType',
+        ],
+        order: [['time', 'DESC']],
+        raw: true,
+      }) as unknown as Promise<RawDataQualityTx[]>,
+      ReceiptItems.findAll({
+        where: { userId },
+        attributes: ['transactionId'],
+        group: ['transactionId'],
+        raw: true,
+      }),
+      Products.findAll({
+        where: { userId },
+        attributes: ['id', 'name', 'defaultUnit', 'categoryId'],
+        order: [['name', 'ASC']],
+        raw: true,
+      }),
+      ProductTags.findAll({
+        attributes: ['productId', 'tagId'],
+        raw: true,
+      }),
+      Portfolios.findAll({
+        where: { userId },
+        attributes: ['id', 'name'],
+        raw: true,
+      }),
+      Categories.findAll({
+        where: { userId },
+        attributes: ['id', 'name'],
+        raw: true,
+      }),
+      Accounts.findAll({
+        where: { userId },
+        attributes: ['id', 'name'],
+        raw: true,
+      }),
+    ]);
 
+  const categoryNameMap = new Map<string, string>(categories.map((c) => [c.id, c.name]));
+  const accountNameMap = new Map<string, string>(accounts.map((a) => [a.id, a.name]));
   const currencyCode = baseCurrency?.currencyCode ?? 'HUF';
   const txWithReceiptSet = new Set<string>(receiptTxIdsRaw.map((r) => String(r.transactionId)));
 
@@ -136,33 +166,33 @@ export const getDataQualityReport = async ({
 
   // 1. Uncategorized transactions
   const uncategorizedAll = allNonTransferTxs.filter(
-    (tx) => !tx.categoryId || (tx.category?.name ?? '').toLowerCase().includes('uncategorized'),
+    (tx) => !tx.categoryId || (categoryNameMap.get(tx.categoryId) ?? '').toLowerCase().includes('uncategorized'),
   );
 
   // 2. Expenses without payee
   const noPayeeAll = allNonTransferTxs
     .filter((tx) => tx.transactionType === TRANSACTION_TYPES.expense && !tx.payeeId)
-    .sort((a, b) => Math.abs(b.refAmount.toNumber()) - Math.abs(a.refAmount.toNumber()));
+    .sort((a, b) => Math.abs(Number(b.refAmount)) - Math.abs(Number(a.refAmount)));
 
   // 3. Large expenses without receipt line items (skip excluded categories)
   const largeNoReceiptAll = allNonTransferTxs
     .filter(
       (tx) =>
         tx.transactionType === TRANSACTION_TYPES.expense &&
-        Math.abs(tx.refAmount.toNumber()) >= receiptThreshold &&
+        Math.abs(Number(tx.refAmount)) >= receiptThreshold &&
         !txWithReceiptSet.has(tx.id) &&
         !(tx.categoryId && excludedCategorySet.has(tx.categoryId)),
     )
-    .sort((a, b) => Math.abs(b.refAmount.toNumber()) - Math.abs(a.refAmount.toNumber()));
+    .sort((a, b) => Math.abs(Number(b.refAmount)) - Math.abs(Number(a.refAmount)));
 
   // 4. Potential duplicates: same accountId, transactionType, and amount within ±2 days.
   // In strict mode (default), also require matching payee, similar note, or both blank.
   const duplicatePairs: DataQualityDuplicatePair[] = [];
   const usedPairKeys = new Set<string>();
-  const byBucket = new Map<string, Transactions[]>();
+  const byBucket = new Map<string, RawDataQualityTx[]>();
 
   for (const tx of allNonTransferTxs) {
-    const roundedAmt = Math.abs(tx.amount.toNumber()).toFixed(2);
+    const roundedAmt = Math.abs(Number(tx.amount)).toFixed(2);
     const key = `${tx.accountId}|${tx.transactionType}|${roundedAmt}`;
     const bucket = byBucket.get(key) ?? [];
     bucket.push(tx);
@@ -191,9 +221,12 @@ export const getDataQualityReport = async ({
           usedPairKeys.add(pairKey);
           duplicatePairs.push({
             dateDiffDays: diffDays,
-            amount: Math.abs(a.amount.toNumber()),
+            amount: Math.abs(Number(a.amount)),
             currencyCode: a.currencyCode,
-            transactions: [mapTx(a, timezone), mapTx(b, timezone)],
+            transactions: [
+              mapTx(a, timezone, categoryNameMap, accountNameMap),
+              mapTx(b, timezone, categoryNameMap, accountNameMap),
+            ],
           });
         }
       }
@@ -242,6 +275,7 @@ export const getDataQualityReport = async ({
       },
       attributes: ['id', 'date', 'amount', 'currencyCode', 'fromPortfolioId', 'toPortfolioId', 'description'],
       order: [['date', 'DESC']],
+      raw: true,
     });
 
     for (const tr of transferRows) {
@@ -250,7 +284,7 @@ export const getDataQualityReport = async ({
       unlinkedPortfolioTransfers.push({
         id: tr.id,
         date: tr.date,
-        amount: Math.abs(tr.amount.toNumber()),
+        amount: Math.abs(Number(tr.amount)),
         currencyCode: tr.currencyCode,
         direction: isDeposit ? 'deposit' : 'withdrawal',
         portfolioId,
@@ -294,9 +328,13 @@ export const getDataQualityReport = async ({
     receiptThreshold,
     totalIssues,
     counts,
-    uncategorizedTransactions: uncategorizedAll.slice(0, 50).map((tx) => mapTx(tx, timezone)),
-    noPayeeExpenses: noPayeeAll.slice(0, 50).map((tx) => mapTx(tx, timezone)),
-    largeNoReceiptExpenses: largeNoReceiptAll.slice(0, 100).map((tx) => mapTx(tx, timezone)),
+    uncategorizedTransactions: uncategorizedAll
+      .slice(0, 50)
+      .map((tx) => mapTx(tx, timezone, categoryNameMap, accountNameMap)),
+    noPayeeExpenses: noPayeeAll.slice(0, 50).map((tx) => mapTx(tx, timezone, categoryNameMap, accountNameMap)),
+    largeNoReceiptExpenses: largeNoReceiptAll
+      .slice(0, 100)
+      .map((tx) => mapTx(tx, timezone, categoryNameMap, accountNameMap)),
     potentialDuplicates: duplicatePairs.slice(0, 300),
     incompleteProducts,
     unlinkedPortfolioTransfers,
