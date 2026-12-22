@@ -391,7 +391,13 @@ const formatUnitPrice = ({
   return label ? `${formatMoney({ value, currencyCode })}/${label}` : formatMoney({ value, currencyCode });
 };
 
-const processSingleAttachment = async ({ attachment }: { attachment: UnprocessedReceiptAttachment }) => {
+const processSingleAttachment = async ({
+  attachment,
+  skipInvalidate = false,
+}: {
+  attachment: UnprocessedReceiptAttachment;
+  skipInvalidate?: boolean;
+}) => {
   processingAttachmentId.value = attachment.attachmentId;
   try {
     const extracted = await extractAttachmentReceiptItems({ attachmentId: attachment.attachmentId });
@@ -414,7 +420,9 @@ const processSingleAttachment = async ({ attachment }: { attachment: Unprocessed
         position: item.position,
       })),
     });
-    await invalidateAll();
+    if (!skipInvalidate) {
+      await invalidateAll();
+    }
     return extracted.items.length;
   } finally {
     processingAttachmentId.value = null;
@@ -442,16 +450,20 @@ const handleProcessAll = async () => {
   batchProgress.value = { done: 0, total: list.length };
   let failed = 0;
 
-  for (const attachment of list) {
-    try {
-      await processSingleAttachment({ attachment });
-    } catch {
-      failed += 1;
+  try {
+    for (const attachment of list) {
+      try {
+        await processSingleAttachment({ attachment, skipInvalidate: true });
+      } catch {
+        failed += 1;
+      }
+      batchProgress.value = { done: batchProgress.value.done + 1, total: list.length };
     }
-    batchProgress.value = { done: batchProgress.value.done + 1, total: list.length };
+  } finally {
+    batchProgress.value = null;
+    await invalidateAll();
   }
 
-  batchProgress.value = null;
   const succeeded = list.length - failed;
   addSuccessNotification(
     failed
