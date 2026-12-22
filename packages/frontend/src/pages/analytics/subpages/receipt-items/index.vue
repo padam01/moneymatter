@@ -100,7 +100,7 @@ const selectedTagIds = ref<string[]>([]);
 const selectedPayeeIds = ref<string[]>([]);
 const selectedBrands = ref<string[]>([]);
 const metric = ref<ReceiptAnalyticsMetric>('totalSpent');
-const priceBasis = ref<ReceiptAnalyticsPriceBasis>('paid');
+const priceBasis = ref<ReceiptAnalyticsPriceBasis>('original');
 const seriesBy = ref<ReceiptAnalyticsSeriesBy>('store');
 const granularity = ref<ReceiptAnalyticsGranularity>('purchase');
 
@@ -233,7 +233,7 @@ const activeMoreFiltersCount = computed(
     (selectedBrands.value.length ? 1 : 0) +
     (seriesBy.value !== 'store' ? 1 : 0) +
     (granularity.value !== 'purchase' ? 1 : 0) +
-    (priceBasis.value !== 'paid' ? 1 : 0),
+    (priceBasis.value !== 'original' ? 1 : 0),
 );
 
 const hasActiveChartFilters = computed(
@@ -251,7 +251,7 @@ const resetChartFilters = () => {
   selectedBrands.value = [];
   seriesBy.value = 'store';
   granularity.value = 'purchase';
-  priceBasis.value = 'paid';
+  priceBasis.value = 'original';
   selectedPeriod.value = {
     from: startOfDay(subMonths(new Date(), 6)),
     to: endOfDay(new Date()),
@@ -265,8 +265,8 @@ const metricTabs = computed<PillTabItem[]>(() => [
 ]);
 
 const priceBasisTabs = computed<PillTabItem[]>(() => [
-  { value: 'paid', label: t('analytics.receiptItems.priceBasis.paid') },
   { value: 'original', label: t('analytics.receiptItems.priceBasis.original') },
+  { value: 'paid', label: t('analytics.receiptItems.priceBasis.paid') },
 ]);
 
 const analyticsParams = computed(() => ({
@@ -320,7 +320,7 @@ const overviewParams = computed(() => {
     dateFrom: format(selectedPeriod.value.from, 'yyyy-MM-dd'),
     dateTo: format(selectedPeriod.value.to, 'yyyy-MM-dd'),
     metric: 'totalSpent' as ReceiptAnalyticsMetric,
-    priceBasis: 'paid' as ReceiptAnalyticsPriceBasis,
+    priceBasis: priceBasis.value,
     seriesBy: 'store' as ReceiptAnalyticsSeriesBy,
     granularity: 'month' as ReceiptAnalyticsGranularity,
   };
@@ -546,6 +546,12 @@ const handleProcessAll = async () => {
           :items="overviewScopeTabs"
           size="sm"
           @update:model-value="overviewScope = $event as OverviewScope"
+        />
+        <PillTabs
+          :model-value="priceBasis"
+          :items="priceBasisTabs"
+          size="sm"
+          @update:model-value="priceBasis = $event as ReceiptAnalyticsPriceBasis"
         />
         <div class="relative w-full min-w-[200px] sm:w-64">
           <SearchIcon class="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2" />
@@ -1353,7 +1359,6 @@ const handleProcessAll = async () => {
                 }}
               </StatusBadge>
               <PillTabs
-                v-if="showMoreFilters || priceBasis !== 'paid'"
                 size="sm"
                 :model-value="priceBasis"
                 :items="priceBasisTabs"
