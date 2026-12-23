@@ -24,5 +24,6 @@ router.get('/earliest-transaction-date', statsController.getEarliestTransactionD
 router.get('/wrapped', statsController.getWrapped);
 router.get('/data-quality', statsController.getDataQuality);
 router.post('/simulator', statsController.runSimulator);
+router.get('/life-graph', statsController.getLifeGraph);
 
 export default router;

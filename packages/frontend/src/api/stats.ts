@@ -25,6 +25,8 @@ import type {
   DataQualityResponse,
   SimulatorRequest,
   SimulatorResponse,
+  LifeGraphPeriod,
+  LifeGraphResponse,
 } from '@bt/shared/types';
 import { format } from 'date-fns';
 
@@ -480,4 +482,8 @@ export const getDataQuality = async ({
 
 export const runSimulator = async (payload: SimulatorRequest = {}): Promise<SimulatorResponse> => {
   return api.post('/stats/simulator', payload);
+};
+
+export const getLifeGraph = async ({ period = '1y' }: { period?: LifeGraphPeriod } = {}): Promise<LifeGraphResponse> => {
+  return api.get('/stats/life-graph', { period });
 };

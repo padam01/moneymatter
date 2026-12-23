@@ -19,7 +19,31 @@
       "paymentCalendar": "Payment Calendar",
       "wrapped": "Year Wrapped",
       "dataQuality": "Data Quality",
-      "simulator": "What-If Simulator"
+      "simulator": "What-If Simulator",
+      "lifeGraph": "Life-Projects Graph"
+    },
+    "lifeGraph": {
+      "subtitle": "Interactive knowledge graph connecting your receipts, stores, and transactions into real-world life projects",
+      "loadError": "Failed to load life-projects graph.",
+      "periods": {
+        "3m": "3M",
+        "6m": "6M",
+        "1y": "1Y",
+        "all": "All"
+      },
+      "toggles": {
+        "payees": "Stores / Payees",
+        "products": "Top Items"
+      },
+      "inspector": {
+        "title": "Project Inspector",
+        "totalSpend": "Total spend",
+        "share": "Share of spend",
+        "workHours": "Work-hours cost",
+        "topPayees": "Top stores",
+        "topItems": "Top items",
+        "selectHint": "Click any cluster node on the graph or in the list to inspect its breakdown."
+      }
     },
     "simulator": {
       "subtitle": "Monte Carlo financial digital twin calibrated from your real cash flow, Need/Want spending, and investments",

@@ -26,6 +26,7 @@ import { getDataQualityReport } from '@services/stats/reports/data-quality.repor
 import { getEarliestTransactionDateReport } from '@services/stats/reports/earliest-transaction-date.report';
 import { getWrappedReport } from '@services/stats/reports/wrapped.report';
 import { runSimulatorReport } from '@services/stats/reports/simulator.report';
+import { getLifeGraphReport } from '@services/stats/reports/life-graph.report';
 import { getExpensesAmountForPeriodReport } from '@services/stats/reports/expenses-amount-for-period.report';
 import { getInvestmentContributionsReport } from '@services/stats/reports/investment-contributions.report';
 import { getLoanPrincipalOutOfSpendingReport } from '@services/stats/reports/loan-principal-out-of-spending.report';
@@ -443,5 +444,19 @@ export const runSimulator = createController(simulatorSchema, async ({ user, bod
     userId: user.id,
     timezone: await requestTimezone({ req }),
     ...body,
+  }),
+}));
+
+const lifeGraphSchema = z.object({
+  query: z.object({
+    period: z.enum(['3m', '6m', '1y', 'all']).optional(),
+  }),
+});
+
+export const getLifeGraph = createController(lifeGraphSchema, async ({ user, query, req }) => ({
+  data: await getLifeGraphReport({
+    userId: user.id,
+    period: query.period,
+    timezone: await requestTimezone({ req }),
   }),
 }));

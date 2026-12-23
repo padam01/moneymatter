@@ -205,6 +205,11 @@ const routes: RouteRecordRaw[] = [
             component: () => import('@/pages/analytics/subpages/simulator/index.vue'),
           },
           {
+            path: 'life-graph',
+            name: ROUTES_NAMES.analyticsLifeGraph,
+            component: () => import('@/pages/analytics/subpages/life-graph/index.vue'),
+          },
+          {
             path: 'investment-calculator',
             name: ROUTES_NAMES.analyticsInvestmentCalculator,
             component: () => import('@/pages/analytics/subpages/investment-calculator/index.vue'),
