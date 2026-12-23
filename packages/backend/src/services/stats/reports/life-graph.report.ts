@@ -223,7 +223,7 @@ export const getLifeGraphReport = async ({
       ? ReceiptItems.findAll({
           where: { userId, transactionId: { [Op.in]: txIds } },
           attributes: ['id', 'transactionId', 'rawName', 'totalPrice', 'productId'],
-          include: [{ model: Products, attributes: ['id', 'canonicalName'], required: false }],
+          include: [{ model: Products, attributes: ['id', 'name'], required: false }],
         })
       : Promise.resolve([]),
     txIds.length > 0
@@ -293,12 +293,12 @@ export const getLifeGraphReport = async ({
     const txItems = itemsByTx.get(tx.id);
 
     if (txItems && txItems.length > 0) {
-      const itemsSum = txItems.reduce((s, it) => s + Math.abs(Number(it.totalPrice) || 0), 0);
+      const itemsSum = txItems.reduce((s, it) => s + Math.abs(it.totalPrice.toNumber()), 0);
       const scale = itemsSum > 0 ? txAmount / itemsSum : 1;
 
       for (const item of txItems) {
-        const itemLabel = item.product?.canonicalName ?? item.rawName;
-        const rawVal = Math.abs(Number(item.totalPrice) || 0) * scale;
+        const itemLabel = item.product?.name ?? item.rawName;
+        const rawVal = Math.abs(item.totalPrice.toNumber()) * scale;
         const val = rawVal > 0 ? rawVal : txAmount / txItems.length;
         const proj = matchProject(`${itemLabel} ${payeeName} ${catName} ${txTagNames}`);
         const acc = ensureProject(proj);

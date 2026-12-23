@@ -57,7 +57,14 @@ const debouncedKey = refDebounced(simulationKey, 650);
 
 const { data, isPending, isFetching, isError, refetch } = useQuery({
   queryKey: ['stats', 'simulator', debouncedKey],
-  queryFn: () => runSimulator(JSON.parse(debouncedKey.value) as SimulatorRequest),
+  queryFn: () =>
+    runSimulator({
+      ...payload.value,
+      events: payload.value.events?.map((e) => ({
+        ...e,
+        name: e.name.trim() || 'Event',
+      })),
+    }),
   placeholderData: keepPreviousData,
 });
 
