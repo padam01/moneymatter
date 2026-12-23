@@ -72,6 +72,7 @@ export function buildReceiptItemsSystemPrompt({
     'Use standard JSON numbers regardless of whether the receipt prints commas or dots as decimal separators.',
     'Do NOT include non-product lines as items: bottle/container deposits (Pfand, Pant, DRS, Deposit), subtotals, grand totals, VAT/MwSt/Sales Tax summary lines, tips, rounding, loyalty points, or payment lines.',
     'Do NOT emit restaurant/pizza modifier or option lines (e.g. crust choices like "Vastag tésztával", "Sajtos széllel", or single-topping add-on lines) as standalone products — fold any modifier price into the main dish and omit zero-price option lines.',
+    'Set currency to the 3-letter ISO currency code printed for the line items on the receipt (e.g. "HUF", "EUR", "USD", "PLN", "GBP", "CZK"), or null if unclear.',
     'Set isReceipt to false only when the document has no purchasable line items at all (unrelated photo, blank page, contract), and return an empty items array.',
   ].join(' ');
 }
@@ -94,6 +95,7 @@ const aiItemSchema = z.object({
 
 const aiAnswerSchema = z.object({
   isReceipt: z.boolean(),
+  currency: z.string().nullable(),
   items: z.array(aiItemSchema),
 });
 
@@ -196,12 +198,14 @@ export async function extractReceiptItems({
   bytes,
   payeeId = null,
   transactionTotal = null,
+  transactionCurrency = null,
   allowOperatorKey = false,
 }: {
   userId: number;
   bytes: Buffer;
   payeeId?: RecordId | null;
   transactionTotal?: number | null;
+  transactionCurrency?: string | null;
   allowOperatorKey?: boolean;
 }): Promise<ExtractReceiptItemsResult> {
   const mimeType = detectMimeType({ bytes });
@@ -402,11 +406,16 @@ export async function extractReceiptItems({
   let itemsTotal = Number(items.reduce((sum, item) => sum + item.totalPrice, 0).toFixed(4));
   const absTxTotal = transactionTotal !== null ? Math.abs(transactionTotal) : null;
 
-  // Auto-scale foreign-currency invoices (e.g. USD/EUR/PLN receipt against HUF transaction)
+  // Auto-scale foreign-currency invoices (e.g. EUR/USD/PLN receipt against HUF/USD transaction)
+  // when the detected receipt currency differs from the transaction currency, or as a fallback
   // when the extracted sum differs from the transaction total by >= 5x.
+  const receiptCurrency = answer.currency?.trim().toUpperCase() || null;
+  const txCurrency = transactionCurrency?.trim().toUpperCase() || null;
+  const currencyDiffers = Boolean(receiptCurrency && txCurrency && receiptCurrency !== txCurrency);
+
   if (absTxTotal !== null && absTxTotal > 0 && itemsTotal > 0 && items.length > 0) {
     const ratio = absTxTotal / itemsTotal;
-    if (ratio >= 5 || ratio <= 0.2) {
+    if (currencyDiffers || ratio >= 5 || ratio <= 0.2) {
       const scaleMoney = (val: number | null): number | null =>
         val !== null ? Number((val * ratio).toFixed(2)) : null;
 
@@ -428,6 +437,8 @@ export async function extractReceiptItems({
 
       logger.info('[Receipt Items] Scaled foreign-currency items to transaction total', {
         userId,
+        receiptCurrency,
+        transactionCurrency: txCurrency,
         originalItemsTotal: itemsTotal,
         transactionTotal: absTxTotal,
         ratio: Number(ratio.toFixed(4)),

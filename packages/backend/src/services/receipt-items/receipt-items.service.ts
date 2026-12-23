@@ -109,6 +109,7 @@ export async function extractItemsFromAttachment({
       bytes,
       payeeId: tx.payeeId ?? null,
       transactionTotal: tx.amount.toNumber(),
+      transactionCurrency: tx.currencyCode,
       allowOperatorKey,
     });
 
