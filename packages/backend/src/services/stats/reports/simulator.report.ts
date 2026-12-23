@@ -1,4 +1,6 @@
 import {
+  ACCOUNT_CATEGORIES,
+  ACCOUNT_STATUSES,
   type SimulatorCalibration,
   type SimulatorEvent,
   type SimulatorMonthPoint,
@@ -7,16 +9,14 @@ import {
   SUBSCRIPTION_FREQUENCIES,
   TRANSACTION_TYPES,
 } from '@bt/shared/types';
-import { getReportBaseCurrencyDecimals } from '@common/lib/currency-precision';
 import { toZonedDateString } from '@common/utils/date';
+import Accounts from '@models/accounts.model';
 import Subscriptions from '@models/subscriptions.model';
 import Tags from '@models/tags.model';
 import TransactionTags from '@models/transaction-tags.model';
 import { getBaseCurrency } from '@models/users-currencies.model';
 import { getPortfolioSummaries } from '@services/investments/portfolios/get-portfolio-summaries.service';
-import { getTotalBalance } from '@services/stats/get-total-balance';
 import { statsTransactions } from '@services/stats/stats-transactions';
-import { getUserSettings } from '@services/user-settings/get-user-settings';
 import { addMonths, format, startOfMonth, subMonths } from 'date-fns';
 import { Op } from 'sequelize';
 
@@ -276,40 +276,47 @@ export const runSimulatorReport = async ({
   const todayStr = toZonedDateString({ date: now, timezone });
   const lookbackStart = format(startOfMonth(subMonths(now, 11)), 'yyyy-MM-dd');
 
-  const [decimals, baseCurrency, settings, portfolios, tags, subscriptions] = await Promise.all([
-    getReportBaseCurrencyDecimals({ userId }),
+  const [baseCurrency, portfolios, tags, subscriptions, liquidAccounts] = await Promise.all([
     getBaseCurrency({ userId }),
-    getUserSettings({ userId }),
     getPortfolioSummaries({ userId }).catch(() => []),
     Tags.findAll({ where: { userId }, attributes: ['id', 'name'], raw: true }),
     Subscriptions.findAll({ where: { userId, isActive: true }, raw: true }),
-  ]);
-
-  const [totalMinor, txResult] = await Promise.all([
-    getTotalBalance({
-      userId,
-      date: todayStr,
-      includeCreditLimit: settings.includeCreditLimitInStats,
-      decimals,
-      timezone,
-    }),
-    statsTransactions({
-      access: { accessibleTo: userId },
-      planned: 'exclude',
-      refunds: 'ignore',
-      loanPrincipal: 'gross',
-      transfers: 'exclude',
-      window: { from: lookbackStart, to: todayStr, timezone },
+    Accounts.findAll({
       where: {
-        transactionType: {
-          [Op.in]: [TRANSACTION_TYPES.income, TRANSACTION_TYPES.expense],
+        userId,
+        status: ACCOUNT_STATUSES.active,
+        excludeFromStats: false,
+        accountCategory: {
+          [Op.in]: [
+            ACCOUNT_CATEGORIES.general,
+            ACCOUNT_CATEGORIES.cash,
+            ACCOUNT_CATEGORIES.currentAccount,
+            ACCOUNT_CATEGORIES.saving,
+          ],
         },
       },
-      attributes: ['id', 'time', 'refAmount', 'transactionType'],
+      attributes: ['id', 'refCurrentBalance'],
     }),
   ]);
 
-  const startingCash = round2(totalMinor / 10 ** decimals);
+  const txResult = await statsTransactions({
+    access: { accessibleTo: userId },
+    planned: 'exclude',
+    refunds: 'ignore',
+    loanPrincipal: 'gross',
+    transfers: 'exclude',
+    window: { from: lookbackStart, to: todayStr, timezone },
+    where: {
+      transactionType: {
+        [Op.in]: [TRANSACTION_TYPES.income, TRANSACTION_TYPES.expense],
+      },
+    },
+    attributes: ['id', 'time', 'refAmount', 'transactionType'],
+  });
+
+  const startingCash = round2(
+    liquidAccounts.reduce((sum, acc) => sum + acc.refCurrentBalance.toNumber(), 0),
+  );
   const startingInvestments = round2(
     portfolios.reduce((sum, p) => sum + (Number(p.totalPortfolioValueInBaseCurrency) || 0), 0),
   );

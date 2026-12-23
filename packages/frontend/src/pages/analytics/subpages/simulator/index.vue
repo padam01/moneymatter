@@ -1,13 +1,15 @@
 <script setup lang="ts">
 import { runSimulator } from '@/api/stats';
+import InputField from '@/components/fields/input-field.vue';
 import { Button } from '@/components/lib/ui/button';
 import { Callout } from '@/components/lib/ui/callout';
 import { Card } from '@/components/lib/ui/card';
+import { Slider } from '@/components/lib/ui/slider';
 import { useFormatCurrency } from '@/composable/formatters';
 import type { SimulatorEvent, SimulatorRequest } from '@bt/shared/types';
-import { useQuery } from '@tanstack/vue-query';
+import { keepPreviousData, useQuery } from '@tanstack/vue-query';
 import { refDebounced } from '@vueuse/core';
-import { PlusIcon, RotateCcwIcon, Trash2Icon, TriangleAlertIcon } from '@lucide/vue';
+import { Loader2Icon, PlusIcon, RotateCcwIcon, Trash2Icon, TriangleAlertIcon } from '@lucide/vue';
 import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 
@@ -26,6 +28,12 @@ const wantAdjustmentPct = ref(0);
 const incomeAdjustmentPct = ref(0);
 const events = ref<SimulatorEvent[]>([]);
 
+const toNumber = (val: string | number | null | undefined, fallback = 0): number => {
+  if (val === null || val === undefined || val === '') return fallback;
+  const num = Number(val);
+  return Number.isFinite(num) ? num : fallback;
+};
+
 const payload = computed<SimulatorRequest>(() => ({
   horizonMonths: horizonMonths.value,
   simulations: 800,
@@ -38,11 +46,19 @@ const payload = computed<SimulatorRequest>(() => ({
   events: events.value,
 }));
 
-const debouncedPayload = refDebounced(payload, 250);
+// Exclude event names from the reactive key so renaming an event never triggers a re-simulation.
+const simulationKey = computed(() =>
+  JSON.stringify({
+    ...payload.value,
+    events: events.value.map(({ name: _name, ...rest }) => rest),
+  }),
+);
+const debouncedKey = refDebounced(simulationKey, 650);
 
 const { data, isPending, isFetching, isError, refetch } = useQuery({
-  queryKey: ['stats', 'simulator', debouncedPayload],
-  queryFn: () => runSimulator(debouncedPayload.value),
+  queryKey: ['stats', 'simulator', debouncedKey],
+  queryFn: () => runSimulator(JSON.parse(debouncedKey.value) as SimulatorRequest),
+  placeholderData: keepPreviousData,
 });
 
 const nextId = () => `ev-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -253,7 +269,7 @@ const endingDelta = computed(() => {
                 </button>
               </div>
 
-              <span v-if="isFetching" class="text-muted-foreground text-xs">…</span>
+              <Loader2Icon v-if="isFetching" class="text-muted-foreground size-4 animate-spin" />
             </div>
 
             <SimulatorFanChart
@@ -323,77 +339,65 @@ const endingDelta = computed(() => {
             </div>
           </Card>
 
-          <Card class="space-y-3 p-4 text-xs">
+          <Card class="space-y-3 p-4">
             <h3 class="text-sm font-semibold">{{ $t('analytics.simulator.controls.title') }}</h3>
 
-            <label class="block space-y-1">
-              <div class="flex justify-between">
-                <span>{{ $t('analytics.simulator.controls.horizon') }}</span>
+            <div class="space-y-2">
+              <div class="flex justify-between text-xs">
+                <span class="text-muted-foreground">{{ $t('analytics.simulator.controls.horizon') }}</span>
                 <span class="font-semibold">{{ horizonMonths }}</span>
               </div>
-              <input v-model.number="horizonMonths" type="range" min="12" max="60" step="6" class="w-full" />
-            </label>
-
-            <label class="block space-y-1">
-              <span class="block">{{ $t('analytics.simulator.controls.safetyBuffer') }}</span>
-              <input
-                v-model.number="safetyBuffer"
-                type="number"
-                step="50000"
-                class="border-input bg-background w-full rounded-md border px-2.5 py-1.5 text-xs"
+              <Slider
+                :model-value="horizonMonths"
+                :min="12"
+                :max="60"
+                :step="6"
+                @update:model-value="horizonMonths = $event"
               />
-            </label>
+            </div>
 
-            <div class="grid grid-cols-2 gap-2">
-              <label class="block space-y-1">
-                <span>{{ $t('analytics.simulator.controls.wantAdjust') }}</span>
-                <input
-                  v-model.number="wantAdjustmentPct"
-                  type="number"
-                  min="-100"
-                  max="200"
-                  step="5"
-                  class="border-input bg-background w-full rounded-md border px-2 py-1 text-xs"
-                />
-              </label>
-              <label class="block space-y-1">
-                <span>{{ $t('analytics.simulator.controls.incomeAdjust') }}</span>
-                <input
-                  v-model.number="incomeAdjustmentPct"
-                  type="number"
-                  min="-100"
-                  max="200"
-                  step="5"
-                  class="border-input bg-background w-full rounded-md border px-2 py-1 text-xs"
-                />
-              </label>
-              <label class="block space-y-1">
-                <span>{{ $t('analytics.simulator.controls.inflation') }}</span>
-                <input
-                  v-model.number="annualInflationPct"
-                  type="number"
-                  min="-10"
-                  max="50"
-                  step="0.5"
-                  class="border-input bg-background w-full rounded-md border px-2 py-1 text-xs"
-                />
-              </label>
-              <label class="block space-y-1">
-                <span>{{ $t('analytics.simulator.controls.returnPct') }}</span>
-                <input
-                  v-model.number="annualReturnPct"
-                  type="number"
-                  min="-30"
-                  max="40"
-                  step="0.5"
-                  class="border-input bg-background w-full rounded-md border px-2 py-1 text-xs"
-                />
-              </label>
+            <InputField
+              :model-value="safetyBuffer"
+              type="number"
+              size="sm"
+              :label="$t('analytics.simulator.controls.safetyBuffer')"
+              @update:model-value="safetyBuffer = toNumber($event, 0)"
+            />
+
+            <div class="grid grid-cols-2 gap-2.5">
+              <InputField
+                :model-value="wantAdjustmentPct"
+                type="number"
+                size="sm"
+                :label="$t('analytics.simulator.controls.wantAdjust')"
+                @update:model-value="wantAdjustmentPct = toNumber($event, 0)"
+              />
+              <InputField
+                :model-value="incomeAdjustmentPct"
+                type="number"
+                size="sm"
+                :label="$t('analytics.simulator.controls.incomeAdjust')"
+                @update:model-value="incomeAdjustmentPct = toNumber($event, 0)"
+              />
+              <InputField
+                :model-value="annualInflationPct"
+                type="number"
+                size="sm"
+                :label="$t('analytics.simulator.controls.inflation')"
+                @update:model-value="annualInflationPct = toNumber($event, 0)"
+              />
+              <InputField
+                :model-value="annualReturnPct"
+                type="number"
+                size="sm"
+                :label="$t('analytics.simulator.controls.returnPct')"
+                @update:model-value="annualReturnPct = toNumber($event, 0)"
+              />
             </div>
           </Card>
 
           <!-- Events Builder -->
-          <Card class="space-y-3 p-4 text-xs">
+          <Card class="space-y-3 p-4">
             <h3 class="text-sm font-semibold">{{ $t('analytics.simulator.events.title') }}</h3>
 
             <div class="flex flex-wrap gap-1.5">
@@ -425,11 +429,12 @@ const endingDelta = computed(() => {
                 :key="ev.id"
                 class="border-border bg-muted/30 space-y-2 rounded-md border p-2.5"
               >
-                <div class="flex items-center gap-2">
-                  <input
+                <div class="flex items-end gap-2">
+                  <InputField
                     v-model="ev.name"
                     type="text"
-                    class="border-input bg-background flex-1 rounded border px-2 py-1 text-xs font-medium"
+                    size="sm"
+                    class="flex-1"
                   />
                   <Button size="icon-sm" variant="ghost" @click="removeEvent(ev.id)">
                     <Trash2Icon class="size-3.5" />
@@ -437,120 +442,101 @@ const endingDelta = computed(() => {
                 </div>
 
                 <div v-if="ev.kind === 'one_time'" class="grid grid-cols-2 gap-2">
-                  <label class="space-y-0.5">
-                    <span class="text-muted-foreground">{{ $t('analytics.simulator.events.monthOffset') }}</span>
-                    <input
-                      v-model.number="ev.monthOffset"
-                      type="number"
-                      min="0"
-                      max="60"
-                      class="border-input bg-background w-full rounded border px-2 py-1"
-                    />
-                  </label>
-                  <label class="space-y-0.5">
-                    <span class="text-muted-foreground">{{ $t('analytics.simulator.events.amount') }}</span>
-                    <input
-                      v-model.number="ev.amount"
-                      type="number"
-                      step="10000"
-                      class="border-input bg-background w-full rounded border px-2 py-1"
-                    />
-                  </label>
+                  <InputField
+                    :model-value="ev.monthOffset"
+                    type="number"
+                    size="sm"
+                    only-positive
+                    :label="$t('analytics.simulator.events.monthOffset')"
+                    @update:model-value="ev.monthOffset = toNumber($event, 0)"
+                  />
+                  <InputField
+                    :model-value="ev.amount"
+                    type="number"
+                    size="sm"
+                    :label="$t('analytics.simulator.events.amount')"
+                    @update:model-value="ev.amount = toNumber($event, 0)"
+                  />
                 </div>
 
                 <div v-else-if="ev.kind === 'recurring'" class="grid grid-cols-2 gap-2">
-                  <label class="space-y-0.5">
-                    <span class="text-muted-foreground">{{ $t('analytics.simulator.events.startMonth') }}</span>
-                    <input
-                      v-model.number="ev.startMonth"
-                      type="number"
-                      min="1"
-                      max="60"
-                      class="border-input bg-background w-full rounded border px-2 py-1"
-                    />
-                  </label>
-                  <label class="space-y-0.5">
-                    <span class="text-muted-foreground">{{ $t('analytics.simulator.events.amount') }}</span>
-                    <input
-                      v-model.number="ev.monthlyAmount"
-                      type="number"
-                      step="5000"
-                      class="border-input bg-background w-full rounded border px-2 py-1"
-                    />
-                  </label>
+                  <InputField
+                    :model-value="ev.startMonth"
+                    type="number"
+                    size="sm"
+                    only-positive
+                    :label="$t('analytics.simulator.events.startMonth')"
+                    @update:model-value="ev.startMonth = Math.max(1, toNumber($event, 1))"
+                  />
+                  <InputField
+                    :model-value="ev.monthlyAmount"
+                    type="number"
+                    size="sm"
+                    :label="$t('analytics.simulator.events.amount')"
+                    @update:model-value="ev.monthlyAmount = toNumber($event, 0)"
+                  />
                 </div>
 
                 <div v-else-if="ev.kind === 'loan'" class="grid grid-cols-2 gap-2">
-                  <label class="space-y-0.5">
-                    <span class="text-muted-foreground">{{ $t('analytics.simulator.events.principal') }}</span>
-                    <input
-                      v-model.number="ev.principal"
-                      type="number"
-                      step="50000"
-                      class="border-input bg-background w-full rounded border px-2 py-1"
-                    />
-                  </label>
-                  <label class="space-y-0.5">
-                    <span class="text-muted-foreground">{{ $t('analytics.simulator.events.downPayment') }}</span>
-                    <input
-                      v-model.number="ev.downPayment"
-                      type="number"
-                      step="50000"
-                      class="border-input bg-background w-full rounded border px-2 py-1"
-                    />
-                  </label>
-                  <label class="space-y-0.5">
-                    <span class="text-muted-foreground">{{ $t('analytics.simulator.events.rate') }}</span>
-                    <input
-                      v-model.number="ev.annualRatePct"
-                      type="number"
-                      step="0.5"
-                      class="border-input bg-background w-full rounded border px-2 py-1"
-                    />
-                  </label>
-                  <label class="space-y-0.5">
-                    <span class="text-muted-foreground">{{ $t('analytics.simulator.events.term') }}</span>
-                    <input
-                      v-model.number="ev.termMonths"
-                      type="number"
-                      min="1"
-                      max="360"
-                      class="border-input bg-background w-full rounded border px-2 py-1"
-                    />
-                  </label>
+                  <InputField
+                    :model-value="ev.principal"
+                    type="number"
+                    size="sm"
+                    only-positive
+                    :label="$t('analytics.simulator.events.principal')"
+                    @update:model-value="ev.principal = toNumber($event, 0)"
+                  />
+                  <InputField
+                    :model-value="ev.downPayment"
+                    type="number"
+                    size="sm"
+                    only-positive
+                    :label="$t('analytics.simulator.events.downPayment')"
+                    @update:model-value="ev.downPayment = toNumber($event, 0)"
+                  />
+                  <InputField
+                    :model-value="ev.annualRatePct"
+                    type="number"
+                    size="sm"
+                    only-positive
+                    :label="$t('analytics.simulator.events.rate')"
+                    @update:model-value="ev.annualRatePct = toNumber($event, 0)"
+                  />
+                  <InputField
+                    :model-value="ev.termMonths"
+                    type="number"
+                    size="sm"
+                    only-positive
+                    :label="$t('analytics.simulator.events.term')"
+                    @update:model-value="ev.termMonths = Math.max(1, toNumber($event, 1))"
+                  />
                 </div>
 
                 <div v-else-if="ev.kind === 'income_pause'" class="grid grid-cols-3 gap-2">
-                  <label class="space-y-0.5">
-                    <span class="text-muted-foreground">{{ $t('analytics.simulator.events.startMonth') }}</span>
-                    <input
-                      v-model.number="ev.startMonth"
-                      type="number"
-                      min="1"
-                      max="60"
-                      class="border-input bg-background w-full rounded border px-2 py-1"
-                    />
-                  </label>
-                  <label class="space-y-0.5">
-                    <span class="text-muted-foreground">{{ $t('analytics.simulator.events.duration') }}</span>
-                    <input
-                      v-model.number="ev.durationMonths"
-                      type="number"
-                      min="1"
-                      max="60"
-                      class="border-input bg-background w-full rounded border px-2 py-1"
-                    />
-                  </label>
-                  <label class="space-y-0.5">
-                    <span class="text-muted-foreground">{{ $t('analytics.simulator.events.dropPct') }}</span>
-                    <input
-                      v-model.number="ev.incomeDropPct"
-                      type="number"
-                      min="0"
-                      max="100"
-                      class="border-input bg-background w-full rounded border px-2 py-1"
-                    />
-                  </label>
+                  <InputField
+                    :model-value="ev.startMonth"
+                    type="number"
+                    size="sm"
+                    only-positive
+                    :label="$t('analytics.simulator.events.startMonth')"
+                    @update:model-value="ev.startMonth = Math.max(1, toNumber($event, 1))"
+                  />
+                  <InputField
+                    :model-value="ev.durationMonths"
+                    type="number"
+                    size="sm"
+                    only-positive
+                    :label="$t('analytics.simulator.events.duration')"
+                    @update:model-value="ev.durationMonths = Math.max(1, toNumber($event, 1))"
+                  />
+                  <InputField
+                    :model-value="ev.incomeDropPct"
+                    type="number"
+                    size="sm"
+                    only-positive
+                    :label="$t('analytics.simulator.events.dropPct')"
+                    @update:model-value="ev.incomeDropPct = Math.min(100, Math.max(0, toNumber($event, 0)))"
+                  />
                 </div>
               </div>
             </div>
