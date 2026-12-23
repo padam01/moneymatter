@@ -9,9 +9,11 @@ import {
 import { toZonedDateString } from '@common/utils/date';
 import { NotFoundError } from '@js/errors';
 import Payees from '@models/payees.model';
+import Transactions from '@models/transactions.model';
 import { getBaseCurrency } from '@models/users-currencies.model';
 import { statsTransactions } from '@services/stats/stats-transactions';
 import { subMonths } from 'date-fns';
+import { Op } from 'sequelize';
 
 interface CityRule extends GeoPresetCity {
   keywords: string[];
@@ -38,9 +40,61 @@ export const CITY_RULES: CityRule[] = [
   { name: 'Balaton', latitude: 46.885, longitude: 17.887, keywords: ['balaton', 'siofok', 'siófok', 'keszthely', 'fured', 'füred', 'tihany'] },
   { name: 'Fertő-tó', latitude: 47.6667, longitude: 16.75, keywords: ['ferto', 'fertő'] },
   { name: 'Wien', latitude: 48.2082, longitude: 16.3738, keywords: ['wien', 'vienna', 'oebb', 'prater', 'becsi'] },
-  { name: 'Prague', latitude: 50.0755, longitude: 14.4378, keywords: ['prague', 'praha', 'regiojet'] },
+  { name: 'Prague', latitude: 50.0755, longitude: 14.4378, keywords: ['prague', 'praha'] },
   { name: 'Bratislava', latitude: 48.1486, longitude: 17.1077, keywords: ['bratislava', 'obchodna'] },
   { name: 'Graz', latitude: 47.0707, longitude: 15.4395, keywords: ['graz'] },
+];
+
+const ONLINE_KEYWORDS = [
+  'steam',
+  'proton',
+  'pebblehost',
+  'aliexpress',
+  'temu',
+  'amazon',
+  'amzn',
+  'apple.com',
+  'microsoft',
+  'netflix',
+  'spotify',
+  'youtube',
+  'openai',
+  'chatgpt',
+  'perplexity',
+  'eneba',
+  'kindle',
+  '1password',
+  'rackhost',
+  'regiojet',
+  'symbolab',
+  'wolfram',
+  'vast.ai',
+  'gmoto',
+  'oem-parts',
+  'motozem',
+  'holokolo',
+  'quad lock',
+  'ifixit',
+  'anker',
+  'voiz',
+  'tixa',
+  'netrisk',
+  'hu-go',
+  'bitpanda',
+  'bet365',
+  'skinport',
+  'audible',
+  'google',
+  'meta',
+  'f1 tv',
+  'disney+',
+  'strava',
+  'etsy',
+  'ebay',
+  'alza',
+  'emag',
+  'bezvado',
+  'onlyfans',
 ];
 
 const round2 = (v: number): number => Math.round(v * 100) / 100;
@@ -61,9 +115,14 @@ const matchCityFromText = (text: string): CityRule | null => {
   return null;
 };
 
+const isAutoOnlineText = (text: string): boolean => {
+  const norm = normalizeText(text);
+  return ONLINE_KEYWORDS.some((kw) => norm.includes(normalizeText(kw)));
+};
+
 const nearestPresetName = (lat: number, lng: number): string => {
   let bestName = `${lat.toFixed(2)}, ${lng.toFixed(2)}`;
-  let bestDist = 0.08; // ~8km threshold
+  let bestDist = 0.08;
   for (const city of CITY_RULES) {
     const d = Math.hypot(city.latitude - lat, city.longitude - lng);
     if (d < bestDist) {
@@ -103,7 +162,9 @@ export const getGeoMapReport = async ({
         transactionType: TRANSACTION_TYPES.expense,
       },
       attributes: ['id', 'time', 'refAmount', 'note', 'payeeId', 'location'],
-      include: [{ model: Payees, attributes: ['id', 'name', 'defaultLocation'], required: false }],
+      include: [
+        { model: Payees, attributes: ['id', 'name', 'defaultLocation', 'isOnline'], required: false },
+      ],
     }),
   ]);
 
@@ -126,6 +187,8 @@ export const getGeoMapReport = async ({
   let mappedTxCount = 0;
   let totalAmount = 0;
   let mappedAmount = 0;
+  let onlineTxCount = 0;
+  let onlineAmount = 0;
 
   for (const tx of txResult.rows) {
     const amount = Math.abs(tx.refAmount.toNumber());
@@ -136,18 +199,22 @@ export const getGeoMapReport = async ({
 
     const payeeName = tx.payee?.name ?? 'Unknown store';
     const payeeLoc = tx.payee?.defaultLocation ?? null;
+    const payeeOnline = Boolean(tx.payee?.isOnline);
     const txLoc = tx.location ?? null;
 
     let lat: number | null = null;
     let lng: number | null = null;
     let cityName: string | null = null;
     let source: 'gps' | 'payee' | 'auto' | null = null;
+    let txIsOnline = false;
 
     if (txLoc && Number.isFinite(txLoc.latitude) && Number.isFinite(txLoc.longitude)) {
       lat = txLoc.latitude;
       lng = txLoc.longitude;
       cityName = nearestPresetName(lat, lng);
       source = 'gps';
+    } else if (payeeOnline) {
+      txIsOnline = true;
     } else if (payeeLoc && Number.isFinite(payeeLoc.latitude) && Number.isFinite(payeeLoc.longitude)) {
       lat = payeeLoc.latitude;
       lng = payeeLoc.longitude;
@@ -160,31 +227,40 @@ export const getGeoMapReport = async ({
         lng = auto.longitude;
         cityName = auto.name;
         source = 'auto';
+      } else if (isAutoOnlineText(`${payeeName} ${tx.note ?? ''}`)) {
+        txIsOnline = true;
       }
     }
 
     if (tx.payee) {
       let row = payeeReviewMap.get(tx.payee.id);
       if (!row) {
-        const autoForPayee =
-          payeeLoc ?? matchCityFromText(`${tx.payee.name} ${tx.note ?? ''}`);
+        const autoCity = !payeeOnline && !payeeLoc ? matchCityFromText(`${tx.payee.name} ${tx.note ?? ''}`) : null;
+        const autoOnline =
+          !payeeOnline && !payeeLoc && !autoCity && isAutoOnlineText(`${tx.payee.name} ${tx.note ?? ''}`);
         row = {
           payeeId: tx.payee.id,
           payeeName: tx.payee.name,
           txCount: 0,
           totalAmount: 0,
-          source: payeeLoc
-            ? 'payee_saved'
-            : autoForPayee
-              ? 'auto_city'
-              : 'unmapped',
-          cityLabel: payeeLoc
-            ? nearestPresetName(payeeLoc.latitude, payeeLoc.longitude)
-            : autoForPayee && 'name' in autoForPayee
-              ? autoForPayee.name
-              : null,
-          latitude: payeeLoc?.latitude ?? autoForPayee?.latitude ?? null,
-          longitude: payeeLoc?.longitude ?? autoForPayee?.longitude ?? null,
+          source: payeeOnline
+            ? 'online'
+            : payeeLoc
+              ? 'payee_saved'
+              : autoCity
+                ? 'auto_city'
+                : autoOnline
+                  ? 'auto_online'
+                  : 'unmapped',
+          cityLabel: payeeOnline || autoOnline
+            ? 'Online'
+            : payeeLoc
+              ? nearestPresetName(payeeLoc.latitude, payeeLoc.longitude)
+              : autoCity
+                ? autoCity.name
+                : null,
+          latitude: payeeLoc?.latitude ?? autoCity?.latitude ?? null,
+          longitude: payeeLoc?.longitude ?? autoCity?.longitude ?? null,
           sampleNote: (tx.note ?? '').trim().slice(0, 80),
         };
         payeeReviewMap.set(tx.payee.id, row);
@@ -193,7 +269,10 @@ export const getGeoMapReport = async ({
       row.totalAmount = round2(row.totalAmount + amount);
     }
 
-    if (lat !== null && lng !== null && cityName && source) {
+    if (txIsOnline) {
+      onlineTxCount += 1;
+      onlineAmount += amount;
+    } else if (lat !== null && lng !== null && cityName && source) {
       mappedTxCount += 1;
       mappedAmount += amount;
       const key = `${cityName}:${lat.toFixed(2)}:${lng.toFixed(2)}`;
@@ -245,6 +324,8 @@ export const getGeoMapReport = async ({
     totalTxCount,
     mappedAmount: round2(mappedAmount),
     totalAmount: round2(totalAmount),
+    onlineTxCount,
+    onlineAmount: round2(onlineAmount),
     clusters,
     payees,
     presets: CITY_RULES.map(({ name, latitude, longitude }) => ({ name, latitude, longitude })),
@@ -256,17 +337,40 @@ export const updateGeoPayeeLocationService = async ({
   payeeId,
   latitude,
   longitude,
+  isOnline = false,
 }: {
   userId: number;
   payeeId: string;
   latitude: number | null;
   longitude: number | null;
+  isOnline?: boolean;
 }) => {
   const payee = await Payees.findOne({ where: { id: payeeId, userId } });
   if (!payee) throw new NotFoundError({ message: 'Payee not found' });
 
+  if (isOnline) {
+    await payee.update({ isOnline: true, defaultLocation: null });
+    return { payeeId: payee.id, isOnline: true, defaultLocation: null };
+  }
+
   const defaultLocation =
     latitude !== null && longitude !== null ? { latitude, longitude } : null;
-  await payee.update({ defaultLocation });
-  return { payeeId: payee.id, defaultLocation };
+  await payee.update({ isOnline: false, defaultLocation });
+
+  // Sync Payee's location onto its transactions that don't have a manual location yet
+  if (defaultLocation) {
+    await Transactions.update(
+      { location: defaultLocation },
+      {
+        where: {
+          userId,
+          payeeId: payee.id,
+          deletedAt: null,
+          location: { [Op.is]: null },
+        },
+      },
+    );
+  }
+
+  return { payeeId: payee.id, isOnline: false, defaultLocation };
 };

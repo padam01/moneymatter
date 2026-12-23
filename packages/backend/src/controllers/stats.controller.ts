@@ -481,6 +481,7 @@ const updateGeoPayeeSchema = z.object({
   body: z.object({
     latitude: z.number().min(-90).max(90).nullable(),
     longitude: z.number().min(-180).max(180).nullable(),
+    isOnline: z.boolean().optional(),
   }),
 });
 
@@ -490,5 +491,6 @@ export const updateGeoPayeeLocation = createController(updateGeoPayeeSchema, asy
     payeeId: params.payeeId,
     latitude: body.latitude,
     longitude: body.longitude,
+    isOnline: body.isOnline,
   }),
 }));

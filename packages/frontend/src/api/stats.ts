@@ -499,6 +499,7 @@ export const updateGeoPayeeLocation = async ({
   payeeId,
   latitude,
   longitude,
+  isOnline,
 }: UpdateGeoPayeeLocationPayload & { payeeId: string }): Promise<{ payeeId: string }> => {
-  return api.patch(`/stats/geo-map/payee/${payeeId}`, { latitude, longitude });
+  return api.patch(`/stats/geo-map/payee/${payeeId}`, { latitude, longitude, isOnline });
 };

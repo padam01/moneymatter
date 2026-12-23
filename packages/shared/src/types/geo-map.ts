@@ -1,6 +1,12 @@
 export type GeoMapPeriod = '3m' | '6m' | '1y' | 'all';
 
-export type GeoLocationSource = 'tx_gps' | 'payee_saved' | 'auto_city' | 'unmapped';
+export type GeoLocationSource =
+  | 'tx_gps'
+  | 'payee_saved'
+  | 'auto_city'
+  | 'online'
+  | 'auto_online'
+  | 'unmapped';
 
 export interface GeoPresetCity {
   name: string;
@@ -39,6 +45,8 @@ export interface GeoMapResponse {
   totalTxCount: number;
   mappedAmount: number;
   totalAmount: number;
+  onlineTxCount: number;
+  onlineAmount: number;
   clusters: GeoCityCluster[];
   payees: GeoPayeeReviewRow[];
   presets: GeoPresetCity[];
@@ -47,4 +55,5 @@ export interface GeoMapResponse {
 export interface UpdateGeoPayeeLocationPayload {
   latitude: number | null;
   longitude: number | null;
+  isOnline?: boolean;
 }

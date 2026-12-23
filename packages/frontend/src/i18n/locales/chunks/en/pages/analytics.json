@@ -41,6 +41,8 @@
       "kpi": {
         "coverage": "Mapped spending",
         "txCoverage": "{mapped} of {total} expenses located",
+        "online": "Online spending",
+        "onlineCount": "{count} online purchases",
         "cities": "Cities visited",
         "topCity": "Top city"
       },
@@ -49,17 +51,22 @@
         "searchPlaceholder": "Search payees...",
         "filters": {
           "all": "All",
-          "auto_city": "Auto-detected",
+          "auto_city": "Auto city",
+          "auto_online": "Auto online",
+          "online": "Online",
           "payee_saved": "Saved",
           "unmapped": "Unmapped"
         },
         "sources": {
           "payee_saved": "Saved",
           "auto_city": "Auto",
+          "online": "Online",
+          "auto_online": "Auto Online",
           "unmapped": "Unmapped",
           "tx_gps": "GPS"
         },
         "pickCity": "Pick city...",
+        "markOnline": "Online",
         "save": "Save",
         "confirm": "Confirm",
         "clear": "Clear",

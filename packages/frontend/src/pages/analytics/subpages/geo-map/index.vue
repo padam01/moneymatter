@@ -7,7 +7,7 @@ import { Card } from '@/components/lib/ui/card';
 import { useFormatCurrency } from '@/composable/formatters';
 import type { GeoCityCluster, GeoLocationSource, GeoMapPeriod, GeoPayeeReviewRow } from '@bt/shared/types';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
-import { CheckIcon, MapPinIcon, TriangleAlertIcon, XIcon } from '@lucide/vue';
+import { CheckIcon, GlobeIcon, MapPinIcon, TriangleAlertIcon, XIcon } from '@lucide/vue';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
@@ -24,7 +24,7 @@ const selectedCluster = ref<GeoCityCluster | null>(null);
 
 // Review state
 const searchQuery = ref('');
-const sourceFilter = ref<'all' | 'auto_city' | 'payee_saved' | 'unmapped'>('all');
+const sourceFilter = ref<'all' | 'auto_city' | 'auto_online' | 'online' | 'payee_saved' | 'unmapped'>('all');
 const draftCoords = ref<Record<string, { lat: string; lng: string }>>({});
 
 const mapContainerRef = ref<HTMLElement | null>(null);
@@ -159,12 +159,19 @@ const saveRow = (row: GeoPayeeReviewRow) => {
 
 const clearRow = (row: GeoPayeeReviewRow) => {
   draftCoords.value[row.payeeId] = { lat: '', lng: '' };
-  updateMutation.mutate({ payeeId: row.payeeId, latitude: null, longitude: null });
+  updateMutation.mutate({ payeeId: row.payeeId, latitude: null, longitude: null, isOnline: false });
+};
+
+const markOnlineRow = (row: GeoPayeeReviewRow) => {
+  draftCoords.value[row.payeeId] = { lat: '', lng: '' };
+  updateMutation.mutate({ payeeId: row.payeeId, latitude: null, longitude: null, isOnline: true });
 };
 
 const sourceBadgeClass = (src: GeoLocationSource) => {
   if (src === 'payee_saved') return 'bg-blue-500/15 text-blue-400';
   if (src === 'auto_city') return 'bg-purple-500/15 text-purple-400';
+  if (src === 'online') return 'bg-cyan-500/15 text-cyan-400';
+  if (src === 'auto_online') return 'bg-teal-500/15 text-teal-400';
   if (src === 'tx_gps') return 'bg-emerald-500/15 text-emerald-400';
   return 'bg-muted text-muted-foreground';
 };
@@ -223,12 +230,20 @@ const sourceBadgeClass = (src: GeoLocationSource) => {
 
     <template v-if="data">
       <!-- KPI Strip -->
-      <div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
+      <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <Card class="p-4">
           <div class="text-muted-foreground text-xs">{{ $t('analytics.geoMap.kpi.coverage') }}</div>
           <div class="mt-1 text-xl font-bold">{{ formatBaseCurrency(data.mappedAmount) }}</div>
           <div class="text-muted-foreground mt-0.5 text-xs">
             {{ $t('analytics.geoMap.kpi.txCoverage', { mapped: data.mappedTxCount, total: data.totalTxCount }) }}
+          </div>
+        </Card>
+
+        <Card class="p-4">
+          <div class="text-muted-foreground text-xs">{{ $t('analytics.geoMap.kpi.online') }}</div>
+          <div class="mt-1 text-xl font-bold text-cyan-400">{{ formatBaseCurrency(data.onlineAmount) }}</div>
+          <div class="text-muted-foreground mt-0.5 text-xs">
+            {{ $t('analytics.geoMap.kpi.onlineCount', { count: data.onlineTxCount }) }}
           </div>
         </Card>
 
@@ -309,7 +324,7 @@ const sourceBadgeClass = (src: GeoLocationSource) => {
 
           <div class="bg-muted inline-flex flex-wrap rounded-md p-0.5 text-xs">
             <button
-              v-for="f in (['all', 'auto_city', 'payee_saved', 'unmapped'] as const)"
+              v-for="f in (['all', 'auto_city', 'auto_online', 'online', 'payee_saved', 'unmapped'] as const)"
               :key="f"
               type="button"
               class="rounded px-2.5 py-1 font-medium transition-colors"
@@ -390,7 +405,17 @@ const sourceBadgeClass = (src: GeoLocationSource) => {
               </Button>
 
               <Button
-                v-if="row.source === 'payee_saved'"
+                size="sm"
+                :variant="row.source === 'online' ? 'default' : 'outline'"
+                :disabled="updateMutation.isPending.value"
+                @click="markOnlineRow(row)"
+              >
+                <GlobeIcon class="mr-1 size-3" />
+                {{ $t('analytics.geoMap.review.markOnline') }}
+              </Button>
+
+              <Button
+                v-if="row.source === 'payee_saved' || row.source === 'online'"
                 size="icon-sm"
                 variant="ghost"
                 :title="$t('analytics.geoMap.review.clear')"

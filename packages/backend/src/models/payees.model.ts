@@ -57,6 +57,13 @@ export default class Payees extends Model {
   defaultLocation!: TransactionLocation | null;
 
   @Column({
+    type: DataType.BOOLEAN,
+    allowNull: false,
+    defaultValue: false,
+  })
+  isOnline!: boolean;
+
+  @Column({
     type: DataType.STRING(253),
     allowNull: true,
   })
