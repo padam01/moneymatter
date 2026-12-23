@@ -38,6 +38,7 @@ interface BaseUpdationPayload {
   parentId?: string | null;
   defaultTagIds?: string[];
   applyDefaultTagsOnAiCategorization?: boolean;
+  isArchived?: boolean;
 }
 export async function editCustomCategory({ raw, ...params }: BaseUpdationPayload & { raw?: false }): Promise<Response>;
 export async function editCustomCategory({
@@ -59,6 +60,20 @@ export async function editCustomCategory({
   });
 
   return result;
+}
+
+export async function applyCategoryTagsToExisting<R extends boolean | undefined = undefined>({
+  id,
+  raw,
+}: {
+  id: string;
+  raw?: R;
+}) {
+  return helpers.makeRequest<{ updatedTransactionsCount: number }, R>({
+    method: 'post',
+    url: `/categories/${id}/apply-tags`,
+    raw,
+  });
 }
 
 /**

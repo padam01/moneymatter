@@ -80,7 +80,9 @@
         "loadError": "Couldn't load the chart",
         "return": "Return",
         "gain": "Gain",
-        "returnCaption": "Return excludes deposits and withdrawals, so a deposit never shows as a jump."
+        "returnCaption": "Return excludes deposits and withdrawals, so a deposit never shows as a jump.",
+        "estimatedPrices": "No market price on some days for {securities}. Those days count them at what you paid.",
+        "estimatedPricesTruncated": "No market price on some days for {securities} and {count} more. Those days count them at what you paid."
       },
       "stats": {
         "totalValue": "Total value",
@@ -195,6 +197,8 @@
       },
       "closedPositions": "Closed positions ({count})",
       "stalePrice": "Last available price. Market value and gains may be outdated.",
+      "valuedAtCost": "At cost",
+      "valuedAtCostHint": "This security has no price yet, so the holding is valued at what you paid for it.",
       "deleteHolding": {
         "ariaLabel": "Delete holding",
         "title": "Delete holding",
@@ -469,6 +473,10 @@
     "notFoundDescription": "This holding isn't in the portfolio or was deleted.",
     "backToPortfolio": "Back to portfolio",
     "loadError": "Couldn't load this holding.",
+    "manualPrice": {
+      "badge": "Manual price",
+      "manage": "Manage custom investment"
+    },
     "sections": {
       "transactions": "Transactions",
       "openLots": "Open lots"

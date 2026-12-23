@@ -56,9 +56,11 @@
   "categories": {
     "notFound": "Category with provided id does not exist.",
     "systemCannotBeMoved": "System categories cannot be moved.",
+    "systemCannotBeArchived": "System categories can't be archived.",
     "parentNotFound": "Category with such parentId doesn't exist.",
     "systemParentForbidden": "System categories cannot be used as a parent.",
     "defaultCannotBeDeleted": "This category holds uncategorized transactions and cannot be deleted.",
+    "defaultCannotBeArchived": "The default category can't be archived or be under an archived category. Choose another default category.",
     "ownParent": "Category cannot be its own parent.",
     "underOwnSubcategory": "Category cannot be moved under its own subcategory.",
     "nestingTooDeep": "Categories cannot be nested deeper than {{max}} levels."
@@ -396,6 +398,13 @@
       "emailCta": "Open watchlist",
       "emailFooter": "You get this email because you turned on email for these watchlist alerts.",
       "digestSubject": "{{count}} watchlist alerts fired"
+    },
+    "customSecurity": {
+      "symbolTaken": "You already have a custom investment with the ticker {{symbol}}.",
+      "tooMany": "You can have at most {{max}} custom investments.",
+      "inUse": "This investment is used in: {{portfolios}}. Remove it from these portfolios first, including the ones in the trash.",
+      "priceNotFound": "There is no price for this date.",
+      "importCurrencyMismatch": "This custom investment is in {{securityCurrency}}, but the imported trades are in {{holdingCurrency}}."
     }
   },
   "landingFaq": {
@@ -926,6 +935,7 @@
     "payeeNotFoundOrNotBelongToUser": "Payee not found or does not belong to user.",
     "tagsNotFoundOrNotBelongToUser": "One or more tags were not found or do not belong to user.",
     "occurrencesRangeTooWide": "The date range is too wide. Choose a shorter range.",
+    "periodNotFound": "Subscription period not found.",
     "validation": {
       "autoRecord": {
         "requiresAccount": "Auto-record requires an account so the booked transaction has somewhere to land.",
@@ -940,6 +950,11 @@
         "presetConflict": "An interval unit and count can only be set with the custom frequency.",
         "countOutOfRange": "The interval count must be between {{min}} and {{max}} for this unit."
       },
+      "movePeriod": {
+        "notOpen": "Only an open payment can be moved. Revert it first.",
+        "outOfRange": "Pick a day from today on, after the previous payment and before the next one."
+      },
+      "anchorDayMismatch": "The payment day must match the payment date, or be a later day when that date is the last day of its month.",
       "semiMonthly": {
         "daysRequired": "A twice-a-month schedule needs both payment days.",
         "daysConflict": "Payment days can only be set on a twice-a-month schedule.",
@@ -1109,6 +1124,9 @@
   },
   "onboardingSetup": {
     "alreadyCompleted": "Setup has already been completed."
+  },
+  "calendar": {
+    "accountNotSupported": "Archived, loan, vehicle and asset accounts are not supported in the balance forecast"
   },
   "emails": {
     "footer": {

@@ -222,7 +222,7 @@ const routes: RouteRecordRaw[] = [
         path: '/budget/:planId',
         name: ROUTES_NAMES.budgetPlan,
         component: () => import('@/pages/budget/budget-plan.vue'),
-        meta: { navSection: 'planned', i18nChunks: ['pages/budget-plans'] },
+        meta: { navSection: 'planned', i18nChunks: ['pages/budget-plans', 'pages/transactions'] },
       },
       {
         path: '/planned',
@@ -296,6 +296,12 @@ const routes: RouteRecordRaw[] = [
         name: ROUTES_NAMES.transactionsTrash,
         component: () => import('@/pages/transactions-trash/index.vue'),
         meta: { navSection: 'transactions', i18nChunks: ['pages/transactions'] },
+      },
+      {
+        path: '/calendar',
+        name: ROUTES_NAMES.calendar,
+        component: () => import('@/pages/calendar/index.vue'),
+        meta: { i18nChunks: ['pages/calendar', 'pages/transactions'] },
       },
       {
         path: '/transaction-groups',
@@ -381,6 +387,7 @@ const routes: RouteRecordRaw[] = [
             'settings/categories',
             'settings/tags',
             'settings/currencies',
+            'settings/custom-investments',
             'settings/accounts-groups',
             'settings/data-management',
             'settings/appearance',
@@ -452,6 +459,18 @@ const routes: RouteRecordRaw[] = [
             name: ROUTES_NAMES.settingsCurrencies,
             component: () => import('@/pages/settings/subpages/currencies/index.vue'),
             meta: { i18nChunks: ['settings/currencies'] },
+          },
+          {
+            path: 'custom-investments',
+            name: ROUTES_NAMES.settingsCustomInvestments,
+            component: () => import('@/pages/settings/subpages/custom-investments/index.vue'),
+            meta: { i18nChunks: ['settings/custom-investments', 'pages/portfolio-detail'] },
+          },
+          {
+            path: 'custom-investments/:id',
+            name: ROUTES_NAMES.settingsCustomInvestmentDetail,
+            component: () => import('@/pages/settings/subpages/custom-investments/detail.vue'),
+            meta: { i18nChunks: ['settings/custom-investments', 'pages/portfolio-detail'] },
           },
           {
             path: 'accounts',
