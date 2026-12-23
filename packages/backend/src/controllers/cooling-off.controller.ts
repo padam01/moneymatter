@@ -1,5 +1,5 @@
 import type { CoolingOffItemModel, CoolingOffListResponse, CoolingOffSummary } from '@bt/shared/types';
-import { createController } from '@common/lib/create-controller';
+import { createController } from './helpers/controller-factory';
 import { NotFoundError } from '@js/errors';
 import CoolingOffItems from '@models/cooling-off-items.model';
 import { getBaseCurrency } from '@models/users-currencies.model';
