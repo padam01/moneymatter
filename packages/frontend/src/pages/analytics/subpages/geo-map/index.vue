@@ -18,14 +18,16 @@ import type {
   GeoLocationSource,
   GeoMapPeriod,
   GeoPayeeReviewRow,
-  GeoPinPoint,
   GeoTxReviewRow,
 } from '@bt/shared/types';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
 import {
+  ArrowLeftIcon,
   CheckIcon,
   GlobeIcon,
   MapPinIcon,
+  Maximize2Icon,
+  Minimize2Icon,
   PencilIcon,
   SearchIcon,
   TriangleAlertIcon,
@@ -48,6 +50,7 @@ const periods: GeoMapPeriod[] = ['3m', '6m', '1y', 'all'];
 const activeTab = ref<'map' | 'payees' | 'transactions'>('map');
 const selectedCluster = ref<GeoCityCluster | null>(null);
 const currentZoom = ref(7);
+const isMapFullscreen = ref(false);
 
 // Review list state (lightweight, paginated)
 const searchQuery = ref('');
@@ -114,13 +117,11 @@ const renderMainMarkers = () => {
   currentZoom.value = z;
 
   if (z >= PIN_ZOOM_THRESHOLD && data.value.pins.length > 0) {
-    // Detailed per-transaction / per-store pins
     const seen = new Map<string, number>();
     for (const pin of data.value.pins) {
       const coordKey = `${pin.latitude.toFixed(4)}:${pin.longitude.toFixed(4)}`;
       const idx = seen.get(coordKey) ?? 0;
       seen.set(coordKey, idx + 1);
-      // Small deterministic spiral offset if multiple purchases share exact same coords
       const angle = idx * 1.1;
       const offset = idx === 0 ? 0 : 0.0007 * Math.sqrt(idx);
       const lat = pin.latitude + Math.sin(angle) * offset;
@@ -143,7 +144,6 @@ const renderMainMarkers = () => {
     return;
   }
 
-  // City cluster bubbles
   const clusters = data.value.clusters;
   if (!clusters.length) return;
   const maxSpend = Math.max(1, ...clusters.map((c) => c.totalAmount));
@@ -210,6 +210,11 @@ watch([data, activeTab], () => {
   initOrUpdateMainMap();
 }, { immediate: true });
 
+watch(isMapFullscreen, async () => {
+  await nextTick();
+  setTimeout(() => mainMap?.invalidateSize(), 80);
+});
+
 onBeforeUnmount(() => {
   mainMap?.remove();
   mainMap = null;
@@ -221,6 +226,24 @@ const focusCity = (cluster: GeoCityCluster) => {
   selectedCluster.value = cluster;
   mainMap?.setView([cluster.latitude, cluster.longitude], 12, { animate: true });
 };
+
+const resetCityView = () => {
+  selectedCluster.value = null;
+  if (!mainMap || !data.value?.clusters.length) return;
+  const bounds = data.value.clusters.map((c) => [c.latitude, c.longitude] as L.LatLngExpression);
+  mainMap.fitBounds(L.latLngBounds(bounds), { padding: [36, 36], maxZoom: 10 });
+};
+
+const cityTransactions = computed(() => {
+  if (!selectedCluster.value || !data.value) return [];
+  return data.value.transactions
+    .filter((tx) => tx.cityLabel === selectedCluster.value?.city)
+    .slice(0, 40);
+});
+
+const unmappedPayeesCount = computed(
+  () => (data.value?.payees ?? []).filter((p) => p.source === 'unmapped').length,
+);
 
 const filteredPayees = computed(() => {
   const list = data.value?.payees ?? [];
@@ -298,8 +321,14 @@ const openModal = async (target: EditTarget) => {
 
   const lat = target?.row.latitude ?? 47.2307;
   const lng = target?.row.longitude ?? 16.6218;
-  modalLat.value = target?.row.latitude !== null && target?.row.latitude !== undefined ? String(target.row.latitude) : '';
-  modalLng.value = target?.row.longitude !== null && target?.row.longitude !== undefined ? String(target.row.longitude) : '';
+  modalLat.value =
+    target?.row.latitude !== null && target?.row.latitude !== undefined
+      ? String(target.row.latitude)
+      : '';
+  modalLng.value =
+    target?.row.longitude !== null && target?.row.longitude !== undefined
+      ? String(target.row.longitude)
+      : '';
   modalPreset.value =
     target?.row.cityLabel && target.row.cityLabel !== 'Online' ? target.row.cityLabel : '';
 
@@ -317,7 +346,12 @@ const openModal = async (target: EditTarget) => {
     maxZoom: 19,
   }).addTo(modalMap);
 
-  if (target?.row.latitude !== null && target?.row.longitude !== null && target?.row.latitude !== undefined && target?.row.longitude !== undefined) {
+  if (
+    target?.row.latitude !== null &&
+    target?.row.longitude !== null &&
+    target?.row.latitude !== undefined &&
+    target?.row.longitude !== undefined
+  ) {
     syncModalPin(target.row.latitude, target.row.longitude, false);
   }
 
@@ -431,27 +465,44 @@ const sourceBadgeClass = (src: GeoLocationSource) => {
   return 'bg-muted text-muted-foreground';
 };
 
-const editTitleName = computed(() => {
-  if (!editTarget.value) return '';
-  return editTarget.value.row.payeeName;
-});
+const editTitleName = computed(() => editTarget.value?.row.payeeName ?? '');
 </script>
 
 <template>
-  <div class="space-y-5">
-    <!-- Top bar: Period + View Tabs -->
+  <div class="space-y-4">
+    <!-- Compact Single-Row Header: Period + Inline Stats + Mode Switch -->
     <div class="flex flex-wrap items-center justify-between gap-3">
-      <div class="bg-muted inline-flex rounded-md p-0.5 text-xs">
-        <button
-          v-for="p in periods"
-          :key="p"
-          type="button"
-          class="rounded px-3 py-1 font-medium transition-colors"
-          :class="period === p ? 'bg-background text-foreground shadow-xs' : 'text-muted-foreground'"
-          @click="period = p"
-        >
-          {{ $t(`analytics.geoMap.periods.${p}`) }}
-        </button>
+      <div class="flex flex-wrap items-center gap-3">
+        <div class="bg-muted inline-flex rounded-md p-0.5 text-xs">
+          <button
+            v-for="p in periods"
+            :key="p"
+            type="button"
+            class="rounded px-2.5 py-1 font-medium transition-colors"
+            :class="period === p ? 'bg-background text-foreground shadow-xs' : 'text-muted-foreground'"
+            @click="period = p"
+          >
+            {{ $t(`analytics.geoMap.periods.${p}`) }}
+          </button>
+        </div>
+
+        <div v-if="data" class="text-muted-foreground flex flex-wrap items-center gap-3 text-xs">
+          <span>
+            <strong class="text-foreground">{{ formatBaseCurrency(data.mappedAmount) }}</strong>
+            ({{ data.mappedTxCount }}/{{ data.totalTxCount }})
+          </span>
+          <span>·</span>
+          <span>
+            {{ $t('analytics.geoMap.kpi.online') }}:
+            <strong class="text-cyan-400">{{ formatBaseCurrency(data.onlineAmount) }}</strong>
+            ({{ data.onlineTxCount }})
+          </span>
+          <span>·</span>
+          <span>
+            <strong class="text-foreground">{{ data.clusters.length }}</strong>
+            {{ $t('analytics.geoMap.kpi.cities').toLowerCase() }}
+          </span>
+        </div>
       </div>
 
       <div class="bg-muted inline-flex flex-wrap rounded-md p-0.5 text-xs">
@@ -482,7 +533,7 @@ const editTitleName = computed(() => {
       </div>
     </div>
 
-    <div v-if="isPending && !data" class="border-border bg-card h-[480px] animate-pulse rounded-lg border" />
+    <div v-if="isPending && !data" class="border-border bg-card h-[560px] animate-pulse rounded-lg border" />
 
     <Callout v-else-if="isError" variant="warning">
       <div class="flex items-center justify-between gap-3">
@@ -497,42 +548,35 @@ const editTitleName = computed(() => {
     </Callout>
 
     <template v-if="data">
-      <!-- KPI Strip -->
-      <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <Card class="p-4">
-          <div class="text-muted-foreground text-xs">{{ $t('analytics.geoMap.kpi.coverage') }}</div>
-          <div class="mt-1 text-xl font-bold">{{ formatBaseCurrency(data.mappedAmount) }}</div>
-          <div class="text-muted-foreground mt-0.5 text-xs">
-            {{ $t('analytics.geoMap.kpi.txCoverage', { mapped: data.mappedTxCount, total: data.totalTxCount }) }}
-          </div>
-        </Card>
+      <!-- TAB 1: Map-First Hero + City/Transaction Inspector Drawer -->
+      <div
+        v-if="activeTab === 'map'"
+        class="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_23rem]"
+      >
+        <Card
+          :class="
+            isMapFullscreen
+              ? 'bg-background fixed inset-0 z-50 flex flex-col p-3'
+              : 'relative overflow-hidden p-1.5'
+          "
+        >
+          <div
+            ref="mainMapRef"
+            :class="[
+              'geo-dark-map w-full rounded-md',
+              isMapFullscreen ? 'h-full flex-1' : 'h-[calc(100dvh-15rem)] min-h-[520px]',
+            ]"
+          />
 
-        <Card class="p-4">
-          <div class="text-muted-foreground text-xs">{{ $t('analytics.geoMap.kpi.online') }}</div>
-          <div class="mt-1 text-xl font-bold text-cyan-400">{{ formatBaseCurrency(data.onlineAmount) }}</div>
-          <div class="text-muted-foreground mt-0.5 text-xs">
-            {{ $t('analytics.geoMap.kpi.onlineCount', { count: data.onlineTxCount }) }}
-          </div>
-        </Card>
+          <button
+            type="button"
+            class="border-border bg-card/90 text-foreground hover:bg-muted absolute top-4 right-4 z-[400] rounded-md border p-1.5 shadow-xs backdrop-blur-xs"
+            @click="isMapFullscreen = !isMapFullscreen"
+          >
+            <Minimize2Icon v-if="isMapFullscreen" class="size-4" />
+            <Maximize2Icon v-else class="size-4" />
+          </button>
 
-        <Card class="p-4">
-          <div class="text-muted-foreground text-xs">{{ $t('analytics.geoMap.kpi.cities') }}</div>
-          <div class="mt-1 text-xl font-bold">{{ data.clusters.length }}</div>
-        </Card>
-
-        <Card class="p-4">
-          <div class="text-muted-foreground text-xs">{{ $t('analytics.geoMap.kpi.topCity') }}</div>
-          <div class="mt-1 text-xl font-bold">{{ data.clusters[0]?.city ?? '—' }}</div>
-          <div v-if="data.clusters[0]" class="text-muted-foreground mt-0.5 text-xs">
-            {{ formatBaseCurrency(data.clusters[0].totalAmount) }} · {{ data.clusters[0].txCount }} tx
-          </div>
-        </Card>
-      </div>
-
-      <!-- TAB 1: Zoom-aware Map & City Explorer -->
-      <div v-if="activeTab === 'map'" class="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_22rem]">
-        <Card class="relative overflow-hidden p-2">
-          <div ref="mainMapRef" class="geo-dark-map h-[520px] w-full rounded-md" />
           <div
             class="border-border bg-popover/90 text-muted-foreground pointer-events-none absolute bottom-4 left-4 z-[400] rounded-md border px-2.5 py-1 text-[11px] shadow-xs backdrop-blur-xs"
           >
@@ -544,38 +588,93 @@ const editTitleName = computed(() => {
           </div>
         </Card>
 
-        <div class="space-y-4">
-          <Card v-if="selectedCluster" class="space-y-2 p-4 text-xs">
-            <div class="flex items-center justify-between">
-              <div class="flex items-center gap-1.5 text-sm font-semibold">
+        <!-- Right Inspector Drawer -->
+        <div class="flex flex-col gap-3">
+          <button
+            v-if="unmappedPayeesCount > 0"
+            type="button"
+            class="border-border bg-card hover:bg-muted/60 flex items-center justify-between rounded-lg border px-3.5 py-2.5 text-left text-xs transition-colors"
+            @click="
+              activeTab = 'payees';
+              sourceFilter = 'unmapped';
+            "
+          >
+            <span class="text-muted-foreground">
+              {{ $t('analytics.geoMap.inspector.unmappedBanner', { count: unmappedPayeesCount }) }}
+            </span>
+          </button>
+
+          <!-- City Detail Inspector when a city is selected -->
+          <Card v-if="selectedCluster" class="flex flex-1 flex-col gap-3 p-3.5 text-xs">
+            <div class="flex items-center justify-between border-b pb-2">
+              <div class="flex items-center gap-1.5 font-semibold">
                 <MapPinIcon class="text-primary size-4" />
-                {{ selectedCluster.city }}
+                <span class="text-sm">{{ selectedCluster.city }}</span>
               </div>
-              <span class="font-bold">{{ formatBaseCurrency(selectedCluster.totalAmount) }}</span>
+              <Button size="sm" variant="ghost" @click="resetCityView">
+                <ArrowLeftIcon class="mr-1 size-3.5" />
+                {{ $t('analytics.geoMap.inspector.allCities') }}
+              </Button>
             </div>
-            <div class="divide-border divide-y">
+
+            <div class="flex items-baseline justify-between">
+              <span class="text-base font-bold">{{ formatBaseCurrency(selectedCluster.totalAmount) }}</span>
+              <span class="text-muted-foreground">{{ selectedCluster.txCount }} tx</span>
+            </div>
+
+            <div class="space-y-1">
               <div
                 v-for="p in selectedCluster.topPayees"
                 :key="p.name"
-                class="flex justify-between py-1.5"
+                class="flex justify-between text-[11px]"
               >
                 <span class="truncate">{{ p.name }} ({{ p.count }})</span>
                 <span class="font-medium">{{ formatBaseCurrency(p.amount) }}</span>
               </div>
             </div>
+
+            <div class="border-border border-t pt-2">
+              <div class="text-muted-foreground mb-1.5 text-[11px] font-semibold uppercase">
+                {{ $t('analytics.geoMap.inspector.cityTxTitle', { city: selectedCluster.city }) }}
+              </div>
+              <div class="divide-border max-h-72 divide-y overflow-y-auto">
+                <div
+                  v-for="tx in cityTransactions"
+                  :key="tx.txId"
+                  class="flex items-center justify-between gap-2 py-1.5"
+                >
+                  <div class="min-w-0">
+                    <div class="truncate font-medium">{{ tx.payeeName }}</div>
+                    <div class="text-muted-foreground truncate text-[10px]">
+                      {{ tx.date }}<span v-if="tx.note"> · {{ tx.note }}</span>
+                    </div>
+                  </div>
+                  <div class="flex shrink-0 items-center gap-1">
+                    <span class="font-semibold">{{ formatBaseCurrency(tx.amount) }}</span>
+                    <Button
+                      size="icon-sm"
+                      variant="ghost"
+                      @click="openModal({ kind: 'tx', row: tx })"
+                    >
+                      <PencilIcon class="size-3" />
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            </div>
           </Card>
 
-          <Card class="space-y-1.5 p-3">
+          <!-- All Cities List -->
+          <Card v-else class="flex-1 space-y-2 p-3">
             <div class="text-muted-foreground px-1 text-xs font-semibold uppercase">
               {{ $t('analytics.geoMap.citiesTitle') }}
             </div>
-            <div class="max-h-96 space-y-1 overflow-y-auto">
+            <div class="max-h-[460px] space-y-1 overflow-y-auto">
               <button
                 v-for="c in data.clusters"
                 :key="c.key"
                 type="button"
                 class="hover:bg-muted/60 flex w-full cursor-pointer items-center justify-between rounded-md px-2.5 py-2 text-left text-xs transition-colors"
-                :class="selectedCluster?.key === c.key ? 'bg-muted' : ''"
                 @click="focusCity(c)"
               >
                 <span class="font-medium">{{ c.city }}</span>
@@ -755,7 +854,7 @@ const editTitleName = computed(() => {
       </Card>
     </template>
 
-    <!-- Single Location Picker Modal (supports Preset Cities, OSM Search for ANY city, & Click-on-Map) -->
+    <!-- Single Location Picker Modal (Preset Cities, OSM Search for ANY city, & Click-on-Map) -->
     <Dialog :open="Boolean(editTarget)" @update:open="(val) => !val && closeModal()">
       <DialogContent class="max-w-xl">
         <DialogHeader>
@@ -763,7 +862,6 @@ const editTitleName = computed(() => {
         </DialogHeader>
 
         <div class="space-y-3 text-xs">
-          <!-- Search ANY city / address via Nominatim -->
           <div class="flex items-end gap-2">
             <InputField
               v-model="geoSearchQuery"
@@ -795,7 +893,6 @@ const editTitleName = computed(() => {
             {{ $t('analytics.geoMap.review.modal.noResults') }}
           </p>
 
-          <!-- Quick Preset Select (MoneyMatter UI) -->
           <div class="grid grid-cols-1 gap-2 sm:grid-cols-3 sm:items-end">
             <div>
               <div class="text-muted-foreground mb-1 font-medium">
@@ -816,7 +913,6 @@ const editTitleName = computed(() => {
             <InputField v-model="modalLng" type="text" size="sm" label="Lng" />
           </div>
 
-          <!-- Interactive Mini-Map -->
           <div class="space-y-1">
             <div ref="modalMapRef" class="geo-dark-map border-border h-64 w-full rounded-md border" />
             <div class="text-muted-foreground text-[11px]">

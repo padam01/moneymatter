@@ -29,9 +29,14 @@
       "subtitle": "Interactive spending map with automatic city detection and location review editor",
       "loadError": "Failed to load geo-financial map.",
       "tabs": {
-        "map": "Map & Cities",
-        "payees": "By Payee ({count})",
-        "transactions": "By Transaction ({count})"
+        "map": "Map Explorer",
+        "payees": "Payees ({count})",
+        "transactions": "Transactions ({count})"
+      },
+      "inspector": {
+        "cityTxTitle": "Purchases in {city}",
+        "allCities": "All cities",
+        "unmappedBanner": "{count} unmapped payees — click to review"
       },
       "periods": {
         "3m": "3M",
