@@ -22,10 +22,10 @@ import { getBalanceHistoryReport } from '@services/stats/reports/balance-history
 import { getCashFlowReport } from '@services/stats/reports/cash-flow.report';
 import { getCombinedBalanceHistoryReport } from '@services/stats/reports/combined-balance-history.report';
 import { getCumulativeDataReport } from '@services/stats/reports/cumulative-data.report';
-import { getDailyCalendarReport } from '@services/stats/reports/daily-calendar.report';
 import { getDataQualityReport } from '@services/stats/reports/data-quality.report';
 import { getEarliestTransactionDateReport } from '@services/stats/reports/earliest-transaction-date.report';
 import { getWrappedReport } from '@services/stats/reports/wrapped.report';
+import { runSimulatorReport } from '@services/stats/reports/simulator.report';
 import { getExpensesAmountForPeriodReport } from '@services/stats/reports/expenses-amount-for-period.report';
 import { getInvestmentContributionsReport } from '@services/stats/reports/investment-contributions.report';
 import { getLoanPrincipalOutOfSpendingReport } from '@services/stats/reports/loan-principal-out-of-spending.report';
@@ -340,23 +340,6 @@ export const getCumulativeData = createController(cumulativeDataSchema, async ({
   data: await getCumulativeDataReport({ userId: user.id, ...query, timezone: await requestTimezone({ req }) }),
 }));
 
-const dailyCalendarSchema = z.object({
-  query: z.object({
-    year: z.coerce.number().int().min(1970).max(2100),
-    month: z.coerce.number().int().min(1).max(12),
-    excludePlanned: booleanQuery().optional(),
-    includeTransfers: booleanQuery().optional(),
-  }),
-});
-
-export const getDailyCalendar = createController(dailyCalendarSchema, async ({ user, query, req }) => ({
-  data: await getDailyCalendarReport({
-    userId: user.id,
-    ...query,
-    timezone: await requestTimezone({ req }),
-  }),
-}));
-
 const wrappedSchema = z.object({
   query: z.object({
     year: z.coerce.number().int().min(1970).max(2100),
@@ -404,3 +387,61 @@ export const getDataQuality = createController(dataQualitySchema, async ({ user,
     }),
   };
 });
+
+const simulatorEventSchema = z.discriminatedUnion('kind', [
+  z.object({
+    id: z.string().min(1),
+    name: z.string().min(1).max(120),
+    kind: z.literal('one_time'),
+    monthOffset: z.coerce.number().int().min(0).max(60),
+    amount: z.coerce.number().min(-1_000_000_000).max(1_000_000_000),
+  }),
+  z.object({
+    id: z.string().min(1),
+    name: z.string().min(1).max(120),
+    kind: z.literal('recurring'),
+    startMonth: z.coerce.number().int().min(1).max(60),
+    endMonth: z.coerce.number().int().min(1).max(60).nullable().optional(),
+    monthlyAmount: z.coerce.number().min(-100_000_000).max(100_000_000),
+  }),
+  z.object({
+    id: z.string().min(1),
+    name: z.string().min(1).max(120),
+    kind: z.literal('loan'),
+    startMonth: z.coerce.number().int().min(1).max(60),
+    principal: z.coerce.number().min(0).max(1_000_000_000),
+    downPayment: z.coerce.number().min(0).max(1_000_000_000),
+    annualRatePct: z.coerce.number().min(0).max(100),
+    termMonths: z.coerce.number().int().min(1).max(360),
+  }),
+  z.object({
+    id: z.string().min(1),
+    name: z.string().min(1).max(120),
+    kind: z.literal('income_pause'),
+    startMonth: z.coerce.number().int().min(1).max(60),
+    durationMonths: z.coerce.number().int().min(1).max(60),
+    incomeDropPct: z.coerce.number().min(0).max(100),
+  }),
+]);
+
+const simulatorSchema = z.object({
+  body: z.object({
+    horizonMonths: z.coerce.number().int().min(6).max(60).optional(),
+    simulations: z.coerce.number().int().min(100).max(2000).optional(),
+    safetyBuffer: z.coerce.number().min(-1_000_000_000).max(1_000_000_000).optional(),
+    annualInflationPct: z.coerce.number().min(-20).max(100).optional(),
+    annualReturnPct: z.coerce.number().min(-50).max(100).optional(),
+    annualVolatilityPct: z.coerce.number().min(0).max(100).optional(),
+    wantAdjustmentPct: z.coerce.number().min(-100).max(200).optional(),
+    incomeAdjustmentPct: z.coerce.number().min(-100).max(200).optional(),
+    events: z.array(simulatorEventSchema).max(25).optional(),
+  }),
+});
+
+export const runSimulator = createController(simulatorSchema, async ({ user, body, req }) => ({
+  data: await runSimulatorReport({
+    userId: user.id,
+    timezone: await requestTimezone({ req }),
+    ...body,
+  }),
+}));

@@ -18,7 +18,76 @@
       "receiptItems": "Receipt Items",
       "paymentCalendar": "Payment Calendar",
       "wrapped": "Year Wrapped",
-      "dataQuality": "Data Quality"
+      "dataQuality": "Data Quality",
+      "simulator": "What-If Simulator"
+    },
+    "simulator": {
+      "subtitle": "Monte Carlo financial digital twin calibrated from your real cash flow, Need/Want spending, and investments",
+      "loadError": "Failed to run simulation.",
+      "metrics": {
+        "cash": "Cash",
+        "netWorth": "Net worth"
+      },
+      "kpi": {
+        "endingMedian": "Projected median ({horizon} mo)",
+        "vsBaseline": "vs baseline",
+        "breachRisk": "Safety buffer breach risk",
+        "breachOk": "Within buffer in {pct}% of runs",
+        "worstMonth": "Tightest month (p10)",
+        "safeExtraSpend": "Safe extra monthly spend",
+        "safeExtraHint": "Keeps buffer breach risk <= 5%"
+      },
+      "presets": {
+        "title": "Quick scenarios",
+        "reset": "Reset",
+        "bigCash": "2.5M purchase (cash)",
+        "bigLoan": "2.5M purchase (36m loan)",
+        "incomePause": "3-month income pause",
+        "cutWants": "Cut Want spend by 30%"
+      },
+      "controls": {
+        "title": "Parameters",
+        "horizon": "Horizon (months)",
+        "safetyBuffer": "Safety buffer",
+        "inflation": "Annual inflation (%)",
+        "returnPct": "Investment return (%)",
+        "volatility": "Investment volatility (%)",
+        "wantAdjust": "Want spend change (%)",
+        "incomeAdjust": "Income change (%)"
+      },
+      "events": {
+        "title": "Scenario events",
+        "empty": "No custom events added. Use quick scenarios or add one below.",
+        "addOneTime": "+ One-time",
+        "addLoan": "+ Loan",
+        "addRecurring": "+ Recurring",
+        "addPause": "+ Income pause",
+        "name": "Name",
+        "monthOffset": "In month",
+        "startMonth": "Start month",
+        "duration": "Months",
+        "amount": "Amount",
+        "principal": "Total price",
+        "downPayment": "Down payment",
+        "rate": "APR %",
+        "term": "Term (mo)",
+        "dropPct": "Drop %"
+      },
+      "calibration": {
+        "title": "Calibrated from your last {months} months",
+        "cash": "Starting cash",
+        "investments": "Investments",
+        "income": "Avg monthly income",
+        "need": "Avg Need spend",
+        "want": "Avg Want spend",
+        "other": "Avg uncategorized spend"
+      },
+      "chart": {
+        "band": "p10–p90 range",
+        "median": "Scenario median (p50)",
+        "baseline": "Baseline median",
+        "buffer": "Safety buffer"
+      }
     },
     "dataQuality": {
       "subtitle": "Find missing payees, incomplete products, potential duplicates, and unlinked transfers",

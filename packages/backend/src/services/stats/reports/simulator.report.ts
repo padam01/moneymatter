@@ -1,0 +1,516 @@
+import {
+  type SimulatorCalibration,
+  type SimulatorEvent,
+  type SimulatorMonthPoint,
+  type SimulatorRequest,
+  type SimulatorResponse,
+  SUBSCRIPTION_FREQUENCIES,
+  TRANSACTION_TYPES,
+} from '@bt/shared/types';
+import { getReportBaseCurrencyDecimals } from '@common/lib/currency-precision';
+import { toZonedDateString } from '@common/utils/date';
+import Subscriptions from '@models/subscriptions.model';
+import Tags from '@models/tags.model';
+import TransactionTags from '@models/transaction-tags.model';
+import { getBaseCurrency } from '@models/users-currencies.model';
+import { getPortfolioSummaries } from '@services/investments/portfolios/get-portfolio-summaries.service';
+import { getTotalBalance } from '@services/stats/get-total-balance';
+import { statsTransactions } from '@services/stats/stats-transactions';
+import { getUserSettings } from '@services/user-settings/get-user-settings';
+import { addMonths, format, startOfMonth, subMonths } from 'date-fns';
+import { Op } from 'sequelize';
+
+interface RunSimulatorParams extends SimulatorRequest {
+  userId: number;
+  timezone?: string;
+}
+
+const DEFAULT_HORIZON_MONTHS = 36;
+const DEFAULT_SIMULATIONS = 800;
+const DEFAULT_INFLATION_PCT = 5;
+const DEFAULT_RETURN_PCT = 7;
+const DEFAULT_VOLATILITY_PCT = 12;
+
+const round2 = (value: number): number => Math.round(value * 100) / 100;
+
+/** Deterministic PRNG (Mulberry32) for Common Random Numbers variance reduction. */
+const createRng = (seed: number) => {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+};
+
+/** Box-Muller standard normal sampler N(0, 1). */
+const createNormalSampler = (seed: number) => {
+  const nextUniform = createRng(seed);
+  let spare: number | null = null;
+  return () => {
+    if (spare !== null) {
+      const value = spare;
+      spare = null;
+      return value;
+    }
+    let u = 0;
+    let v = 0;
+    while (u <= 1e-12) u = nextUniform();
+    while (v <= 1e-12) v = nextUniform();
+    const mag = Math.sqrt(-2.0 * Math.log(u));
+    spare = mag * Math.sin(2.0 * Math.PI * v);
+    return mag * Math.cos(2.0 * Math.PI * v);
+  };
+};
+
+const meanAndStd = (values: number[]): { mean: number; std: number } => {
+  if (values.length === 0) return { mean: 0, std: 0 };
+  const mean = values.reduce((acc, v) => acc + v, 0) / values.length;
+  if (values.length < 2) return { mean, std: mean * 0.1 };
+  const variance = values.reduce((acc, v) => acc + (v - mean) ** 2, 0) / (values.length - 1);
+  return { mean, std: Math.sqrt(variance) };
+};
+
+const percentile = (sorted: number[], p: number): number => {
+  if (sorted.length === 0) return 0;
+  const idx = (sorted.length - 1) * p;
+  const lo = Math.floor(idx);
+  const hi = Math.ceil(idx);
+  if (lo === hi) return sorted[lo]!;
+  return sorted[lo]! + (sorted[hi]! - sorted[lo]!) * (idx - lo);
+};
+
+const subscriptionMonthlyFactor = (frequency: SUBSCRIPTION_FREQUENCIES): number => {
+  switch (frequency) {
+    case SUBSCRIPTION_FREQUENCIES.daily:
+      return 30;
+    case SUBSCRIPTION_FREQUENCIES.weekly:
+      return 52 / 12;
+    case SUBSCRIPTION_FREQUENCIES.biweekly:
+      return 26 / 12;
+    case SUBSCRIPTION_FREQUENCIES.semi_monthly:
+      return 2;
+    case SUBSCRIPTION_FREQUENCIES.monthly:
+      return 1;
+    case SUBSCRIPTION_FREQUENCIES.bimonthly:
+      return 0.5;
+    case SUBSCRIPTION_FREQUENCIES.quarterly:
+      return 1 / 3;
+    case SUBSCRIPTION_FREQUENCIES.semi_annual:
+      return 1 / 6;
+    case SUBSCRIPTION_FREQUENCIES.yearly:
+      return 1 / 12;
+    default:
+      return 1;
+  }
+};
+
+const monthlyLoanPayment = (principal: number, annualRatePct: number, termMonths: number): number => {
+  if (principal <= 0 || termMonths <= 0) return 0;
+  const r = annualRatePct / 100 / 12;
+  if (r <= 0) return principal / termMonths;
+  return (principal * r) / (1 - (1 + r) ** -termMonths);
+};
+
+interface SimulationCoreOptions {
+  calibration: SimulatorCalibration;
+  horizonMonths: number;
+  simulations: number;
+  safetyBuffer: number;
+  annualInflationPct: number;
+  annualReturnPct: number;
+  annualVolatilityPct: number;
+  wantAdjustmentPct: number;
+  incomeAdjustmentPct: number;
+  events: SimulatorEvent[];
+  extraMonthlyExpense?: number;
+}
+
+const runTrials = ({
+  calibration,
+  horizonMonths,
+  simulations,
+  safetyBuffer,
+  annualInflationPct,
+  annualReturnPct,
+  annualVolatilityPct,
+  wantAdjustmentPct,
+  incomeAdjustmentPct,
+  events,
+  extraMonthlyExpense = 0,
+}: SimulationCoreOptions) => {
+  const cashMatrix: number[][] = Array.from({ length: horizonMonths + 1 }, () => []);
+  const netWorthMatrix: number[][] = Array.from({ length: horizonMonths + 1 }, () => []);
+  const monthBreaches = new Array<number>(horizonMonths + 1).fill(0);
+  let everBreachedCount = 0;
+
+  const baseIncomeMult = Math.max(0, 1 + incomeAdjustmentPct / 100);
+  const wantMult = Math.max(0, 1 + wantAdjustmentPct / 100);
+  const meanMonthlyReturn = annualReturnPct / 100 / 12;
+  const monthlyVolatility = annualVolatilityPct / 100 / Math.sqrt(12);
+
+  // Precompute per-month deterministic event cashflows and income-pause multipliers
+  const eventCashFlow = new Array<number>(horizonMonths + 1).fill(0);
+  const incomePauseMult = new Array<number>(horizonMonths + 1).fill(1);
+
+  for (const event of events) {
+    if (event.kind === 'one_time') {
+      if (event.monthOffset >= 0 && event.monthOffset <= horizonMonths) {
+        eventCashFlow[event.monthOffset]! += event.amount;
+      }
+    } else if (event.kind === 'recurring') {
+      const start = Math.max(1, event.startMonth);
+      const end = event.endMonth != null ? Math.min(horizonMonths, event.endMonth) : horizonMonths;
+      for (let m = start; m <= end; m++) {
+        eventCashFlow[m]! += event.monthlyAmount;
+      }
+    } else if (event.kind === 'loan') {
+      const start = Math.max(1, event.startMonth);
+      if (start <= horizonMonths) {
+        eventCashFlow[start]! -= Math.max(0, event.downPayment);
+      }
+      const financed = Math.max(0, event.principal - event.downPayment);
+      const pmt = monthlyLoanPayment(financed, event.annualRatePct, event.termMonths);
+      const end = Math.min(horizonMonths, start + Math.max(1, event.termMonths) - 1);
+      for (let m = start; m <= end; m++) {
+        eventCashFlow[m]! -= pmt;
+      }
+    } else if (event.kind === 'income_pause') {
+      const start = Math.max(1, event.startMonth);
+      const end = Math.min(horizonMonths, start + Math.max(1, event.durationMonths) - 1);
+      const factor = Math.max(0, 1 - Math.min(100, Math.max(0, event.incomeDropPct)) / 100);
+      for (let m = start; m <= end; m++) {
+        incomePauseMult[m]! *= factor;
+      }
+    }
+  }
+
+  const nextNormal = createNormalSampler(0x5f3759df);
+
+  for (let s = 0; s < simulations; s++) {
+    let cash = calibration.startingCash + (eventCashFlow[0] ?? 0);
+    let investments = calibration.startingInvestments;
+    let breached = cash < safetyBuffer;
+
+    cashMatrix[0]!.push(cash);
+    netWorthMatrix[0]!.push(cash + investments);
+    if (breached) monthBreaches[0]! += 1;
+
+    for (let m = 1; m <= horizonMonths; m++) {
+      const inflationFactor = (1 + annualInflationPct / 100) ** (m / 12);
+      const zInc = nextNormal();
+      const zNeed = nextNormal();
+      const zWant = nextNormal();
+      const zOther = nextNormal();
+      const zInv = nextNormal();
+
+      const monthlyIncome = Math.max(
+        0,
+        (calibration.avgMonthlyIncome + zInc * calibration.stdMonthlyIncome) *
+          baseIncomeMult *
+          incomePauseMult[m]!,
+      );
+      const needSpend = Math.max(
+        0,
+        (calibration.avgMonthlyNeedExpense + zNeed * calibration.stdMonthlyNeedExpense) * inflationFactor,
+      );
+      const wantSpend = Math.max(
+        0,
+        (calibration.avgMonthlyWantExpense + zWant * calibration.stdMonthlyWantExpense) *
+          wantMult *
+          inflationFactor,
+      );
+      const otherSpend = Math.max(
+        0,
+        (calibration.avgMonthlyOtherExpense + zOther * calibration.stdMonthlyOtherExpense) * inflationFactor,
+      );
+
+      cash +=
+        monthlyIncome -
+        (needSpend + wantSpend + otherSpend + extraMonthlyExpense) +
+        (eventCashFlow[m] ?? 0);
+
+      if (investments > 0) {
+        const ret = meanMonthlyReturn + zInv * monthlyVolatility;
+        investments = Math.max(0, investments * (1 + ret));
+      }
+
+      if (cash < safetyBuffer) {
+        breached = true;
+        monthBreaches[m]! += 1;
+      }
+
+      cashMatrix[m]!.push(cash);
+      netWorthMatrix[m]!.push(cash + investments);
+    }
+
+    if (breached) everBreachedCount += 1;
+  }
+
+  return {
+    cashMatrix,
+    netWorthMatrix,
+    monthBreaches,
+    everBreachPct: round2((everBreachedCount / simulations) * 100),
+  };
+};
+
+export const runSimulatorReport = async ({
+  userId,
+  timezone = 'UTC',
+  horizonMonths: rawHorizon,
+  simulations: rawSimulations,
+  safetyBuffer: rawSafetyBuffer,
+  annualInflationPct = DEFAULT_INFLATION_PCT,
+  annualReturnPct = DEFAULT_RETURN_PCT,
+  annualVolatilityPct = DEFAULT_VOLATILITY_PCT,
+  wantAdjustmentPct = 0,
+  incomeAdjustmentPct = 0,
+  events = [],
+}: RunSimulatorParams): Promise<SimulatorResponse> => {
+  const horizonMonths = Math.max(6, Math.min(60, Math.round(rawHorizon ?? DEFAULT_HORIZON_MONTHS)));
+  const simulations = Math.max(100, Math.min(2000, Math.round(rawSimulations ?? DEFAULT_SIMULATIONS)));
+
+  const now = new Date();
+  const todayStr = toZonedDateString({ date: now, timezone });
+  const lookbackStart = format(startOfMonth(subMonths(now, 11)), 'yyyy-MM-dd');
+
+  const [decimals, baseCurrency, settings, portfolios, tags, subscriptions] = await Promise.all([
+    getReportBaseCurrencyDecimals({ userId }),
+    getBaseCurrency({ userId }),
+    getUserSettings({ userId }),
+    getPortfolioSummaries({ userId }).catch(() => []),
+    Tags.findAll({ where: { userId }, attributes: ['id', 'name'], raw: true }),
+    Subscriptions.findAll({ where: { userId, isActive: true }, raw: true }),
+  ]);
+
+  const [totalMinor, txResult] = await Promise.all([
+    getTotalBalance({
+      userId,
+      date: todayStr,
+      includeCreditLimit: settings.includeCreditLimitInStats,
+      decimals,
+      timezone,
+    }),
+    statsTransactions({
+      access: { accessibleTo: userId },
+      planned: 'exclude',
+      refunds: 'ignore',
+      loanPrincipal: 'gross',
+      transfers: 'exclude',
+      window: { from: lookbackStart, to: todayStr, timezone },
+      where: {
+        transactionType: {
+          [Op.in]: [TRANSACTION_TYPES.income, TRANSACTION_TYPES.expense],
+        },
+      },
+      attributes: ['id', 'time', 'refAmount', 'transactionType'],
+    }),
+  ]);
+
+  const startingCash = round2(totalMinor / 10 ** decimals);
+  const startingInvestments = round2(
+    portfolios.reduce((sum, p) => sum + (Number(p.totalPortfolioValueInBaseCurrency) || 0), 0),
+  );
+  const startingNetWorth = round2(startingCash + startingInvestments);
+
+  const needTagIds = new Set(
+    tags.filter((t) => t.name.trim().toLowerCase() === 'need').map((t) => t.id),
+  );
+  const wantTagIds = new Set(
+    tags.filter((t) => t.name.trim().toLowerCase() === 'want').map((t) => t.id),
+  );
+
+  const txIds = txResult.rows.map((r) => r.id);
+  const txTagRows =
+    txIds.length > 0 && (needTagIds.size > 0 || wantTagIds.size > 0)
+      ? await TransactionTags.findAll({
+          where: { transactionId: { [Op.in]: txIds } },
+          attributes: ['transactionId', 'tagId'],
+          raw: true,
+        })
+      : [];
+
+  const txKindMap = new Map<string, 'need' | 'want'>();
+  for (const row of txTagRows) {
+    if (needTagIds.has(row.tagId)) txKindMap.set(row.transactionId, 'need');
+    else if (wantTagIds.has(row.tagId) && !txKindMap.has(row.transactionId)) {
+      txKindMap.set(row.transactionId, 'want');
+    }
+  }
+
+  const monthBuckets = new Map<
+    string,
+    { income: number; need: number; want: number; other: number }
+  >();
+  for (let i = 11; i >= 0; i--) {
+    monthBuckets.set(format(subMonths(now, i), 'yyyy-MM'), {
+      income: 0,
+      need: 0,
+      want: 0,
+      other: 0,
+    });
+  }
+
+  for (const row of txResult.rows) {
+    const dateStr = toZonedDateString({ date: new Date(row.time), timezone });
+    const monthKey = dateStr.slice(0, 7);
+    const bucket = monthBuckets.get(monthKey);
+    if (!bucket) continue;
+
+    const amount = Math.abs(row.refAmount.toNumber());
+    if (row.transactionType === TRANSACTION_TYPES.income) {
+      bucket.income += amount;
+    } else {
+      const kind = txKindMap.get(row.id);
+      if (kind === 'need') bucket.need += amount;
+      else if (kind === 'want') bucket.want += amount;
+      else bucket.other += amount;
+    }
+  }
+
+  // Only count months from first non-zero month onward so brand-new users aren't diluted by empty months
+  const allMonths = Array.from(monthBuckets.values());
+  const firstActiveIdx = allMonths.findIndex(
+    (b) => b.income > 0 || b.need > 0 || b.want > 0 || b.other > 0,
+  );
+  const activeMonths = firstActiveIdx >= 0 ? allMonths.slice(firstActiveIdx) : allMonths.slice(-1);
+
+  const incomeStats = meanAndStd(activeMonths.map((b) => b.income));
+  const needStats = meanAndStd(activeMonths.map((b) => b.need));
+  const wantStats = meanAndStd(activeMonths.map((b) => b.want));
+  const otherStats = meanAndStd(activeMonths.map((b) => b.other));
+
+  let recurringMonthlyNet = 0;
+  for (const sub of subscriptions) {
+    const amt = sub.expectedAmount ? Math.abs(Number(sub.expectedAmount)) : 0;
+    if (!amt) continue;
+    const monthly = amt * subscriptionMonthlyFactor(sub.frequency);
+    recurringMonthlyNet += sub.transactionType === TRANSACTION_TYPES.income ? monthly : -monthly;
+  }
+
+  const calibration: SimulatorCalibration = {
+    currencyCode: baseCurrency?.currencyCode ?? 'EUR',
+    monthsAnalyzed: activeMonths.length,
+    startingCash,
+    startingInvestments,
+    startingNetWorth,
+    avgMonthlyIncome: round2(incomeStats.mean),
+    stdMonthlyIncome: round2(incomeStats.std),
+    avgMonthlyNeedExpense: round2(needStats.mean),
+    stdMonthlyNeedExpense: round2(needStats.std),
+    avgMonthlyWantExpense: round2(wantStats.mean),
+    stdMonthlyWantExpense: round2(wantStats.std),
+    avgMonthlyOtherExpense: round2(otherStats.mean),
+    stdMonthlyOtherExpense: round2(otherStats.std),
+    recurringMonthlyNet: round2(recurringMonthlyNet),
+    recurringItemsCount: subscriptions.length,
+  };
+
+  const safetyBuffer = round2(rawSafetyBuffer ?? 0);
+
+  const [baseline, scenario] = [
+    runTrials({
+      calibration,
+      horizonMonths,
+      simulations,
+      safetyBuffer,
+      annualInflationPct,
+      annualReturnPct,
+      annualVolatilityPct,
+      wantAdjustmentPct: 0,
+      incomeAdjustmentPct: 0,
+      events: [],
+    }),
+    runTrials({
+      calibration,
+      horizonMonths,
+      simulations,
+      safetyBuffer,
+      annualInflationPct,
+      annualReturnPct,
+      annualVolatilityPct,
+      wantAdjustmentPct,
+      incomeAdjustmentPct,
+      events,
+    }),
+  ];
+
+  const series: SimulatorMonthPoint[] = [];
+  let lowestCashP10 = Number.POSITIVE_INFINITY;
+  let worstMonthOffset: number | null = null;
+  let worstMonthLabel: string | null = null;
+
+  for (let m = 0; m <= horizonMonths; m++) {
+    const monthLabel = format(addMonths(now, m), 'yyyy-MM');
+    const scenCash = [...scenario.cashMatrix[m]!].sort((a, b) => a - b);
+    const scenNw = [...scenario.netWorthMatrix[m]!].sort((a, b) => a - b);
+    const baseCash = [...baseline.cashMatrix[m]!].sort((a, b) => a - b);
+    const baseNw = [...baseline.netWorthMatrix[m]!].sort((a, b) => a - b);
+
+    const cashP10 = round2(percentile(scenCash, 0.1));
+    if (cashP10 < lowestCashP10) {
+      lowestCashP10 = cashP10;
+      worstMonthOffset = m;
+      worstMonthLabel = monthLabel;
+    }
+
+    series.push({
+      monthOffset: m,
+      monthLabel,
+      cashP10,
+      cashP50: round2(percentile(scenCash, 0.5)),
+      cashP90: round2(percentile(scenCash, 0.9)),
+      netWorthP10: round2(percentile(scenNw, 0.1)),
+      netWorthP50: round2(percentile(scenNw, 0.5)),
+      netWorthP90: round2(percentile(scenNw, 0.9)),
+      baselineCashP50: round2(percentile(baseCash, 0.5)),
+      baselineNetWorthP50: round2(percentile(baseNw, 0.5)),
+      breachProbabilityPct: round2((scenario.monthBreaches[m]! / simulations) * 100),
+    });
+  }
+
+  // Binary search safe extra monthly spend (where breach probability <= 5%)
+  let lo = 0;
+  let hi = Math.max(calibration.avgMonthlyIncome * 1.5, Math.max(0, startingCash) / 3, 1000);
+  for (let iter = 0; iter < 10; iter++) {
+    const mid = (lo + hi) / 2;
+    const probe = runTrials({
+      calibration,
+      horizonMonths,
+      simulations: 200,
+      safetyBuffer,
+      annualInflationPct,
+      annualReturnPct,
+      annualVolatilityPct,
+      wantAdjustmentPct,
+      incomeAdjustmentPct,
+      events,
+      extraMonthlyExpense: mid,
+    });
+    if (probe.everBreachPct <= 5) lo = mid;
+    else hi = mid;
+  }
+
+  const lastPoint = series[series.length - 1]!;
+
+  return {
+    calibration,
+    horizonMonths,
+    simulations,
+    safetyBuffer,
+    series,
+    summary: {
+      endingCashP50: lastPoint.cashP50,
+      endingCashDeltaVsBaseline: round2(lastPoint.cashP50 - lastPoint.baselineCashP50),
+      endingNetWorthP50: lastPoint.netWorthP50,
+      endingNetWorthDeltaVsBaseline: round2(lastPoint.netWorthP50 - lastPoint.baselineNetWorthP50),
+      breachProbabilityPct: scenario.everBreachPct,
+      worstMonthOffset,
+      worstMonthLabel,
+      lowestCashP10: round2(lowestCashP10),
+      safeExtraMonthlySpend: round2(lo),
+    },
+  };
+};

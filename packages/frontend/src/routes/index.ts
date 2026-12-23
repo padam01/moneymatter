@@ -190,11 +190,6 @@ const routes: RouteRecordRaw[] = [
             component: () => import('@/pages/analytics/subpages/receipt-items/index.vue'),
           },
           {
-            path: 'payment-calendar',
-            name: ROUTES_NAMES.analyticsPaymentCalendar,
-            component: () => import('@/pages/analytics/subpages/payment-calendar/index.vue'),
-          },
-          {
             path: 'wrapped',
             name: ROUTES_NAMES.analyticsWrapped,
             component: () => import('@/pages/analytics/subpages/wrapped/index.vue'),
@@ -203,6 +198,11 @@ const routes: RouteRecordRaw[] = [
             path: 'data-quality',
             name: ROUTES_NAMES.analyticsDataQuality,
             component: () => import('@/pages/analytics/subpages/data-quality/index.vue'),
+          },
+          {
+            path: 'simulator',
+            name: ROUTES_NAMES.analyticsSimulator,
+            component: () => import('@/pages/analytics/subpages/simulator/index.vue'),
           },
           {
             path: 'investment-calculator',

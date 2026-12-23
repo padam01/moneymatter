@@ -152,7 +152,6 @@ import { ROUTES_NAMES } from '@/routes';
 import { useElementSize, useLocalStorage } from '@vueuse/core';
 import {
   CalculatorIcon,
-  CalendarDaysIcon,
   ChartAreaIcon,
   ChartLineIcon,
   ChevronLeftIcon,
@@ -167,6 +166,7 @@ import {
   TableIcon,
   TrendingUpIcon,
   ReceiptTextIcon,
+  ActivityIcon,
 } from '@lucide/vue';
 import { type Component, computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
@@ -269,13 +269,6 @@ const sections = computed<NavSection[]>(() => [
         icon: ReceiptTextIcon,
       },
       {
-        name: 'payment-calendar',
-        label: t('analytics.navigation.paymentCalendar'),
-        description: t('analytics.paymentCalendar.subtitle'),
-        to: { name: ROUTES_NAMES.analyticsPaymentCalendar },
-        icon: CalendarDaysIcon,
-      },
-      {
         name: 'wrapped',
         label: t('analytics.navigation.wrapped'),
         description: t('analytics.wrapped.subtitle'),
@@ -288,6 +281,13 @@ const sections = computed<NavSection[]>(() => [
         description: t('analytics.dataQuality.subtitle'),
         to: { name: ROUTES_NAMES.analyticsDataQuality },
         icon: ShieldCheckIcon,
+      },
+      {
+        name: 'simulator',
+        label: t('analytics.navigation.simulator'),
+        description: t('analytics.simulator.subtitle'),
+        to: { name: ROUTES_NAMES.analyticsSimulator },
+        icon: ActivityIcon,
       },
       {
         name: 'net-worth-history',

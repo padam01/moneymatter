@@ -21,9 +21,10 @@ import type {
   GetPivotReportResponse,
   CumulativeMetric,
   GetCumulativeResponse,
-  DailyCalendarResponse,
   WrappedResponse,
   DataQualityResponse,
+  SimulatorRequest,
+  SimulatorResponse,
 } from '@bt/shared/types';
 import { format } from 'date-fns';
 
@@ -457,27 +458,6 @@ export const getCumulativeData = async ({
   return api.get('/stats/cumulative', params);
 };
 
-export const getDailyCalendar = async ({
-  year,
-  month,
-  excludePlanned = true,
-  includeTransfers = false,
-}: {
-  year: number;
-  month: number;
-  excludePlanned?: boolean;
-  includeTransfers?: boolean;
-}): Promise<DailyCalendarResponse> => {
-  // Stringify booleans because api.get() drops falsy values (e.g. excludePlanned: false),
-  // which otherwise makes the backend fall back to its default excludePlanned = true.
-  return api.get('/stats/daily-calendar', {
-    year,
-    month,
-    excludePlanned: String(excludePlanned),
-    includeTransfers: String(includeTransfers),
-  });
-};
-
 export const getWrapped = async ({ year }: { year: number }): Promise<WrappedResponse> => {
   return api.get('/stats/wrapped', { year });
 };
@@ -496,4 +476,8 @@ export const getDataQuality = async ({
   if (strictDuplicates !== undefined) params.strictDuplicates = String(strictDuplicates);
   if (excludedCategoryIds !== undefined) params.excludedCategoryIds = excludedCategoryIds.join(',');
   return api.get('/stats/data-quality', Object.keys(params).length ? params : undefined);
+};
+
+export const runSimulator = async (payload: SimulatorRequest = {}): Promise<SimulatorResponse> => {
+  return api.post('/stats/simulator', payload);
 };

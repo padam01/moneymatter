@@ -50,3 +50,4 @@ export * from './receipt-items';
 export * from './daily-calendar-wrapped';
 export * from './widget-summary';
 export * from './data-quality';
+export * from './simulator';

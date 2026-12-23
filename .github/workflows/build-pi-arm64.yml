@@ -50,7 +50,7 @@ jobs:
             ghcr.io/${{ needs.prepare.outputs.owner }}/budget-tracker-be:${{ needs.prepare.outputs.tag }}
             ghcr.io/${{ needs.prepare.outputs.owner }}/budget-tracker-be:sha-${{ github.sha }}
           cache-from: type=gha,scope=be-arm64
-          cache-to: type=gha,mode=max,scope=be-arm64
+          cache-to: type=gha,mode=min,ignore-error=true,scope=be-arm64
 
   build-frontend-arm64:
     needs: prepare
@@ -78,4 +78,4 @@ jobs:
             ghcr.io/${{ needs.prepare.outputs.owner }}/budget-tracker-fe:${{ needs.prepare.outputs.tag }}
             ghcr.io/${{ needs.prepare.outputs.owner }}/budget-tracker-fe:sha-${{ github.sha }}
           cache-from: type=gha,scope=fe-arm64
-          cache-to: type=gha,mode=max,scope=fe-arm64
+          cache-to: type=gha,mode=min,ignore-error=true,scope=fe-arm64
