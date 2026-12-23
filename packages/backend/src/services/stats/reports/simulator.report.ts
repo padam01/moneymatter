@@ -323,7 +323,12 @@ export const runSimulatorReport = async ({
   const startingNetWorth = round2(startingCash + startingInvestments);
 
   const needTagIds = new Set(
-    tags.filter((t) => t.name.trim().toLowerCase() === 'need').map((t) => t.id),
+    tags
+      .filter((t) => {
+        const lower = t.name.trim().toLowerCase();
+        return lower === 'need' || lower === 'must';
+      })
+      .map((t) => t.id),
   );
   const wantTagIds = new Set(
     tags.filter((t) => t.name.trim().toLowerCase() === 'want').map((t) => t.id),

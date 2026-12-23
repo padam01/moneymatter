@@ -106,7 +106,14 @@ export const getBehaviorReport = async ({
     Tags.findAll({ where: { userId }, attributes: ['id', 'name'], raw: true }),
   ]);
 
-  const needTagIds = new Set(tags.filter((t) => t.name.trim().toLowerCase() === 'need').map((t) => t.id));
+  const needTagIds = new Set(
+    tags
+      .filter((t) => {
+        const lower = t.name.trim().toLowerCase();
+        return lower === 'need' || lower === 'must';
+      })
+      .map((t) => t.id),
+  );
   const wantTagIds = new Set(tags.filter((t) => t.name.trim().toLowerCase() === 'want').map((t) => t.id));
 
   const expenseRows = txResult.rows.filter((r) => r.transactionType === TRANSACTION_TYPES.expense);
