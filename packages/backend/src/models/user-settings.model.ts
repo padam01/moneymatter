@@ -598,6 +598,7 @@ export const ZodSettingsSchema = z.object({
   // The user's IANA zone: decides which day transactions, reminders and analytics fall on.
   // While unset, a request's valid `X-Timezone` header is used and stored (shipped iOS builds send it).
   timezone: ZodTimezoneSchema.optional(),
+  googleMapsApiKey: z.string().max(256).nullable().optional(),
 });
 
 export type SettingsSchema = z.infer<typeof ZodSettingsSchema>;
@@ -699,6 +700,7 @@ export const ZodSettingsPatchSchema = z.object({
   payday: ZodPaydaySchema.optional(),
   unrealizedLossAlerts: ZodUnrealizedLossAlertsSchema.optional(),
   timezone: ZodTimezoneSchema.optional(),
+  googleMapsApiKey: z.string().max(256).nullable().optional(),
 });
 
 export type SettingsPatchSchema = z.infer<typeof ZodSettingsPatchSchema>;

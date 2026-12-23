@@ -230,6 +230,15 @@
         "placeholder": "Select a payment type",
         "successNotification": "Default payment type updated",
         "errorNotification": "Failed to update default payment type"
+      },
+      "googleMapsApi": {
+        "label": "Google Maps API key",
+        "description": "Optional key used by the Geo-Financial Map address & store search (falls back to OpenStreetMap when empty).",
+        "placeholder": "AIza...",
+        "save": "Save",
+        "clear": "Clear",
+        "savedNotification": "Google Maps API key saved",
+        "clearedNotification": "Google Maps API key removed"
       }
     },
     "transactions": {

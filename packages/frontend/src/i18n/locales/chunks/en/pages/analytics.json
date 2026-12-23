@@ -64,9 +64,10 @@
         "next": "Next",
         "modal": {
           "title": "Set location: {name}",
-          "searchCity": "Search any city or address (OpenStreetMap)",
+          "searchCity": "Search any city, store, or address",
           "searchPlaceholder": "e.g. Kőszeg, Burger King Győr...",
           "searchBtn": "Search",
+          "openGoogleMaps": "Google Maps",
           "searching": "Searching...",
           "noResults": "No places found.",
           "clickMapHint": "Or click anywhere on the map to place the pin",
@@ -95,7 +96,11 @@
         "save": "Save",
         "confirm": "Confirm",
         "clear": "Clear",
-        "empty": "No payees match this filter."
+        "empty": "No payees match this filter.",
+        "autoLocate": "Auto-find on map ({count})",
+        "autoLocateStop": "Stop ({done}/{total})",
+        "autoLocateProgress": "Searching OpenStreetMap: {done}/{total} · Saved: {saved} · Skipped: {skipped}",
+        "autoLocateDone": "Auto-find finished: {saved} saved, {skipped} not found."
       }
     },
     "behavior": {

@@ -32,6 +32,7 @@ import {
   updateGeoPayeeLocationService,
   updateGeoTransactionLocationService,
 } from '@services/stats/reports/geo-map.report';
+import { getUserSettings } from '@services/user-settings/get-user-settings';
 import { getExpensesAmountForPeriodReport } from '@services/stats/reports/expenses-amount-for-period.report';
 import { getInvestmentContributionsReport } from '@services/stats/reports/investment-contributions.report';
 import { getLoanPrincipalOutOfSpendingReport } from '@services/stats/reports/loan-principal-out-of-spending.report';
@@ -515,3 +516,151 @@ export const updateGeoTransactionLocation = createController(updateGeoTxSchema, 
     longitude: body.longitude,
   }),
 }));
+
+const geocodeGeoMapSchema = z.object({
+  query: z.object({
+    q: z.string().trim().min(1).max(200),
+    countrycodes: z.string().max(60).optional(),
+  }),
+});
+
+export const geocodeGeoMap = createController(geocodeGeoMapSchema, async ({ user, query }) => {
+  const results: Array<{ display_name: string; lat: string; lon: string }> = [];
+  const userSettings = await getUserSettings({ userId: user.id });
+  const googleKey = userSettings.googleMapsApiKey?.trim() || process.env.GOOGLE_MAPS_API_KEY?.trim();
+
+  if (googleKey) {
+    try {
+      const placesUrl = new URL('https://maps.googleapis.com/maps/api/place/textsearch/json');
+      placesUrl.searchParams.set('query', query.q);
+      placesUrl.searchParams.set('language', 'hu');
+      placesUrl.searchParams.set('key', googleKey);
+
+      const res = await fetch(placesUrl.toString(), { signal: AbortSignal.timeout(6000) });
+      if (res.ok) {
+        const json = (await res.json()) as {
+          status?: string;
+          results?: Array<{
+            name?: string;
+            formatted_address?: string;
+            geometry?: { location?: { lat?: number; lng?: number } };
+          }>;
+        };
+        if (json.status === 'OK' && json.results?.length) {
+          for (const item of json.results.slice(0, 5)) {
+            const lat = item.geometry?.location?.lat;
+            const lng = item.geometry?.location?.lng;
+            if (typeof lat === 'number' && typeof lng === 'number') {
+              const label =
+                item.name && item.formatted_address && !item.formatted_address.startsWith(item.name)
+                  ? `${item.name}, ${item.formatted_address}`
+                  : item.formatted_address ?? item.name ?? `${lat}, ${lng}`;
+              results.push({ display_name: label, lat: String(lat), lon: String(lng) });
+            }
+          }
+        }
+      }
+    } catch {
+      // Fallback to Google Geocoding / OSM below
+    }
+
+    if (results.length === 0) {
+      try {
+        const geoUrl = new URL('https://maps.googleapis.com/maps/api/geocode/json');
+        geoUrl.searchParams.set('address', query.q);
+        geoUrl.searchParams.set('language', 'hu');
+        geoUrl.searchParams.set('key', googleKey);
+
+        const res = await fetch(geoUrl.toString(), { signal: AbortSignal.timeout(6000) });
+        if (res.ok) {
+          const json = (await res.json()) as {
+            status?: string;
+            results?: Array<{
+              formatted_address?: string;
+              geometry?: { location?: { lat?: number; lng?: number } };
+            }>;
+          };
+          if (json.status === 'OK' && json.results?.length) {
+            for (const item of json.results.slice(0, 5)) {
+              const lat = item.geometry?.location?.lat;
+              const lng = item.geometry?.location?.lng;
+              if (typeof lat === 'number' && typeof lng === 'number') {
+                results.push({
+                  display_name: item.formatted_address ?? `${lat}, ${lng}`,
+                  lat: String(lat),
+                  lon: String(lng),
+                });
+              }
+            }
+          }
+        }
+      } catch {
+        // Fallback to OSM below
+      }
+    }
+  }
+
+  if (results.length === 0) {
+    try {
+      const url = new URL('https://nominatim.openstreetmap.org/search');
+      url.searchParams.set('format', 'json');
+      url.searchParams.set('limit', '5');
+      url.searchParams.set('q', query.q);
+      if (query.countrycodes) url.searchParams.set('countrycodes', query.countrycodes);
+
+      const res = await fetch(url.toString(), {
+        headers: {
+          'User-Agent': 'MoneyMatter-GeoMap/1.0 (self-hosted personal finance)',
+          'Accept-Language': 'hu,en',
+        },
+        signal: AbortSignal.timeout(6000),
+      });
+      if (res.ok) {
+        const items = (await res.json()) as Array<{ display_name?: string; lat?: string; lon?: string }>;
+        for (const item of items) {
+          if (item.display_name && item.lat && item.lon) {
+            results.push({ display_name: item.display_name, lat: item.lat, lon: item.lon });
+          }
+        }
+      }
+    } catch {
+      // Fallback to Photon below
+    }
+  }
+
+  if (results.length === 0) {
+    try {
+      const photonUrl = new URL('https://photon.komoot.io/api/');
+      photonUrl.searchParams.set('q', query.q);
+      photonUrl.searchParams.set('limit', '5');
+      const res = await fetch(photonUrl.toString(), {
+        headers: { 'User-Agent': 'MoneyMatter-GeoMap/1.0' },
+        signal: AbortSignal.timeout(6000),
+      });
+      if (res.ok) {
+        const json = (await res.json()) as {
+          features?: Array<{
+            geometry?: { coordinates?: [number, number] };
+            properties?: { name?: string; city?: string; street?: string; housenumber?: string; country?: string };
+          }>;
+        };
+        for (const f of json.features ?? []) {
+          const coords = f.geometry?.coordinates;
+          if (!coords || coords.length < 2) continue;
+          const [lon, lat] = coords;
+          const p = f.properties ?? {};
+          const parts = [p.name, p.street && p.housenumber ? `${p.street} ${p.housenumber}` : p.street, p.city, p.country].filter(Boolean);
+          results.push({
+            display_name: parts.length ? parts.join(', ') : `${lat.toFixed(5)}, ${lon.toFixed(5)}`,
+            lat: String(lat),
+            lon: String(lon),
+          });
+        }
+      }
+    } catch {
+      // ignore fallback error
+    }
+  }
+
+  return { data: results };
+});

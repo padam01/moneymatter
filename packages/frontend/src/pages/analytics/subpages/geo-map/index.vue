@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { getGeoMap, updateGeoPayeeLocation, updateGeoTransactionLocation } from '@/api/stats';
+import { geocodeGeoMap, getGeoMap, updateGeoPayeeLocation, updateGeoTransactionLocation } from '@/api/stats';
 import InputField from '@/components/fields/input-field.vue';
 import { Button } from '@/components/lib/ui/button';
 import { Callout } from '@/components/lib/ui/callout';
@@ -25,6 +25,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import {
   ArrowLeftIcon,
   CheckIcon,
+  ExternalLinkIcon,
   GlobeIcon,
   MapPinIcon,
   Maximize2Icon,
@@ -361,9 +362,17 @@ const syncModalPin = (lat: number, lng: number, pan = true) => {
 
 const openModal = async (target: EditTarget) => {
   editTarget.value = target;
-  geoSearchQuery.value = '';
   geoResults.value = [];
   geoSearchEmpty.value = false;
+
+  const smartQuery = target
+    ? buildSmartOsmQueries(
+        target.row.payeeName,
+        target.row.cityLabel ?? null,
+        target.kind === 'payee' ? target.row.sampleNote : target.row.note,
+      )[0] ?? ''
+    : '';
+  geoSearchQuery.value = smartQuery;
 
   const lat = target?.row.latitude ?? 47.2307;
   const lng = target?.row.longitude ?? 16.6218;
@@ -405,6 +414,10 @@ const openModal = async (target: EditTarget) => {
     modalPreset.value = '';
     syncModalPin(e.latlng.lat, e.latlng.lng, false);
   });
+
+  if (target && target.row.source !== 'tx_gps' && target.row.source !== 'online' && smartQuery) {
+    void searchOpenStreetMap(smartQuery);
+  }
 };
 
 const closeModal = () => {
@@ -423,16 +436,13 @@ const onModalPresetChange = (name: unknown) => {
   if (preset) syncModalPin(preset.latitude, preset.longitude, true);
 };
 
-const searchOpenStreetMap = async () => {
-  const q = geoSearchQuery.value.trim();
+const searchOpenStreetMap = async (queryOverride?: unknown) => {
+  const q = (typeof queryOverride === 'string' ? queryOverride : geoSearchQuery.value).trim();
   if (!q) return;
   geoSearching.value = true;
   geoSearchEmpty.value = false;
   try {
-    const res = await fetch(
-      `https://nominatim.openstreetmap.org/search?format=json&limit=5&q=${encodeURIComponent(q)}`,
-    );
-    const items = (await res.json()) as Array<{ display_name: string; lat: string; lon: string }>;
+    const items = await geocodeGeoMap({ q });
     geoResults.value = items;
     geoSearchEmpty.value = items.length === 0;
   } catch {
@@ -441,6 +451,130 @@ const searchOpenStreetMap = async () => {
   } finally {
     geoSearching.value = false;
   }
+};
+
+const haversineKm = (lat1: number, lng1: number, lat2: number, lng2: number) => {
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+  return 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+};
+
+const cleanNoteForGeo = (note: string) =>
+  note
+    .replace(/^\d{4}\.\d{2}\.\d{2}\s+\d+\s+/, '')
+    .replace(/\s*[-–]?(APPLE|GOOGLE|GARMIN)\b.*$/i, '')
+    .replace(/\s+\d+[.,]\d+\s*(EUR|USD|HUF)\b.*$/i, '')
+    .trim();
+
+const buildSmartOsmQueries = (payeeName: string, cityLabel: string | null, note: string) => {
+  const queries: string[] = [];
+  const cleanNote = cleanNoteForGeo(note);
+  const city = cityLabel && cityLabel !== 'Online' ? cityLabel : '';
+
+  if (cleanNote && /\b(u\.|utca|út|tér|krt\.|körút|köz|fasor|sétány|str\.|gasse|platz)\b/i.test(cleanNote)) {
+    queries.push(city && !cleanNote.toLowerCase().includes(city.toLowerCase()) ? `${city} ${cleanNote}` : cleanNote);
+  }
+  if (city) {
+    queries.push(`${payeeName} ${city}`);
+  } else if (cleanNote && cleanNote.length >= 4 && !/^\d+$/.test(cleanNote)) {
+    queries.push(`${payeeName} ${cleanNote}`);
+  }
+  queries.push(payeeName);
+  return Array.from(new Set(queries.map((q) => q.trim()).filter(Boolean)));
+};
+
+const autoLocating = ref(false);
+const autoLocateCancelled = ref(false);
+const autoLocateStatus = ref<{ done: number; total: number; saved: number; skipped: number } | null>(null);
+
+const autoLocateCandidates = computed(() => {
+  if (activeTab.value === 'payees') {
+    return filteredPayees.value.filter((p) => p.source === 'auto_city' || p.source === 'unmapped');
+  }
+  if (activeTab.value === 'transactions') {
+    return filteredTransactions.value.filter((t) => t.source === 'auto_city' || t.source === 'unmapped');
+  }
+  return [];
+});
+
+const runBatchAutoLocate = async () => {
+  const candidates = autoLocateCandidates.value;
+  if (!candidates.length || autoLocating.value) return;
+
+  autoLocating.value = true;
+  autoLocateCancelled.value = false;
+  autoLocateStatus.value = { done: 0, total: candidates.length, saved: 0, skipped: 0 };
+
+  const presets = data.value?.presets ?? [];
+
+  for (const item of candidates) {
+    if (autoLocateCancelled.value) break;
+
+    const isPayee = 'payeeId' in item;
+    const note = isPayee ? item.sampleNote : item.note;
+    const cityLabel = item.cityLabel && item.cityLabel !== 'Online' ? item.cityLabel : null;
+    const cityPreset = cityLabel ? presets.find((p) => p.name === cityLabel) : null;
+    const queries = buildSmartOsmQueries(item.payeeName, cityLabel, note);
+
+    let matched: { lat: number; lng: number } | null = null;
+    for (const q of queries) {
+      if (autoLocateCancelled.value) break;
+      try {
+        const results = await geocodeGeoMap({
+          q,
+          countrycodes: 'hu,at,sk,cz,si,hr,de,ro',
+        });
+        for (const r of results) {
+          const lat = Number(r.lat);
+          const lng = Number(r.lon);
+          if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+          if (cityPreset && haversineKm(lat, lng, cityPreset.latitude, cityPreset.longitude) > 25) {
+            continue;
+          }
+          matched = { lat, lng };
+          break;
+        }
+      } catch {
+        // ignore transient network errors
+      }
+      if (matched) break;
+      await new Promise((r) => setTimeout(r, 1100));
+    }
+
+    if (matched) {
+      try {
+        if (isPayee) {
+          await updateGeoPayeeLocation({
+            payeeId: item.payeeId,
+            latitude: matched.lat,
+            longitude: matched.lng,
+            isOnline: false,
+          });
+        } else {
+          await updateGeoTransactionLocation({
+            txId: item.txId,
+            latitude: matched.lat,
+            longitude: matched.lng,
+          });
+        }
+        autoLocateStatus.value.saved += 1;
+      } catch {
+        autoLocateStatus.value.skipped += 1;
+      }
+    } else {
+      autoLocateStatus.value.skipped += 1;
+    }
+
+    autoLocateStatus.value.done += 1;
+    await new Promise((r) => setTimeout(r, 1100));
+  }
+
+  autoLocating.value = false;
+  invalidateGeo();
 };
 
 const pickGeoResult = (item: { display_name: string; lat: string; lon: string }) => {
@@ -797,13 +931,38 @@ const pickKnownLocation = (loc: KnownPayeeLocation) => {
       <!-- TAB 2 & 3: Fast Paginated Location Manager -->
       <Card v-else class="space-y-4 p-4">
         <div class="flex flex-wrap items-center justify-between gap-3">
-          <InputField
-            v-model="searchQuery"
-            type="text"
-            size="sm"
-            class="w-full sm:w-64"
-            :placeholder="$t('analytics.geoMap.review.searchPlaceholder')"
-          />
+          <div class="flex flex-wrap items-center gap-2">
+            <InputField
+              v-model="searchQuery"
+              type="text"
+              size="sm"
+              class="w-full sm:w-64"
+              :placeholder="$t('analytics.geoMap.review.searchPlaceholder')"
+            />
+            <Button
+              v-if="autoLocateCandidates.length > 0 && !autoLocating"
+              size="sm"
+              variant="outline"
+              @click="runBatchAutoLocate"
+            >
+              <SearchIcon class="mr-1 size-3.5" />
+              {{ $t('analytics.geoMap.review.autoLocate', { count: autoLocateCandidates.length }) }}
+            </Button>
+            <Button
+              v-else-if="autoLocating"
+              size="sm"
+              variant="destructive"
+              @click="autoLocateCancelled = true"
+            >
+              <XIcon class="mr-1 size-3.5" />
+              {{
+                $t('analytics.geoMap.review.autoLocateStop', {
+                  done: autoLocateStatus?.done ?? 0,
+                  total: autoLocateStatus?.total ?? 0,
+                })
+              }}
+            </Button>
+          </div>
 
           <div class="bg-muted inline-flex flex-wrap rounded-md p-0.5 text-xs">
             <button
@@ -821,6 +980,17 @@ const pickKnownLocation = (loc: KnownPayeeLocation) => {
               }}
             </button>
           </div>
+        </div>
+
+        <div
+          v-if="autoLocateStatus"
+          class="bg-muted/50 text-muted-foreground rounded-md px-3 py-2 text-xs"
+        >
+          {{
+            autoLocating
+              ? $t('analytics.geoMap.review.autoLocateProgress', autoLocateStatus)
+              : $t('analytics.geoMap.review.autoLocateDone', autoLocateStatus)
+          }}
         </div>
 
         <!-- PAYEES TABLE -->
@@ -963,7 +1133,7 @@ const pickKnownLocation = (loc: KnownPayeeLocation) => {
 
     <!-- Single Location Picker Modal (Preset Cities, OSM Search for ANY city, & Click-on-Map) -->
     <Dialog :open="Boolean(editTarget)" @update:open="(val) => !val && closeModal()">
-      <DialogContent class="max-w-xl">
+      <DialogContent class="w-[95vw] sm:max-w-4xl">
         <DialogHeader>
           <DialogTitle>{{ $t('analytics.geoMap.review.modal.title', { name: editTitleName }) }}</DialogTitle>
         </DialogHeader>
@@ -1010,6 +1180,16 @@ const pickKnownLocation = (loc: KnownPayeeLocation) => {
               <SearchIcon class="mr-1 size-3.5" />
               {{ geoSearching ? $t('analytics.geoMap.review.modal.searching') : $t('analytics.geoMap.review.modal.searchBtn') }}
             </Button>
+            <a
+              v-if="geoSearchQuery.trim()"
+              :href="`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(geoSearchQuery.trim())}`"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="border-border hover:bg-muted inline-flex h-8 items-center gap-1 rounded-md border px-2.5 text-xs font-medium transition-colors"
+            >
+              <ExternalLinkIcon class="size-3.5" />
+              {{ $t('analytics.geoMap.review.modal.openGoogleMaps') }}
+            </a>
           </div>
 
           <div v-if="geoResults.length" class="border-border bg-muted/40 max-h-32 divide-y overflow-y-auto rounded-md border">
@@ -1048,7 +1228,7 @@ const pickKnownLocation = (loc: KnownPayeeLocation) => {
           </div>
 
           <div class="space-y-1">
-            <div ref="modalMapRef" class="geo-dark-map border-border h-64 w-full rounded-md border" />
+            <div ref="modalMapRef" class="geo-dark-map border-border h-[400px] w-full rounded-md border sm:h-[460px]" />
             <div class="text-muted-foreground text-[11px]">
               {{ $t('analytics.geoMap.review.modal.clickMapHint') }}
             </div>

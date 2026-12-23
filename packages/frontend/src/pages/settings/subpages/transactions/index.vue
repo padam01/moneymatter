@@ -48,6 +48,14 @@
     >
       <WorkHoursSection />
     </SettingsSection>
+
+    <SettingsSection
+      setting-id="google-maps-api"
+      :title="$t('settings.general.googleMapsApi.label')"
+      :description="$t('settings.general.googleMapsApi.description')"
+    >
+      <GoogleMapsApiRow />
+    </SettingsSection>
   </SettingsPage>
 </template>
 
@@ -58,6 +66,7 @@ import SettingsSection from '@/pages/settings/components/settings-section.vue';
 import AccountDropdownRows from './rows/account-dropdown-rows.vue';
 import CategoryRows from './rows/category-rows.vue';
 import CreditLimitRow from './rows/credit-limit-row.vue';
+import GoogleMapsApiRow from './rows/google-maps-api-row.vue';
 import IosAddExpenseRows from './rows/ios-add-expense-rows.vue';
 import PaydayRow from './rows/payday-row.vue';
 import TransactionFieldRows from './rows/transaction-field-rows.vue';

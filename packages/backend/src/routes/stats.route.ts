@@ -26,6 +26,7 @@ router.get('/data-quality', statsController.getDataQuality);
 router.post('/simulator', statsController.runSimulator);
 router.get('/behavior', statsController.getBehavior);
 router.get('/geo-map', statsController.getGeoMap);
+router.get('/geo-map/geocode', statsController.geocodeGeoMap);
 router.patch('/geo-map/payee/:payeeId', statsController.updateGeoPayeeLocation);
 router.patch('/geo-map/transaction/:txId', statsController.updateGeoTransactionLocation);
 

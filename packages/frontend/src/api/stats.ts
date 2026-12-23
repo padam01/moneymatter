@@ -515,3 +515,13 @@ export const updateGeoTransactionLocation = async ({
 }): Promise<{ txId: string }> => {
   return api.patch(`/stats/geo-map/transaction/${txId}`, { latitude, longitude });
 };
+
+export const geocodeGeoMap = async ({
+  q,
+  countrycodes,
+}: {
+  q: string;
+  countrycodes?: string;
+}): Promise<Array<{ display_name: string; lat: string; lon: string }>> => {
+  return api.get('/stats/geo-map/geocode', countrycodes ? { q, countrycodes } : { q });
+};
