@@ -99,8 +99,12 @@
         "empty": "No payees match this filter.",
         "autoLocate": "Auto-find on map ({count})",
         "autoLocateStop": "Stop ({done}/{total})",
-        "autoLocateProgress": "Searching OpenStreetMap: {done}/{total} · Saved: {saved} · Skipped: {skipped}",
-        "autoLocateDone": "Auto-find finished: {saved} saved, {skipped} not found."
+        "autoLocateProgress": "Searching map: {done}/{total} · Found: {found} · Skipped: {skipped}",
+        "autoLocateDone": "Search finished: {found} found for review, {skipped} not found.",
+        "proposalsTitle": "Review found locations ({count})",
+        "saveAllProposals": "Save all",
+        "dismissAllProposals": "Dismiss all",
+        "reviewOnMap": "Inspect on map"
       }
     },
     "behavior": {

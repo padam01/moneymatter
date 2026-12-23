@@ -528,42 +528,99 @@ export const geocodeGeoMap = createController(geocodeGeoMapSchema, async ({ user
   const results: Array<{ display_name: string; lat: string; lon: string }> = [];
   const userSettings = await getUserSettings({ userId: user.id });
   const googleKey = userSettings.googleMapsApiKey?.trim() || process.env.GOOGLE_MAPS_API_KEY?.trim();
+  let provider: 'google' | 'osm' = 'osm';
+  let googleError: string | null = null;
 
   if (googleKey) {
+    // 1. Places API (New)
     try {
-      const placesUrl = new URL('https://maps.googleapis.com/maps/api/place/textsearch/json');
-      placesUrl.searchParams.set('query', query.q);
-      placesUrl.searchParams.set('language', 'hu');
-      placesUrl.searchParams.set('key', googleKey);
-
-      const res = await fetch(placesUrl.toString(), { signal: AbortSignal.timeout(6000) });
-      if (res.ok) {
-        const json = (await res.json()) as {
-          status?: string;
-          results?: Array<{
-            name?: string;
-            formatted_address?: string;
-            geometry?: { location?: { lat?: number; lng?: number } };
-          }>;
-        };
-        if (json.status === 'OK' && json.results?.length) {
-          for (const item of json.results.slice(0, 5)) {
-            const lat = item.geometry?.location?.lat;
-            const lng = item.geometry?.location?.lng;
-            if (typeof lat === 'number' && typeof lng === 'number') {
-              const label =
-                item.name && item.formatted_address && !item.formatted_address.startsWith(item.name)
-                  ? `${item.name}, ${item.formatted_address}`
-                  : item.formatted_address ?? item.name ?? `${lat}, ${lng}`;
-              results.push({ display_name: label, lat: String(lat), lon: String(lng) });
-            }
+      const res = await fetch('https://places.googleapis.com/v1/places:searchText', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Goog-Api-Key': googleKey,
+          'X-Goog-FieldMask': 'places.displayName,places.formattedAddress,places.location',
+        },
+        body: JSON.stringify({
+          textQuery: query.q,
+          languageCode: 'hu',
+          pageSize: 5,
+        }),
+        signal: AbortSignal.timeout(6000),
+      });
+      const json = (await res.json()) as {
+        error?: { message?: string };
+        places?: Array<{
+          displayName?: { text?: string };
+          formattedAddress?: string;
+          location?: { latitude?: number; longitude?: number };
+        }>;
+      };
+      if (res.ok && json.places?.length) {
+        for (const item of json.places.slice(0, 5)) {
+          const lat = item.location?.latitude;
+          const lng = item.location?.longitude;
+          if (typeof lat === 'number' && typeof lng === 'number') {
+            const name = item.displayName?.text;
+            const addr = item.formattedAddress;
+            const label =
+              name && addr && !addr.startsWith(name) ? `${name}, ${addr}` : addr ?? name ?? `${lat}, ${lng}`;
+            results.push({ display_name: label, lat: String(lat), lon: String(lng) });
           }
         }
+        if (results.length) provider = 'google';
+      } else if (json.error?.message) {
+        googleError = json.error.message;
       }
     } catch {
-      // Fallback to Google Geocoding / OSM below
+      // Fallback below
     }
 
+    // 2. Legacy Places Text Search
+    if (results.length === 0) {
+      try {
+        const placesUrl = new URL('https://maps.googleapis.com/maps/api/place/textsearch/json');
+        placesUrl.searchParams.set('query', query.q);
+        placesUrl.searchParams.set('language', 'hu');
+        placesUrl.searchParams.set('key', googleKey);
+
+        const res = await fetch(placesUrl.toString(), { signal: AbortSignal.timeout(6000) });
+        if (res.ok) {
+          const json = (await res.json()) as {
+            status?: string;
+            error_message?: string;
+            results?: Array<{
+              name?: string;
+              formatted_address?: string;
+              geometry?: { location?: { lat?: number; lng?: number } };
+            }>;
+          };
+          if (json.status === 'OK' && json.results?.length) {
+            for (const item of json.results.slice(0, 5)) {
+              const lat = item.geometry?.location?.lat;
+              const lng = item.geometry?.location?.lng;
+              if (typeof lat === 'number' && typeof lng === 'number') {
+                const label =
+                  item.name && item.formatted_address && !item.formatted_address.startsWith(item.name)
+                    ? `${item.name}, ${item.formatted_address}`
+                    : item.formatted_address ?? item.name ?? `${lat}, ${lng}`;
+                results.push({ display_name: label, lat: String(lat), lon: String(lng) });
+              }
+            }
+            if (results.length) {
+              provider = 'google';
+              googleError = null;
+            }
+          } else if (json.error_message) {
+            googleError = json.error_message;
+          }
+        }
+      } catch {
+        // Fallback below
+      }
+    }
+
+    // 3. Google Geocoding API
     if (results.length === 0) {
       try {
         const geoUrl = new URL('https://maps.googleapis.com/maps/api/geocode/json');
@@ -575,6 +632,7 @@ export const geocodeGeoMap = createController(geocodeGeoMapSchema, async ({ user
         if (res.ok) {
           const json = (await res.json()) as {
             status?: string;
+            error_message?: string;
             results?: Array<{
               formatted_address?: string;
               geometry?: { location?: { lat?: number; lng?: number } };
@@ -592,6 +650,12 @@ export const geocodeGeoMap = createController(geocodeGeoMapSchema, async ({ user
                 });
               }
             }
+            if (results.length) {
+              provider = 'google';
+              googleError = null;
+            }
+          } else if (json.error_message && !googleError) {
+            googleError = json.error_message;
           }
         }
       } catch {
@@ -662,5 +726,5 @@ export const geocodeGeoMap = createController(geocodeGeoMapSchema, async ({ user
     }
   }
 
-  return { data: results };
+  return { data: { results, provider, googleError } };
 });

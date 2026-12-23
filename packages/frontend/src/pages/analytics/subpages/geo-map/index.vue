@@ -78,6 +78,8 @@ const modalPreset = ref('');
 const geoSearchQuery = ref('');
 const geoSearching = ref(false);
 const geoSearchEmpty = ref(false);
+const geoProvider = ref<'google' | 'osm' | null>(null);
+const geoGoogleError = ref<string | null>(null);
 const geoResults = ref<Array<{ display_name: string; lat: string; lon: string }>>([]);
 
 const mainMapRef = ref<HTMLElement | null>(null);
@@ -360,30 +362,33 @@ const syncModalPin = (lat: number, lng: number, pan = true) => {
   if (pan) modalMap.setView([lat, lng], Math.max(modalMap.getZoom(), 12));
 };
 
-const openModal = async (target: EditTarget) => {
+const openModal = async (
+  target: EditTarget,
+  presetOverride?: { lat: number; lng: number; query?: string; skipAutoSearch?: boolean },
+) => {
   editTarget.value = target;
   geoResults.value = [];
   geoSearchEmpty.value = false;
+  geoProvider.value = null;
+  geoGoogleError.value = null;
 
-  const smartQuery = target
-    ? buildSmartOsmQueries(
-        target.row.payeeName,
-        target.row.cityLabel ?? null,
-        target.kind === 'payee' ? target.row.sampleNote : target.row.note,
-      )[0] ?? ''
-    : '';
+  const smartQuery =
+    presetOverride?.query ??
+    (target
+      ? buildSmartOsmQueries(
+          target.row.payeeName,
+          target.row.cityLabel ?? null,
+          target.kind === 'payee' ? target.row.sampleNote : target.row.note,
+        )[0] ?? ''
+      : '');
   geoSearchQuery.value = smartQuery;
 
-  const lat = target?.row.latitude ?? 47.2307;
-  const lng = target?.row.longitude ?? 16.6218;
-  modalLat.value =
-    target?.row.latitude !== null && target?.row.latitude !== undefined
-      ? String(target.row.latitude)
-      : '';
-  modalLng.value =
-    target?.row.longitude !== null && target?.row.longitude !== undefined
-      ? String(target.row.longitude)
-      : '';
+  const initialLat = presetOverride?.lat ?? target?.row.latitude;
+  const initialLng = presetOverride?.lng ?? target?.row.longitude;
+  const lat = initialLat ?? 47.2307;
+  const lng = initialLng ?? 16.6218;
+  modalLat.value = initialLat !== null && initialLat !== undefined ? String(initialLat) : '';
+  modalLng.value = initialLng !== null && initialLng !== undefined ? String(initialLng) : '';
   modalPreset.value =
     target?.row.cityLabel && target.row.cityLabel !== 'Online' ? target.row.cityLabel : '';
 
@@ -395,19 +400,17 @@ const openModal = async (target: EditTarget) => {
     modalMarker = null;
   }
   if (!modalMapRef.value) return;
-  modalMap = L.map(modalMapRef.value, { center: [lat, lng], zoom: target?.row.latitude ? 12 : 7 });
+  modalMap = L.map(modalMapRef.value, {
+    center: [lat, lng],
+    zoom: presetOverride ? 15 : initialLat ? 12 : 7,
+  });
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
     attribution: '&copy; OpenStreetMap',
     maxZoom: 19,
   }).addTo(modalMap);
 
-  if (
-    target?.row.latitude !== null &&
-    target?.row.longitude !== null &&
-    target?.row.latitude !== undefined &&
-    target?.row.longitude !== undefined
-  ) {
-    syncModalPin(target.row.latitude, target.row.longitude, false);
+  if (initialLat !== null && initialLng !== null && initialLat !== undefined && initialLng !== undefined) {
+    syncModalPin(initialLat, initialLng, false);
   }
 
   modalMap.on('click', (e: L.LeafletMouseEvent) => {
@@ -415,7 +418,13 @@ const openModal = async (target: EditTarget) => {
     syncModalPin(e.latlng.lat, e.latlng.lng, false);
   });
 
-  if (target && target.row.source !== 'tx_gps' && target.row.source !== 'online' && smartQuery) {
+  if (
+    !presetOverride?.skipAutoSearch &&
+    target &&
+    target.row.source !== 'tx_gps' &&
+    target.row.source !== 'online' &&
+    smartQuery
+  ) {
     void searchOpenStreetMap(smartQuery);
   }
 };
@@ -442,9 +451,11 @@ const searchOpenStreetMap = async (queryOverride?: unknown) => {
   geoSearching.value = true;
   geoSearchEmpty.value = false;
   try {
-    const items = await geocodeGeoMap({ q });
-    geoResults.value = items;
-    geoSearchEmpty.value = items.length === 0;
+    const res = await geocodeGeoMap({ q });
+    geoResults.value = res.results;
+    geoProvider.value = res.provider;
+    geoGoogleError.value = res.googleError;
+    geoSearchEmpty.value = res.results.length === 0;
   } catch {
     geoResults.value = [];
     geoSearchEmpty.value = true;
@@ -487,9 +498,23 @@ const buildSmartOsmQueries = (payeeName: string, cityLabel: string | null, note:
   return Array.from(new Set(queries.map((q) => q.trim()).filter(Boolean)));
 };
 
+interface AutoLocateProposal {
+  id: string;
+  target: Exclude<EditTarget, null>;
+  payeeName: string;
+  subtitle: string;
+  query: string;
+  displayName: string;
+  provider: 'google' | 'osm';
+  lat: number;
+  lng: number;
+}
+
 const autoLocating = ref(false);
 const autoLocateCancelled = ref(false);
-const autoLocateStatus = ref<{ done: number; total: number; saved: number; skipped: number } | null>(null);
+const autoLocateProposals = ref<AutoLocateProposal[]>([]);
+const autoLocateSavingAll = ref(false);
+const autoLocateStatus = ref<{ done: number; total: number; found: number; skipped: number } | null>(null);
 
 const autoLocateCandidates = computed(() => {
   if (activeTab.value === 'payees') {
@@ -507,7 +532,8 @@ const runBatchAutoLocate = async () => {
 
   autoLocating.value = true;
   autoLocateCancelled.value = false;
-  autoLocateStatus.value = { done: 0, total: candidates.length, saved: 0, skipped: 0 };
+  autoLocateProposals.value = [];
+  autoLocateStatus.value = { done: 0, total: candidates.length, found: 0, skipped: 0 };
 
   const presets = data.value?.presets ?? [];
 
@@ -520,61 +546,99 @@ const runBatchAutoLocate = async () => {
     const cityPreset = cityLabel ? presets.find((p) => p.name === cityLabel) : null;
     const queries = buildSmartOsmQueries(item.payeeName, cityLabel, note);
 
-    let matched: { lat: number; lng: number } | null = null;
+    let matched: { lat: number; lng: number; displayName: string; query: string; provider: 'google' | 'osm' } | null = null;
     for (const q of queries) {
       if (autoLocateCancelled.value) break;
       try {
-        const results = await geocodeGeoMap({
+        const res = await geocodeGeoMap({
           q,
           countrycodes: 'hu,at,sk,cz,si,hr,de,ro',
         });
-        for (const r of results) {
+        if (res.googleError) geoGoogleError.value = res.googleError;
+        for (const r of res.results) {
           const lat = Number(r.lat);
           const lng = Number(r.lon);
           if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
           if (cityPreset && haversineKm(lat, lng, cityPreset.latitude, cityPreset.longitude) > 25) {
             continue;
           }
-          matched = { lat, lng };
+          matched = { lat, lng, displayName: r.display_name, query: q, provider: res.provider };
           break;
         }
       } catch {
         // ignore transient network errors
       }
       if (matched) break;
-      await new Promise((r) => setTimeout(r, 1100));
+      await new Promise((r) => setTimeout(r, 400));
     }
 
     if (matched) {
-      try {
-        if (isPayee) {
-          await updateGeoPayeeLocation({
-            payeeId: item.payeeId,
-            latitude: matched.lat,
-            longitude: matched.lng,
-            isOnline: false,
-          });
-        } else {
-          await updateGeoTransactionLocation({
-            txId: item.txId,
-            latitude: matched.lat,
-            longitude: matched.lng,
-          });
-        }
-        autoLocateStatus.value.saved += 1;
-      } catch {
-        autoLocateStatus.value.skipped += 1;
-      }
+      autoLocateProposals.value.push({
+        id: isPayee ? `payee:${item.payeeId}` : `tx:${item.txId}`,
+        target: isPayee ? { kind: 'payee', row: item } : { kind: 'tx', row: item },
+        payeeName: item.payeeName,
+        subtitle: note,
+        query: matched.query,
+        displayName: matched.displayName,
+        provider: matched.provider,
+        lat: matched.lat,
+        lng: matched.lng,
+      });
+      autoLocateStatus.value.found += 1;
     } else {
       autoLocateStatus.value.skipped += 1;
     }
 
     autoLocateStatus.value.done += 1;
-    await new Promise((r) => setTimeout(r, 1100));
+    await new Promise((r) => setTimeout(r, 400));
   }
 
   autoLocating.value = false;
-  invalidateGeo();
+};
+
+const saveProposal = async (proposal: AutoLocateProposal, invalidate = true) => {
+  if (proposal.target.kind === 'payee') {
+    await updateGeoPayeeLocation({
+      payeeId: proposal.target.row.payeeId,
+      latitude: proposal.lat,
+      longitude: proposal.lng,
+      isOnline: false,
+    });
+  } else {
+    await updateGeoTransactionLocation({
+      txId: proposal.target.row.txId,
+      latitude: proposal.lat,
+      longitude: proposal.lng,
+    });
+  }
+  autoLocateProposals.value = autoLocateProposals.value.filter((p) => p.id !== proposal.id);
+  if (invalidate) invalidateGeo();
+};
+
+const saveAllProposals = async () => {
+  if (!autoLocateProposals.value.length || autoLocateSavingAll.value) return;
+  autoLocateSavingAll.value = true;
+  try {
+    for (const p of [...autoLocateProposals.value]) {
+      await saveProposal(p, false);
+    }
+    invalidateGeo();
+  } finally {
+    autoLocateSavingAll.value = false;
+  }
+};
+
+const dismissProposal = (id: string) => {
+  autoLocateProposals.value = autoLocateProposals.value.filter((p) => p.id !== id);
+};
+
+const inspectProposalOnMap = async (proposal: AutoLocateProposal) => {
+  await openModal(proposal.target, {
+    lat: proposal.lat,
+    lng: proposal.lng,
+    query: proposal.query,
+    skipAutoSearch: true,
+  });
 };
 
 const pickGeoResult = (item: { display_name: string; lat: string; lon: string }) => {
@@ -983,6 +1047,13 @@ const pickKnownLocation = (loc: KnownPayeeLocation) => {
         </div>
 
         <div
+          v-if="geoGoogleError"
+          class="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-300"
+        >
+          Google Maps API: {{ geoGoogleError }}
+        </div>
+
+        <div
           v-if="autoLocateStatus"
           class="bg-muted/50 text-muted-foreground rounded-md px-3 py-2 text-xs"
         >
@@ -991,6 +1062,80 @@ const pickKnownLocation = (loc: KnownPayeeLocation) => {
               ? $t('analytics.geoMap.review.autoLocateProgress', autoLocateStatus)
               : $t('analytics.geoMap.review.autoLocateDone', autoLocateStatus)
           }}
+        </div>
+
+        <!-- Review Queue for Auto-Locate Proposals -->
+        <div
+          v-if="autoLocateProposals.length"
+          class="border-primary/30 bg-primary/5 space-y-2 rounded-lg border p-3 text-xs"
+        >
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span class="font-semibold">
+              {{ $t('analytics.geoMap.review.proposalsTitle', { count: autoLocateProposals.length }) }}
+            </span>
+            <div class="flex items-center gap-2">
+              <Button
+                size="sm"
+                :disabled="autoLocateSavingAll || autoLocating"
+                @click="saveAllProposals"
+              >
+                <CheckIcon class="mr-1 size-3.5" />
+                {{ $t('analytics.geoMap.review.saveAllProposals') }}
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                :disabled="autoLocateSavingAll"
+                @click="autoLocateProposals = []"
+              >
+                <XIcon class="mr-1 size-3.5" />
+                {{ $t('analytics.geoMap.review.dismissAllProposals') }}
+              </Button>
+            </div>
+          </div>
+
+          <div class="divide-border max-h-80 divide-y overflow-y-auto">
+            <div
+              v-for="p in autoLocateProposals"
+              :key="p.id"
+              class="flex flex-wrap items-center justify-between gap-2 py-2"
+            >
+              <div class="min-w-0 flex-1 space-y-0.5">
+                <div class="flex flex-wrap items-center gap-2">
+                  <span class="font-semibold">{{ p.payeeName }}</span>
+                  <span
+                    class="rounded px-1.5 py-0.5 text-[10px] font-medium"
+                    :class="p.provider === 'google' ? 'bg-blue-500/15 text-blue-400' : 'bg-muted text-muted-foreground'"
+                  >
+                    {{ p.provider === 'google' ? 'Google' : 'OSM' }}
+                  </span>
+                  <span class="bg-muted text-muted-foreground rounded px-1.5 py-0.5 text-[10px]">
+                    {{ p.query }}
+                  </span>
+                </div>
+                <div class="text-emerald-400">
+                  {{ p.displayName }} · {{ p.lat.toFixed(5) }}, {{ p.lng.toFixed(5) }}
+                </div>
+                <div v-if="p.subtitle" class="text-muted-foreground truncate text-[11px]">
+                  {{ p.subtitle }}
+                </div>
+              </div>
+
+              <div class="flex shrink-0 items-center gap-1.5">
+                <Button size="sm" variant="outline" @click="inspectProposalOnMap(p)">
+                  <MapPinIcon class="mr-1 size-3.5" />
+                  {{ $t('analytics.geoMap.review.reviewOnMap') }}
+                </Button>
+                <Button size="sm" @click="saveProposal(p)">
+                  <CheckIcon class="mr-1 size-3.5" />
+                  {{ $t('analytics.geoMap.review.save') }}
+                </Button>
+                <Button size="icon-sm" variant="ghost" @click="dismissProposal(p.id)">
+                  <XIcon class="size-3.5" />
+                </Button>
+              </div>
+            </div>
+          </div>
         </div>
 
         <!-- PAYEES TABLE -->
@@ -1192,7 +1337,16 @@ const pickKnownLocation = (loc: KnownPayeeLocation) => {
             </a>
           </div>
 
+          <div
+            v-if="geoGoogleError"
+            class="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-[11px] text-amber-300"
+          >
+            Google Maps API: {{ geoGoogleError }}
+          </div>
           <div v-if="geoResults.length" class="border-border bg-muted/40 max-h-32 divide-y overflow-y-auto rounded-md border">
+            <div v-if="geoProvider" class="text-muted-foreground px-3 py-1 text-[10px] uppercase">
+              {{ geoProvider === 'google' ? 'Google Maps' : 'OpenStreetMap' }}
+            </div>
             <button
               v-for="(item, idx) in geoResults"
               :key="idx"
