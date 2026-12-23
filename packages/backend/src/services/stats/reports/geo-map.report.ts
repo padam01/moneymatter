@@ -418,8 +418,40 @@ export const updateGeoPayeeLocationService = async ({
   const payee = await Payees.findOne({ where: { id: payeeId, userId } });
   if (!payee) throw new NotFoundError({ message: 'Payee not found' });
 
+  const prevLoc = payee.defaultLocation ?? null;
+
+  const sameAsPrevWhere = prevLoc
+    ? {
+        [Op.or]: [
+          { location: { [Op.is]: null } },
+          {
+            location: {
+              latitude: prevLoc.latitude,
+              longitude: prevLoc.longitude,
+            },
+          },
+        ],
+      }
+    : { location: { [Op.is]: null } };
+
   if (isOnline) {
     await payee.update({ isOnline: true, defaultLocation: null });
+    if (prevLoc) {
+      await Transactions.update(
+        { location: null },
+        {
+          where: {
+            userId,
+            payeeId: payee.id,
+            deletedAt: null,
+            location: {
+              latitude: prevLoc.latitude,
+              longitude: prevLoc.longitude,
+            },
+          },
+        },
+      );
+    }
     return { payeeId: payee.id, isOnline: true, defaultLocation: null };
   }
 
@@ -427,7 +459,6 @@ export const updateGeoPayeeLocationService = async ({
     latitude !== null && longitude !== null ? { latitude, longitude } : null;
   await payee.update({ isOnline: false, defaultLocation });
 
-  // Sync Payee's location onto its transactions that don't have a manual location yet
   if (defaultLocation) {
     await Transactions.update(
       { location: defaultLocation },
@@ -436,7 +467,22 @@ export const updateGeoPayeeLocationService = async ({
           userId,
           payeeId: payee.id,
           deletedAt: null,
-          location: { [Op.is]: null },
+          ...sameAsPrevWhere,
+        },
+      },
+    );
+  } else if (prevLoc) {
+    await Transactions.update(
+      { location: null },
+      {
+        where: {
+          userId,
+          payeeId: payee.id,
+          deletedAt: null,
+          location: {
+            latitude: prevLoc.latitude,
+            longitude: prevLoc.longitude,
+          },
         },
       },
     );

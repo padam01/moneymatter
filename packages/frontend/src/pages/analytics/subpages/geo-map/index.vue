@@ -92,7 +92,10 @@ const { data, isPending, isError, refetch } = useQuery({
   placeholderData: keepPreviousData,
 });
 
-const invalidateGeo = () => queryClient.invalidateQueries({ queryKey: ['stats', 'geo-map'] });
+const invalidateGeo = () => {
+  queryClient.invalidateQueries({ queryKey: ['stats', 'geo-map'] });
+  queryClient.invalidateQueries({ queryKey: ['transactions'] });
+};
 
 const updatePayeeMutation = useMutation({
   mutationFn: updateGeoPayeeLocation,
