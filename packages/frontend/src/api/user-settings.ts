@@ -201,6 +201,8 @@ export interface UserSettingsSchema {
   colorTheme?: ColorThemeSettings;
   /** The user's IANA zone: decides which day transactions, reminders and analytics fall on. */
   timezone?: string;
+  /** Optional Google Maps API key for Geo-Financial Map address & store search. */
+  googleMapsApiKey?: string | null;
   fire?: FireSettings;
   /** Server-written monthly FIRE settings snapshots, read by the pace comparison. */
   fireHistory?: FireSettingsSnapshot[];
