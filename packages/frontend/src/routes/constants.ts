@@ -37,7 +37,6 @@ export const ROUTES_NAMES = Object.freeze({
   analyticsWrapped: `${ROUTER_LAYOUTS.dashboard}.analytics.wrapped`,
   analyticsDataQuality: `${ROUTER_LAYOUTS.dashboard}.analytics.data-quality`,
   analyticsSimulator: `${ROUTER_LAYOUTS.dashboard}.analytics.simulator`,
-  analyticsLifeGraph: `${ROUTER_LAYOUTS.dashboard}.analytics.life-graph`,
   analyticsCoolingOff: `${ROUTER_LAYOUTS.dashboard}.analytics.cooling-off`,
   analyticsBehavior: `${ROUTER_LAYOUTS.dashboard}.analytics.behavior`,
   analyticsGeoMap: `${ROUTER_LAYOUTS.dashboard}.analytics.geo-map`,

@@ -167,7 +167,6 @@ import {
   TrendingUpIcon,
   ReceiptTextIcon,
   ActivityIcon,
-  NetworkIcon,
   HourglassIcon,
   ZapIcon,
   MapPinIcon,
@@ -292,13 +291,6 @@ const sections = computed<NavSection[]>(() => [
         description: t('analytics.simulator.subtitle'),
         to: { name: ROUTES_NAMES.analyticsSimulator },
         icon: ActivityIcon,
-      },
-      {
-        name: 'life-graph',
-        label: t('analytics.navigation.lifeGraph'),
-        description: t('analytics.lifeGraph.subtitle'),
-        to: { name: ROUTES_NAMES.analyticsLifeGraph },
-        icon: NetworkIcon,
       },
       {
         name: 'cooling-off',

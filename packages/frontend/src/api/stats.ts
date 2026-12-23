@@ -25,8 +25,6 @@ import type {
   DataQualityResponse,
   SimulatorRequest,
   SimulatorResponse,
-  LifeGraphPeriod,
-  LifeGraphResponse,
   BehaviorPeriod,
   BehaviorResponse,
   GeoMapPeriod,
@@ -487,10 +485,6 @@ export const getDataQuality = async ({
 
 export const runSimulator = async (payload: SimulatorRequest = {}): Promise<SimulatorResponse> => {
   return api.post('/stats/simulator', payload);
-};
-
-export const getLifeGraph = async ({ period = '1y' }: { period?: LifeGraphPeriod } = {}): Promise<LifeGraphResponse> => {
-  return api.get('/stats/life-graph', { period });
 };
 
 export const getBehavior = async ({ period = '1y' }: { period?: BehaviorPeriod } = {}): Promise<BehaviorResponse> => {

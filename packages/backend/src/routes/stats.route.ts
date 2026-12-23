@@ -24,7 +24,6 @@ router.get('/earliest-transaction-date', statsController.getEarliestTransactionD
 router.get('/wrapped', statsController.getWrapped);
 router.get('/data-quality', statsController.getDataQuality);
 router.post('/simulator', statsController.runSimulator);
-router.get('/life-graph', statsController.getLifeGraph);
 router.get('/behavior', statsController.getBehavior);
 router.get('/geo-map', statsController.getGeoMap);
 router.patch('/geo-map/payee/:payeeId', statsController.updateGeoPayeeLocation);
