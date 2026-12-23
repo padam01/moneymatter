@@ -33,6 +33,59 @@ interface ProjectRule {
 
 const PROJECT_RULES: ProjectRule[] = [
   {
+    id: 'dining-convenience',
+    name: 'Dining & Delivery',
+    color: '#ec4899',
+    keywords: [
+      'mcdonald',
+      'kfc',
+      'burger',
+      'pizza',
+      'kiszállítás',
+      'kiszallitas',
+      'szolgáltatási díj',
+      'szolgaltatasi dij',
+      'jegeskávé',
+      'jegeskave',
+      'csónakburgonya',
+      'étterem',
+      'wolt',
+      'foodora',
+      'kávé',
+      'kave',
+      'sör',
+      'sor',
+      'starbucks',
+    ],
+  },
+  {
+    id: 'daily-groceries',
+    name: 'Daily Groceries',
+    color: '#22c55e',
+    keywords: [
+      'lidl',
+      'spar',
+      'coop',
+      'aldi',
+      'tesco',
+      'auchan',
+      'penny',
+      'kenyér',
+      'zsemle',
+      'sajt',
+      'alma',
+      'banán',
+      'tej',
+      'sonka',
+      'májas',
+      'tarja',
+      'csokoládé',
+      'ostyaszelet',
+      'groceries',
+      'élelmiszer',
+    ],
+  },
+  {
     id: 'moto-mobility',
     name: 'Moto & Mobility',
     color: '#f97316',
@@ -113,56 +166,6 @@ const PROJECT_RULES: ProjectRule[] = [
       'precíziós',
     ],
   },
-  {
-    id: 'dining-convenience',
-    name: 'Dining & Delivery',
-    color: '#ec4899',
-    keywords: [
-      'pizza',
-      'burger',
-      'kiszállítás',
-      'kiszallitas',
-      'szolgáltatási díj',
-      'szolgaltatasi dij',
-      'jegeskávé',
-      'jegeskave',
-      'csónakburgonya',
-      'étterem',
-      'wolt',
-      'foodora',
-      'kávé',
-      'kave',
-      'sör',
-      'sor',
-    ],
-  },
-  {
-    id: 'daily-groceries',
-    name: 'Daily Groceries',
-    color: '#22c55e',
-    keywords: [
-      'lidl',
-      'spar',
-      'coop',
-      'aldi',
-      'tesco',
-      'auchan',
-      'penny',
-      'kenyér',
-      'zsemle',
-      'sajt',
-      'alma',
-      'banán',
-      'tej',
-      'sonka',
-      'májas',
-      'tarja',
-      'csokoládé',
-      'ostyaszelet',
-      'groceries',
-      'élelmiszer',
-    ],
-  },
 ];
 
 const FALLBACK_PROJECT = {
@@ -174,7 +177,7 @@ const FALLBACK_PROJECT = {
 const round2 = (v: number): number => Math.round(v * 100) / 100;
 
 const matchProject = (haystack: string): { id: string; name: string; color: string } => {
-  const lower = haystack.toLowerCase();
+  const lower = haystack.toLowerCase().replace(/apple\s*pay/g, '');
   for (const rule of PROJECT_RULES) {
     if (rule.keywords.some((kw) => lower.includes(kw))) {
       return { id: rule.id, name: rule.name, color: rule.color };

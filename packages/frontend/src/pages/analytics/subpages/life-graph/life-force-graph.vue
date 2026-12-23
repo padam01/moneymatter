@@ -7,6 +7,8 @@ import {
   forceLink,
   forceManyBody,
   forceSimulation,
+  forceX,
+  forceY,
   type Simulation,
   type SimulationLinkDatum,
   type SimulationNodeDatum,
@@ -88,6 +90,7 @@ const rebuildSimulation = () => {
   simNodes.value = nodesCopy;
   simLinks.value = linksCopy;
 
+  let fittedOnce = false;
   simulation = forceSimulation<SimNode>(nodesCopy)
     .force(
       'link',
@@ -96,21 +99,29 @@ const rebuildSimulation = () => {
         .distance((l) => {
           const src = l.source as SimNode;
           const tgt = l.target as SimNode;
-          if (src.kind === 'root' || tgt.kind === 'root') return 145;
-          if (tgt.kind === 'payee') return 95;
-          return 75;
+          if (src.kind === 'root' || tgt.kind === 'root') return 135;
+          if (tgt.kind === 'payee') return 82;
+          return 68;
         })
-        .strength(0.65),
+        .strength(0.75),
     )
-    .force('charge', forceManyBody<SimNode>().strength((d) => (d.kind === 'project' ? -420 : -190)))
+    .force('charge', forceManyBody<SimNode>().strength((d) => (d.kind === 'project' ? -360 : -150)))
     .force('center', forceCenter(WIDTH / 2, HEIGHT / 2))
+    .force('x', forceX<SimNode>(WIDTH / 2).strength(0.06))
+    .force('y', forceY<SimNode>(HEIGHT / 2).strength(0.08))
     .force(
       'collide',
-      forceCollide<SimNode>((d) => nodeRadius(d) + 18),
+      forceCollide<SimNode>((d) => nodeRadius(d) + 16),
     )
     .on('tick', () => {
-      // Trigger shallow reactivity on positions
       simNodes.value = [...nodesCopy];
+      if (!fittedOnce && simulation && simulation.alpha() < 0.25) {
+        fittedOnce = true;
+        fitToGraph();
+      }
+    })
+    .on('end', () => {
+      fitToGraph();
     });
 };
 
@@ -130,9 +141,36 @@ onBeforeUnmount(() => {
 });
 
 const resetView = () => {
-  zoom.value = 1;
-  panX.value = 0;
-  panY.value = 0;
+  fitToGraph();
+};
+
+const fitToGraph = () => {
+  if (!simNodes.value.length) {
+    zoom.value = 1;
+    panX.value = 0;
+    panY.value = 0;
+    return;
+  }
+  let minX = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  let minY = Number.POSITIVE_INFINITY;
+  let maxY = Number.NEGATIVE_INFINITY;
+  for (const n of simNodes.value) {
+    const x = n.x ?? WIDTH / 2;
+    const y = n.y ?? HEIGHT / 2;
+    minX = Math.min(minX, x - 65);
+    maxX = Math.max(maxX, x + 65);
+    minY = Math.min(minY, y - 40);
+    maxY = Math.max(maxY, y + 40);
+  }
+  const bw = Math.max(100, maxX - minX);
+  const bh = Math.max(100, maxY - minY);
+  const nextZoom = Math.max(0.45, Math.min(1.25, Math.min(WIDTH / bw, HEIGHT / bh) * 0.92));
+  const cx = (minX + maxX) / 2;
+  const cy = (minY + maxY) / 2;
+  zoom.value = nextZoom;
+  panX.value = WIDTH / 2 - cx * nextZoom;
+  panY.value = HEIGHT / 2 - cy * nextZoom;
 };
 
 const stepZoom = (factor: number) => {
@@ -350,6 +388,13 @@ const onWheel = (event: WheelEvent) => {
       <div class="text-muted-foreground mt-0.5">
         {{ formatBaseCurrency(hoveredNode.amount) }} ({{ hoveredNode.sharePct }}%)
       </div>
+    </div>
+
+    <div
+      v-if="isExpanded && !hoveredNode"
+      class="border-border bg-popover/85 text-muted-foreground pointer-events-none absolute bottom-6 left-6 rounded-md border px-3 py-1.5 text-xs backdrop-blur-sm"
+    >
+      Drag nodes · Scroll to zoom · Esc to exit fullscreen
     </div>
   </div>
 </template>
