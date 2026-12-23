@@ -1,13 +1,26 @@
 <script setup lang="ts">
-import { getGeoMap, updateGeoPayeeLocation } from '@/api/stats';
+import { getGeoMap, updateGeoPayeeLocation, updateGeoTransactionLocation } from '@/api/stats';
 import InputField from '@/components/fields/input-field.vue';
 import { Button } from '@/components/lib/ui/button';
 import { Callout } from '@/components/lib/ui/callout';
 import { Card } from '@/components/lib/ui/card';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/lib/ui/select';
 import { useFormatCurrency } from '@/composable/formatters';
-import type { GeoCityCluster, GeoLocationSource, GeoMapPeriod, GeoPayeeReviewRow } from '@bt/shared/types';
+import type {
+  GeoCityCluster,
+  GeoLocationSource,
+  GeoMapPeriod,
+  GeoPayeeReviewRow,
+  GeoTxReviewRow,
+} from '@bt/shared/types';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
-import { CheckIcon, GlobeIcon, MapPinIcon, TriangleAlertIcon, XIcon } from '@lucide/vue';
+import { CheckIcon, GlobeIcon, MapPinIcon, SlidersHorizontalIcon, TriangleAlertIcon, XIcon } from '@lucide/vue';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
@@ -19,12 +32,13 @@ const queryClient = useQueryClient();
 
 const period = ref<GeoMapPeriod>('1y');
 const periods: GeoMapPeriod[] = ['3m', '6m', '1y', 'all'];
-const activeTab = ref<'map' | 'review'>('map');
+const activeTab = ref<'map' | 'payees' | 'transactions'>('map');
 const selectedCluster = ref<GeoCityCluster | null>(null);
 
 // Review state
 const searchQuery = ref('');
-const sourceFilter = ref<'all' | 'auto_city' | 'auto_online' | 'online' | 'payee_saved' | 'unmapped'>('all');
+const sourceFilter = ref<'all' | 'auto_city' | 'auto_online' | 'online' | 'payee_saved' | 'tx_gps' | 'unmapped'>('all');
+const showCustomCoords = ref(false);
 const draftCoords = ref<Record<string, { lat: string; lng: string }>>({});
 
 const mapContainerRef = ref<HTMLElement | null>(null);
@@ -37,11 +51,16 @@ const { data, isPending, isError, refetch } = useQuery({
   placeholderData: keepPreviousData,
 });
 
-const updateMutation = useMutation({
+const invalidateGeo = () => queryClient.invalidateQueries({ queryKey: ['stats', 'geo-map'] });
+
+const updatePayeeMutation = useMutation({
   mutationFn: updateGeoPayeeLocation,
-  onSuccess: () => {
-    queryClient.invalidateQueries({ queryKey: ['stats', 'geo-map'] });
-  },
+  onSuccess: invalidateGeo,
+});
+
+const updateTxMutation = useMutation({
+  mutationFn: updateGeoTransactionLocation,
+  onSuccess: invalidateGeo,
 });
 
 const initOrUpdateMap = async () => {
@@ -118,53 +137,99 @@ const filteredPayees = computed(() => {
   const q = searchQuery.value.trim().toLowerCase();
   return list.filter((row) => {
     if (sourceFilter.value !== 'all' && row.source !== sourceFilter.value) return false;
-    if (q && !row.payeeName.toLowerCase().includes(q) && !(row.cityLabel ?? '').toLowerCase().includes(q)) {
+    if (
+      q &&
+      !row.payeeName.toLowerCase().includes(q) &&
+      !(row.cityLabel ?? '').toLowerCase().includes(q) &&
+      !row.sampleNote.toLowerCase().includes(q)
+    ) {
       return false;
     }
     return true;
   });
 });
 
-const getDraft = (row: GeoPayeeReviewRow) => {
-  if (!draftCoords.value[row.payeeId]) {
-    draftCoords.value[row.payeeId] = {
-      lat: row.latitude !== null ? String(row.latitude) : '',
-      lng: row.longitude !== null ? String(row.longitude) : '',
+const filteredTransactions = computed(() => {
+  const list = data.value?.transactions ?? [];
+  const q = searchQuery.value.trim().toLowerCase();
+  return list.filter((row) => {
+    if (sourceFilter.value !== 'all' && row.source !== sourceFilter.value) return false;
+    if (
+      q &&
+      !row.payeeName.toLowerCase().includes(q) &&
+      !(row.cityLabel ?? '').toLowerCase().includes(q) &&
+      !row.note.toLowerCase().includes(q)
+    ) {
+      return false;
+    }
+    return true;
+  });
+});
+
+const getDraft = (key: string, lat: number | null, lng: number | null) => {
+  if (!draftCoords.value[key]) {
+    draftCoords.value[key] = {
+      lat: lat !== null ? String(lat) : '',
+      lng: lng !== null ? String(lng) : '',
     };
   }
-  return draftCoords.value[row.payeeId]!;
+  return draftCoords.value[key]!;
 };
 
-const applyPresetToRow = (row: GeoPayeeReviewRow, presetName: string) => {
+const applyPresetToPayee = (row: GeoPayeeReviewRow, presetName: unknown) => {
+  if (typeof presetName !== 'string') return;
   const preset = data.value?.presets.find((p) => p.name === presetName);
   if (!preset) return;
-  draftCoords.value[row.payeeId] = {
-    lat: String(preset.latitude),
-    lng: String(preset.longitude),
-  };
-  updateMutation.mutate({
+  draftCoords.value[row.payeeId] = { lat: String(preset.latitude), lng: String(preset.longitude) };
+  updatePayeeMutation.mutate({
     payeeId: row.payeeId,
+    latitude: preset.latitude,
+    longitude: preset.longitude,
+    isOnline: false,
+  });
+};
+
+const savePayeeRow = (row: GeoPayeeReviewRow) => {
+  const d = getDraft(row.payeeId, row.latitude, row.longitude);
+  const lat = Number(d.lat);
+  const lng = Number(d.lng);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+  updatePayeeMutation.mutate({ payeeId: row.payeeId, latitude: lat, longitude: lng, isOnline: false });
+};
+
+const markOnlineRow = (row: GeoPayeeReviewRow) => {
+  draftCoords.value[row.payeeId] = { lat: '', lng: '' };
+  updatePayeeMutation.mutate({ payeeId: row.payeeId, latitude: null, longitude: null, isOnline: true });
+};
+
+const clearPayeeRow = (row: GeoPayeeReviewRow) => {
+  draftCoords.value[row.payeeId] = { lat: '', lng: '' };
+  updatePayeeMutation.mutate({ payeeId: row.payeeId, latitude: null, longitude: null, isOnline: false });
+};
+
+const applyPresetToTx = (row: GeoTxReviewRow, presetName: unknown) => {
+  if (typeof presetName !== 'string') return;
+  const preset = data.value?.presets.find((p) => p.name === presetName);
+  if (!preset) return;
+  draftCoords.value[row.txId] = { lat: String(preset.latitude), lng: String(preset.longitude) };
+  updateTxMutation.mutate({
+    txId: row.txId,
     latitude: preset.latitude,
     longitude: preset.longitude,
   });
 };
 
-const saveRow = (row: GeoPayeeReviewRow) => {
-  const d = getDraft(row);
+const saveTxRow = (row: GeoTxReviewRow) => {
+  const d = getDraft(row.txId, row.latitude, row.longitude);
   const lat = Number(d.lat);
   const lng = Number(d.lng);
   if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
-  updateMutation.mutate({ payeeId: row.payeeId, latitude: lat, longitude: lng });
+  updateTxMutation.mutate({ txId: row.txId, latitude: lat, longitude: lng });
 };
 
-const clearRow = (row: GeoPayeeReviewRow) => {
-  draftCoords.value[row.payeeId] = { lat: '', lng: '' };
-  updateMutation.mutate({ payeeId: row.payeeId, latitude: null, longitude: null, isOnline: false });
-};
-
-const markOnlineRow = (row: GeoPayeeReviewRow) => {
-  draftCoords.value[row.payeeId] = { lat: '', lng: '' };
-  updateMutation.mutate({ payeeId: row.payeeId, latitude: null, longitude: null, isOnline: true });
+const clearTxRow = (row: GeoTxReviewRow) => {
+  draftCoords.value[row.txId] = { lat: '', lng: '' };
+  updateTxMutation.mutate({ txId: row.txId, latitude: null, longitude: null });
 };
 
 const sourceBadgeClass = (src: GeoLocationSource) => {
@@ -179,7 +244,7 @@ const sourceBadgeClass = (src: GeoLocationSource) => {
 
 <template>
   <div class="space-y-5">
-    <!-- Top bar: Period + Tabs -->
+    <!-- Top bar: Period + View Tabs -->
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div class="bg-muted inline-flex rounded-md p-0.5 text-xs">
         <button
@@ -194,7 +259,7 @@ const sourceBadgeClass = (src: GeoLocationSource) => {
         </button>
       </div>
 
-      <div class="bg-muted inline-flex rounded-md p-0.5 text-xs">
+      <div class="bg-muted inline-flex flex-wrap rounded-md p-0.5 text-xs">
         <button
           type="button"
           class="rounded px-3 py-1 font-medium transition-colors"
@@ -206,10 +271,18 @@ const sourceBadgeClass = (src: GeoLocationSource) => {
         <button
           type="button"
           class="rounded px-3 py-1 font-medium transition-colors"
-          :class="activeTab === 'review' ? 'bg-background text-foreground shadow-xs' : 'text-muted-foreground'"
-          @click="activeTab = 'review'"
+          :class="activeTab === 'payees' ? 'bg-background text-foreground shadow-xs' : 'text-muted-foreground'"
+          @click="activeTab = 'payees'"
         >
-          {{ $t('analytics.geoMap.tabs.review', { count: data?.payees.length ?? 0 }) }}
+          {{ $t('analytics.geoMap.tabs.payees', { count: data?.payees.length ?? 0 }) }}
+        </button>
+        <button
+          type="button"
+          class="rounded px-3 py-1 font-medium transition-colors"
+          :class="activeTab === 'transactions' ? 'bg-background text-foreground shadow-xs' : 'text-muted-foreground'"
+          @click="activeTab = 'transactions'"
+        >
+          {{ $t('analytics.geoMap.tabs.transactions', { count: data?.transactions.length ?? 0 }) }}
         </button>
       </div>
     </div>
@@ -311,121 +384,236 @@ const sourceBadgeClass = (src: GeoLocationSource) => {
         </div>
       </div>
 
-      <!-- TAB 2: Location Review & Editor -->
+      <!-- TAB 2 & 3: Review Payees / Review Transactions -->
       <Card v-else class="space-y-4 p-4">
         <div class="flex flex-wrap items-center justify-between gap-3">
-          <InputField
-            v-model="searchQuery"
-            type="text"
-            size="sm"
-            class="w-full sm:w-64"
-            :placeholder="$t('analytics.geoMap.review.searchPlaceholder')"
-          />
+          <div class="flex flex-wrap items-center gap-2">
+            <InputField
+              v-model="searchQuery"
+              type="text"
+              size="sm"
+              class="w-64"
+              :placeholder="$t('analytics.geoMap.review.searchPlaceholder')"
+            />
+            <Button
+              size="sm"
+              :variant="showCustomCoords ? 'default' : 'outline'"
+              @click="showCustomCoords = !showCustomCoords"
+            >
+              <SlidersHorizontalIcon class="mr-1.5 size-3.5" />
+              {{ $t('analytics.geoMap.review.customCoords') }}
+            </Button>
+          </div>
 
           <div class="bg-muted inline-flex flex-wrap rounded-md p-0.5 text-xs">
             <button
-              v-for="f in (['all', 'auto_city', 'auto_online', 'online', 'payee_saved', 'unmapped'] as const)"
+              v-for="f in (['all', 'auto_city', 'auto_online', 'online', 'payee_saved', 'tx_gps', 'unmapped'] as const)"
               :key="f"
               type="button"
               class="rounded px-2.5 py-1 font-medium transition-colors"
               :class="sourceFilter === f ? 'bg-background text-foreground shadow-xs' : 'text-muted-foreground'"
               @click="sourceFilter = f"
             >
-              {{ $t(`analytics.geoMap.review.filters.${f}`) }}
+              {{
+                f === 'tx_gps'
+                  ? $t('analytics.geoMap.review.sources.tx_gps')
+                  : $t(`analytics.geoMap.review.filters.${f}`)
+              }}
             </button>
           </div>
         </div>
 
-        <p v-if="!filteredPayees.length" class="text-muted-foreground py-6 text-center text-xs">
-          {{ $t('analytics.geoMap.review.empty') }}
-        </p>
+        <!-- PAYEE REVIEW LIST -->
+        <template v-if="activeTab === 'payees'">
+          <p v-if="!filteredPayees.length" class="text-muted-foreground py-6 text-center text-xs">
+            {{ $t('analytics.geoMap.review.empty') }}
+          </p>
 
-        <div v-else class="divide-border divide-y text-xs">
-          <div
-            v-for="row in filteredPayees"
-            :key="row.payeeId"
-            class="flex flex-col gap-2 py-3 lg:flex-row lg:items-center lg:justify-between"
-          >
-            <div class="min-w-0 space-y-0.5">
+          <div v-else class="divide-border divide-y text-xs">
+            <div
+              v-for="row in filteredPayees"
+              :key="row.payeeId"
+              class="flex flex-col gap-2 py-3 lg:flex-row lg:items-center lg:justify-between"
+            >
+              <div class="min-w-0 space-y-0.5">
+                <div class="flex flex-wrap items-center gap-2">
+                  <span class="font-semibold">{{ row.payeeName }}</span>
+                  <span
+                    class="rounded px-1.5 py-0.5 text-[10px] font-medium"
+                    :class="sourceBadgeClass(row.source)"
+                  >
+                    {{ $t(`analytics.geoMap.review.sources.${row.source}`) }}
+                    <span v-if="row.cityLabel && row.cityLabel !== 'Online'"> · {{ row.cityLabel }}</span>
+                  </span>
+                  <span class="text-muted-foreground">
+                    {{ formatBaseCurrency(row.totalAmount) }} · {{ row.txCount }} tx
+                  </span>
+                </div>
+                <div v-if="row.sampleNote" class="text-muted-foreground truncate text-[11px]">
+                  {{ row.sampleNote }}
+                </div>
+              </div>
+
               <div class="flex flex-wrap items-center gap-2">
-                <span class="font-semibold">{{ row.payeeName }}</span>
-                <span
-                  class="rounded px-1.5 py-0.5 text-[10px] font-medium"
-                  :class="sourceBadgeClass(row.source)"
+                <Select
+                  :model-value="row.cityLabel && row.cityLabel !== 'Online' ? row.cityLabel : ''"
+                  @update:model-value="applyPresetToPayee(row, $event)"
                 >
-                  {{ $t(`analytics.geoMap.review.sources.${row.source}`) }}
-                  <span v-if="row.cityLabel"> · {{ row.cityLabel }}</span>
-                </span>
-                <span class="text-muted-foreground">
-                  {{ formatBaseCurrency(row.totalAmount) }} · {{ row.txCount }} tx
-                </span>
+                  <SelectTrigger class="h-8 w-44 text-xs">
+                    <SelectValue :placeholder="$t('analytics.geoMap.review.pickCity')" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem v-for="preset in data.presets" :key="preset.name" :value="preset.name">
+                      {{ preset.name }}
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
+
+                <template v-if="showCustomCoords">
+                  <InputField
+                    v-model="getDraft(row.payeeId, row.latitude, row.longitude).lat"
+                    type="text"
+                    size="sm"
+                    placeholder="Lat"
+                    class="w-24"
+                  />
+                  <InputField
+                    v-model="getDraft(row.payeeId, row.latitude, row.longitude).lng"
+                    type="text"
+                    size="sm"
+                    placeholder="Lng"
+                    class="w-24"
+                  />
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    :disabled="updatePayeeMutation.isPending.value"
+                    @click="savePayeeRow(row)"
+                  >
+                    <CheckIcon class="mr-1 size-3" />
+                    {{ $t('analytics.geoMap.review.save') }}
+                  </Button>
+                </template>
+
+                <Button
+                  v-else-if="row.source === 'auto_city' && row.latitude !== null"
+                  size="sm"
+                  variant="outline"
+                  :disabled="updatePayeeMutation.isPending.value"
+                  @click="savePayeeRow(row)"
+                >
+                  <CheckIcon class="mr-1 size-3" />
+                  {{ $t('analytics.geoMap.review.confirm') }}
+                </Button>
+
+                <Button
+                  size="sm"
+                  :variant="row.source === 'online' ? 'default' : 'outline'"
+                  :disabled="updatePayeeMutation.isPending.value"
+                  @click="markOnlineRow(row)"
+                >
+                  <GlobeIcon class="mr-1 size-3" />
+                  {{ $t('analytics.geoMap.review.markOnline') }}
+                </Button>
+
+                <Button
+                  v-if="row.source === 'payee_saved' || row.source === 'online'"
+                  size="icon-sm"
+                  variant="ghost"
+                  :title="$t('analytics.geoMap.review.clear')"
+                  @click="clearPayeeRow(row)"
+                >
+                  <XIcon class="size-3.5" />
+                </Button>
               </div>
-              <div v-if="row.sampleNote" class="text-muted-foreground truncate text-[11px]">
-                {{ row.sampleNote }}
-              </div>
-            </div>
-
-            <div class="flex flex-wrap items-center gap-2">
-              <select
-                class="border-input bg-background rounded-md border px-2 py-1 text-xs"
-                :value="row.cityLabel ?? ''"
-                @change="applyPresetToRow(row, ($event.target as HTMLSelectElement).value)"
-              >
-                <option value="">{{ $t('analytics.geoMap.review.pickCity') }}</option>
-                <option v-for="preset in data.presets" :key="preset.name" :value="preset.name">
-                  {{ preset.name }}
-                </option>
-              </select>
-
-              <input
-                v-model="getDraft(row).lat"
-                type="text"
-                placeholder="Lat"
-                class="border-input bg-background w-20 rounded-md border px-2 py-1 text-xs"
-              />
-              <input
-                v-model="getDraft(row).lng"
-                type="text"
-                placeholder="Lng"
-                class="border-input bg-background w-20 rounded-md border px-2 py-1 text-xs"
-              />
-
-              <Button
-                size="sm"
-                variant="outline"
-                :disabled="updateMutation.isPending.value"
-                @click="saveRow(row)"
-              >
-                <CheckIcon class="mr-1 size-3" />
-                {{
-                  row.source === 'auto_city'
-                    ? $t('analytics.geoMap.review.confirm')
-                    : $t('analytics.geoMap.review.save')
-                }}
-              </Button>
-
-              <Button
-                size="sm"
-                :variant="row.source === 'online' ? 'default' : 'outline'"
-                :disabled="updateMutation.isPending.value"
-                @click="markOnlineRow(row)"
-              >
-                <GlobeIcon class="mr-1 size-3" />
-                {{ $t('analytics.geoMap.review.markOnline') }}
-              </Button>
-
-              <Button
-                v-if="row.source === 'payee_saved' || row.source === 'online'"
-                size="icon-sm"
-                variant="ghost"
-                :title="$t('analytics.geoMap.review.clear')"
-                @click="clearRow(row)"
-              >
-                <XIcon class="size-3.5" />
-              </Button>
             </div>
           </div>
-        </div>
+        </template>
+
+        <!-- PER-TRANSACTION REVIEW LIST (for multi-branch stores like Burger King, Lidl, Spar) -->
+        <template v-else>
+          <p v-if="!filteredTransactions.length" class="text-muted-foreground py-6 text-center text-xs">
+            {{ $t('analytics.geoMap.review.empty') }}
+          </p>
+
+          <div v-else class="divide-border divide-y text-xs">
+            <div
+              v-for="tx in filteredTransactions"
+              :key="tx.txId"
+              class="flex flex-col gap-2 py-3 lg:flex-row lg:items-center lg:justify-between"
+            >
+              <div class="min-w-0 space-y-0.5">
+                <div class="flex flex-wrap items-center gap-2">
+                  <span class="font-semibold">{{ tx.payeeName }}</span>
+                  <span
+                    class="rounded px-1.5 py-0.5 text-[10px] font-medium"
+                    :class="sourceBadgeClass(tx.source)"
+                  >
+                    {{ $t(`analytics.geoMap.review.sources.${tx.source}`) }}
+                    <span v-if="tx.cityLabel && tx.cityLabel !== 'Online'"> · {{ tx.cityLabel }}</span>
+                  </span>
+                  <span class="text-muted-foreground">{{ tx.date }}</span>
+                  <span class="font-medium">{{ formatBaseCurrency(tx.amount) }}</span>
+                </div>
+                <div v-if="tx.note" class="text-muted-foreground truncate text-[11px]">
+                  {{ tx.note }}
+                </div>
+              </div>
+
+              <div class="flex flex-wrap items-center gap-2">
+                <Select
+                  :model-value="tx.cityLabel && tx.cityLabel !== 'Online' ? tx.cityLabel : ''"
+                  @update:model-value="applyPresetToTx(tx, $event)"
+                >
+                  <SelectTrigger class="h-8 w-44 text-xs">
+                    <SelectValue :placeholder="$t('analytics.geoMap.review.pickCity')" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem v-for="preset in data.presets" :key="preset.name" :value="preset.name">
+                      {{ preset.name }}
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
+
+                <template v-if="showCustomCoords">
+                  <InputField
+                    v-model="getDraft(tx.txId, tx.latitude, tx.longitude).lat"
+                    type="text"
+                    size="sm"
+                    placeholder="Lat"
+                    class="w-24"
+                  />
+                  <InputField
+                    v-model="getDraft(tx.txId, tx.latitude, tx.longitude).lng"
+                    type="text"
+                    size="sm"
+                    placeholder="Lng"
+                    class="w-24"
+                  />
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    :disabled="updateTxMutation.isPending.value"
+                    @click="saveTxRow(tx)"
+                  >
+                    <CheckIcon class="mr-1 size-3" />
+                    {{ $t('analytics.geoMap.review.save') }}
+                  </Button>
+                </template>
+
+                <Button
+                  v-if="tx.source === 'tx_gps'"
+                  size="icon-sm"
+                  variant="ghost"
+                  :title="$t('analytics.geoMap.review.clear')"
+                  @click="clearTxRow(tx)"
+                >
+                  <XIcon class="size-3.5" />
+                </Button>
+              </div>
+            </div>
+          </div>
+        </template>
       </Card>
     </template>
   </div>

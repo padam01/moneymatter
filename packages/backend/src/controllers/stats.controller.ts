@@ -27,7 +27,11 @@ import { getEarliestTransactionDateReport } from '@services/stats/reports/earlie
 import { getWrappedReport } from '@services/stats/reports/wrapped.report';
 import { runSimulatorReport } from '@services/stats/reports/simulator.report';
 import { getBehaviorReport } from '@services/stats/reports/behavior.report';
-import { getGeoMapReport, updateGeoPayeeLocationService } from '@services/stats/reports/geo-map.report';
+import {
+  getGeoMapReport,
+  updateGeoPayeeLocationService,
+  updateGeoTransactionLocationService,
+} from '@services/stats/reports/geo-map.report';
 import { getExpensesAmountForPeriodReport } from '@services/stats/reports/expenses-amount-for-period.report';
 import { getInvestmentContributionsReport } from '@services/stats/reports/investment-contributions.report';
 import { getLoanPrincipalOutOfSpendingReport } from '@services/stats/reports/loan-principal-out-of-spending.report';
@@ -492,5 +496,22 @@ export const updateGeoPayeeLocation = createController(updateGeoPayeeSchema, asy
     latitude: body.latitude,
     longitude: body.longitude,
     isOnline: body.isOnline,
+  }),
+}));
+
+const updateGeoTxSchema = z.object({
+  params: z.object({ txId: z.string().uuid() }),
+  body: z.object({
+    latitude: z.number().min(-90).max(90).nullable(),
+    longitude: z.number().min(-180).max(180).nullable(),
+  }),
+});
+
+export const updateGeoTransactionLocation = createController(updateGeoTxSchema, async ({ user, params, body }) => ({
+  data: await updateGeoTransactionLocationService({
+    userId: user.id,
+    txId: params.txId,
+    latitude: body.latitude,
+    longitude: body.longitude,
   }),
 }));

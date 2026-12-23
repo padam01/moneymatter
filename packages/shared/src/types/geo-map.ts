@@ -38,6 +38,18 @@ export interface GeoPayeeReviewRow {
   sampleNote: string;
 }
 
+export interface GeoTxReviewRow {
+  txId: string;
+  date: string;
+  payeeName: string;
+  amount: number;
+  note: string;
+  source: GeoLocationSource;
+  cityLabel: string | null;
+  latitude: number | null;
+  longitude: number | null;
+}
+
 export interface GeoMapResponse {
   currencyCode: string;
   period: GeoMapPeriod;
@@ -49,6 +61,7 @@ export interface GeoMapResponse {
   onlineAmount: number;
   clusters: GeoCityCluster[];
   payees: GeoPayeeReviewRow[];
+  transactions: GeoTxReviewRow[];
   presets: GeoPresetCity[];
 }
 

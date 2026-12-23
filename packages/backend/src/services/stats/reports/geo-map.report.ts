@@ -4,6 +4,7 @@ import {
   type GeoMapResponse,
   type GeoPayeeReviewRow,
   type GeoPresetCity,
+  type GeoTxReviewRow,
   TRANSACTION_TYPES,
 } from '@bt/shared/types';
 import { toZonedDateString } from '@common/utils/date';
@@ -108,7 +109,13 @@ const normalizeText = (raw: string): string =>
 const matchCityFromText = (text: string): CityRule | null => {
   const norm = normalizeText(text);
   for (const rule of CITY_RULES) {
-    if (rule.keywords.some((kw) => norm.includes(normalizeText(kw)))) {
+    if (
+      rule.keywords.some((kw) => {
+        const nkw = normalizeText(kw).trim();
+        const escaped = nkw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        return new RegExp(`(^|[^a-z0-9])${escaped}([^a-z0-9]|$)`, 'i').test(norm);
+      })
+    ) {
       return rule;
     }
   }
@@ -182,6 +189,7 @@ export const getGeoMapReport = async ({
   >();
 
   const payeeReviewMap = new Map<string, GeoPayeeReviewRow>();
+  const txReviewList: GeoTxReviewRow[] = [];
 
   let totalTxCount = 0;
   let mappedTxCount = 0;
@@ -275,7 +283,8 @@ export const getGeoMapReport = async ({
     } else if (lat !== null && lng !== null && cityName && source) {
       mappedTxCount += 1;
       mappedAmount += amount;
-      const key = `${cityName}:${lat.toFixed(2)}:${lng.toFixed(2)}`;
+      const isPresetCity = CITY_RULES.some((c) => c.name === cityName);
+      const key = isPresetCity ? cityName : `${cityName}:${lat.toFixed(2)}:${lng.toFixed(2)}`;
       let cluster = clusterMap.get(key);
       if (!cluster) {
         cluster = {
@@ -295,6 +304,32 @@ export const getGeoMapReport = async ({
       pEntry.amount += amount;
       pEntry.count += 1;
       cluster.payees.set(payeeName, pEntry);
+    }
+
+    if (txReviewList.length < 300) {
+      const txSource: GeoTxReviewRow['source'] =
+        source === 'gps'
+          ? 'tx_gps'
+          : txIsOnline
+            ? payeeOnline
+              ? 'online'
+              : 'auto_online'
+            : source === 'payee'
+              ? 'payee_saved'
+              : source === 'auto'
+                ? 'auto_city'
+                : 'unmapped';
+      txReviewList.push({
+        txId: tx.id,
+        date: toZonedDateString({ date: new Date(tx.time), timezone }),
+        payeeName,
+        amount: round2(amount),
+        note: (tx.note ?? '').trim().slice(0, 90),
+        source: txSource,
+        cityLabel: txIsOnline ? 'Online' : cityName,
+        latitude: lat,
+        longitude: lng,
+      });
     }
   }
 
@@ -328,8 +363,29 @@ export const getGeoMapReport = async ({
     onlineAmount: round2(onlineAmount),
     clusters,
     payees,
+    transactions: txReviewList,
     presets: CITY_RULES.map(({ name, latitude, longitude }) => ({ name, latitude, longitude })),
   };
+};
+
+export const updateGeoTransactionLocationService = async ({
+  userId,
+  txId,
+  latitude,
+  longitude,
+}: {
+  userId: number;
+  txId: string;
+  latitude: number | null;
+  longitude: number | null;
+}) => {
+  const tx = await Transactions.findOne({ where: { id: txId, userId, deletedAt: null } });
+  if (!tx) throw new NotFoundError({ message: 'Transaction not found' });
+
+  const location =
+    latitude !== null && longitude !== null ? { latitude, longitude } : null;
+  await tx.update({ location });
+  return { txId: tx.id, location };
 };
 
 export const updateGeoPayeeLocationService = async ({

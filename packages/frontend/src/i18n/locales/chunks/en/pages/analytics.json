@@ -30,7 +30,8 @@
       "loadError": "Failed to load geo-financial map.",
       "tabs": {
         "map": "Map & Cities",
-        "review": "Location Review ({count})"
+        "payees": "By Payee ({count})",
+        "transactions": "By Transaction ({count})"
       },
       "periods": {
         "3m": "3M",
@@ -48,7 +49,8 @@
       },
       "citiesTitle": "Spending by city",
       "review": {
-        "searchPlaceholder": "Search payees...",
+        "searchPlaceholder": "Search payees or notes...",
+        "customCoords": "Coords",
         "filters": {
           "all": "All",
           "auto_city": "Auto city",
