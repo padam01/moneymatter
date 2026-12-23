@@ -18,6 +18,7 @@ import type {
   GeoLocationSource,
   GeoMapPeriod,
   GeoPayeeReviewRow,
+  GeoPinPoint,
   GeoTxReviewRow,
 } from '@bt/shared/types';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
@@ -120,26 +121,68 @@ const renderMainMarkers = () => {
   currentZoom.value = z;
 
   if (z >= PIN_ZOOM_THRESHOLD && data.value.pins.length > 0) {
-    const seen = new Map<string, number>();
+    // Group purchases at the same location by Payee so 1 store = 1 pin
+    const grouped = new Map<
+      string,
+      {
+        payeeName: string;
+        latitude: number;
+        longitude: number;
+        source: GeoPinPoint['source'];
+        totalAmount: number;
+        items: GeoPinPoint[];
+      }
+    >();
+
     for (const pin of data.value.pins) {
-      const coordKey = `${pin.latitude.toFixed(4)}:${pin.longitude.toFixed(4)}`;
+      const key = `${pin.payeeName}:${pin.latitude.toFixed(4)}:${pin.longitude.toFixed(4)}`;
+      let entry = grouped.get(key);
+      if (!entry) {
+        entry = {
+          payeeName: pin.payeeName,
+          latitude: pin.latitude,
+          longitude: pin.longitude,
+          source: pin.source,
+          totalAmount: 0,
+          items: [],
+        };
+        grouped.set(key, entry);
+      }
+      entry.totalAmount += pin.amount;
+      entry.items.push(pin);
+    }
+
+    const seen = new Map<string, number>();
+    const maxPinAmount = Math.max(1, ...Array.from(grouped.values()).map((g) => g.totalAmount));
+
+    for (const g of grouped.values()) {
+      const coordKey = `${g.latitude.toFixed(4)}:${g.longitude.toFixed(4)}`;
       const idx = seen.get(coordKey) ?? 0;
       seen.set(coordKey, idx + 1);
+      // Offset only when different payees share the exact same coordinates
       const angle = idx * 1.1;
       const offset = idx === 0 ? 0 : 0.0007 * Math.sqrt(idx);
-      const lat = pin.latitude + Math.sin(angle) * offset;
-      const lng = pin.longitude + Math.cos(angle) * offset;
+      const lat = g.latitude + Math.sin(angle) * offset;
+      const lng = g.longitude + Math.cos(angle) * offset;
 
-      const color = pin.source === 'gps' ? '#22c55e' : pin.source === 'payee' ? '#3b82f6' : '#a855f7';
+      const color = g.source === 'gps' ? '#22c55e' : g.source === 'payee' ? '#3b82f6' : '#a855f7';
+      const radius = Math.max(7, Math.min(15, 7 + Math.sqrt(g.totalAmount / maxPinAmount) * 8));
       const marker = L.circleMarker([lat, lng], {
-        radius: 7,
+        radius,
         color: '#ffffff',
         fillColor: color,
         fillOpacity: 0.9,
         weight: 1.5,
       });
+
+      const recentLines = g.items
+        .slice(0, 4)
+        .map((it) => `${it.date}: ${formatBaseCurrency(it.amount)}`)
+        .join('<br/>');
+      const moreLine = g.items.length > 4 ? `<br/>+${g.items.length - 4} more…` : '';
+
       marker.bindTooltip(
-        `<strong>${pin.payeeName}</strong><br/>${formatBaseCurrency(pin.amount)} · ${pin.date}${pin.note ? `<br/>${pin.note}` : ''}`,
+        `<strong>${g.payeeName}</strong> (${g.items.length} tx)<br/><strong>${formatBaseCurrency(g.totalAmount)}</strong><br/>${recentLines}${moreLine}`,
         { direction: 'top' },
       );
       mainLayer.addLayer(marker);

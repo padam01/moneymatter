@@ -319,31 +319,29 @@ export const getGeoMapReport = async ({
       });
     }
 
-    if (txReviewList.length < 300) {
-      const txSource: GeoTxReviewRow['source'] =
-        source === 'gps'
-          ? 'tx_gps'
-          : txIsOnline
-            ? payeeOnline
-              ? 'online'
-              : 'auto_online'
-            : source === 'payee'
-              ? 'payee_saved'
-              : source === 'auto'
-                ? 'auto_city'
-                : 'unmapped';
-      txReviewList.push({
-        txId: tx.id,
-        date: toZonedDateString({ date: new Date(tx.time), timezone }),
-        payeeName,
-        amount: round2(amount),
-        note: (tx.note ?? '').trim().slice(0, 90),
-        source: txSource,
-        cityLabel: txIsOnline ? 'Online' : cityName,
-        latitude: lat,
-        longitude: lng,
-      });
-    }
+    const txSource: GeoTxReviewRow['source'] =
+      source === 'gps'
+        ? 'tx_gps'
+        : txIsOnline
+          ? payeeOnline
+            ? 'online'
+            : 'auto_online'
+          : source === 'payee'
+            ? 'payee_saved'
+            : source === 'auto'
+              ? 'auto_city'
+              : 'unmapped';
+    txReviewList.push({
+      txId: tx.id,
+      date: toZonedDateString({ date: new Date(tx.time), timezone }),
+      payeeName,
+      amount: round2(amount),
+      note: (tx.note ?? '').trim().slice(0, 90),
+      source: txSource,
+      cityLabel: txIsOnline ? 'Online' : cityName,
+      latitude: lat,
+      longitude: lng,
+    });
   }
 
   const clusters: GeoCityCluster[] = Array.from(clusterMap.entries())
