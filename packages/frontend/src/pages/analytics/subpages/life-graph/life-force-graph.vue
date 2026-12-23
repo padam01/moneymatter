@@ -11,7 +11,8 @@ import {
   type SimulationLinkDatum,
   type SimulationNodeDatum,
 } from 'd3';
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { Maximize2Icon, Minimize2Icon, RotateCcwIcon, ZoomInIcon, ZoomOutIcon } from '@lucide/vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 
 interface SimNode extends SimulationNodeDatum, LifeGraphNode {
   x?: number;
@@ -101,11 +102,11 @@ const rebuildSimulation = () => {
         })
         .strength(0.65),
     )
-    .force('charge', forceManyBody<SimNode>().strength((d) => (d.kind === 'project' ? -340 : -150)))
+    .force('charge', forceManyBody<SimNode>().strength((d) => (d.kind === 'project' ? -420 : -190)))
     .force('center', forceCenter(WIDTH / 2, HEIGHT / 2))
     .force(
       'collide',
-      forceCollide<SimNode>((d) => nodeRadius(d) + 12),
+      forceCollide<SimNode>((d) => nodeRadius(d) + 18),
     )
     .on('tick', () => {
       // Trigger shallow reactivity on positions
@@ -115,9 +116,33 @@ const rebuildSimulation = () => {
 
 watch(() => [props.nodes, props.links], rebuildSimulation, { immediate: true });
 
+const isExpanded = ref(false);
+
+const onKeyDown = (e: KeyboardEvent) => {
+  if (e.key === 'Escape' && isExpanded.value) {
+    isExpanded.value = false;
+  }
+};
+onMounted(() => window.addEventListener('keydown', onKeyDown));
 onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onKeyDown);
   simulation?.stop();
 });
+
+const resetView = () => {
+  zoom.value = 1;
+  panX.value = 0;
+  panY.value = 0;
+};
+
+const stepZoom = (factor: number) => {
+  const next = Math.max(0.4, Math.min(3.5, zoom.value * factor));
+  const cx = WIDTH / 2;
+  const cy = HEIGHT / 2;
+  panX.value = cx - ((cx - panX.value) / zoom.value) * next;
+  panY.value = cy - ((cy - panY.value) / zoom.value) * next;
+  zoom.value = next;
+};
 
 const connectedSet = computed<Set<string> | null>(() => {
   const activeId = hoveredNode.value?.id ?? props.selectedId;
@@ -191,16 +216,68 @@ const onSvgMouseUp = () => {
 
 const onWheel = (event: WheelEvent) => {
   event.preventDefault();
-  const factor = event.deltaY < 0 ? 1.1 : 0.9;
-  zoom.value = Math.max(0.5, Math.min(2.5, zoom.value * factor));
+  const factor = event.deltaY < 0 ? 1.12 : 0.89;
+  const next = Math.max(0.4, Math.min(3.5, zoom.value * factor));
+  const svg = event.currentTarget as SVGSVGElement;
+  const rect = svg.getBoundingClientRect();
+  const vx = ((event.clientX - rect.left) / rect.width) * WIDTH;
+  const vy = ((event.clientY - rect.top) / rect.height) * HEIGHT;
+  panX.value = vx - ((vx - panX.value) / zoom.value) * next;
+  panY.value = vy - ((vy - panY.value) / zoom.value) * next;
+  zoom.value = next;
 };
 </script>
 
 <template>
-  <div class="relative overflow-hidden rounded-lg">
+  <div
+    :class="
+      isExpanded
+        ? 'bg-background/95 fixed inset-0 z-50 flex flex-col p-4 backdrop-blur-sm'
+        : 'relative overflow-hidden rounded-lg'
+    "
+  >
+    <div class="absolute top-3 right-3 z-10 flex items-center gap-1">
+      <button
+        type="button"
+        class="border-border bg-card/90 text-foreground hover:bg-muted rounded-md border p-1.5 shadow-xs backdrop-blur-xs"
+        title="Zoom in"
+        @click.stop="stepZoom(1.2)"
+      >
+        <ZoomInIcon class="size-4" />
+      </button>
+      <button
+        type="button"
+        class="border-border bg-card/90 text-foreground hover:bg-muted rounded-md border p-1.5 shadow-xs backdrop-blur-xs"
+        title="Zoom out"
+        @click.stop="stepZoom(0.83)"
+      >
+        <ZoomOutIcon class="size-4" />
+      </button>
+      <button
+        type="button"
+        class="border-border bg-card/90 text-foreground hover:bg-muted rounded-md border p-1.5 shadow-xs backdrop-blur-xs"
+        title="Reset view"
+        @click.stop="resetView"
+      >
+        <RotateCcwIcon class="size-4" />
+      </button>
+      <button
+        type="button"
+        class="border-border bg-card/90 text-foreground hover:bg-muted rounded-md border p-1.5 shadow-xs backdrop-blur-xs"
+        :title="isExpanded ? 'Exit fullscreen' : 'Fullscreen'"
+        @click.stop="isExpanded = !isExpanded"
+      >
+        <Minimize2Icon v-if="isExpanded" class="size-4" />
+        <Maximize2Icon v-else class="size-4" />
+      </button>
+    </div>
+
     <svg
       :viewBox="`0 0 ${WIDTH} ${HEIGHT}`"
-      class="bg-background/40 h-[520px] w-full cursor-grab select-none active:cursor-grabbing"
+      :class="[
+        'bg-background/40 w-full cursor-grab select-none active:cursor-grabbing',
+        isExpanded ? 'border-border h-full flex-1 rounded-lg border' : 'h-[520px]',
+      ]"
       @mousedown="onSvgMouseDown"
       @mousemove="onSvgMouseMove"
       @mouseup="onSvgMouseUp"
