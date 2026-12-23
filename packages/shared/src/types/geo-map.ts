@@ -1,0 +1,50 @@
+export type GeoMapPeriod = '3m' | '6m' | '1y' | 'all';
+
+export type GeoLocationSource = 'tx_gps' | 'payee_saved' | 'auto_city' | 'unmapped';
+
+export interface GeoPresetCity {
+  name: string;
+  latitude: number;
+  longitude: number;
+}
+
+export interface GeoCityCluster {
+  key: string;
+  city: string;
+  latitude: number;
+  longitude: number;
+  totalAmount: number;
+  txCount: number;
+  payeesCount: number;
+  source: 'gps' | 'payee' | 'auto';
+  topPayees: Array<{ name: string; amount: number; count: number }>;
+}
+
+export interface GeoPayeeReviewRow {
+  payeeId: string;
+  payeeName: string;
+  txCount: number;
+  totalAmount: number;
+  source: GeoLocationSource;
+  cityLabel: string | null;
+  latitude: number | null;
+  longitude: number | null;
+  sampleNote: string;
+}
+
+export interface GeoMapResponse {
+  currencyCode: string;
+  period: GeoMapPeriod;
+  mappedTxCount: number;
+  totalTxCount: number;
+  mappedAmount: number;
+  totalAmount: number;
+  clusters: GeoCityCluster[];
+  payees: GeoPayeeReviewRow[];
+  presets: GeoPresetCity[];
+}
+
+export interface UpdateGeoPayeeLocationPayload {
+  latitude: number | null;
+  longitude: number | null;
+}

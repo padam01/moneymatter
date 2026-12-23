@@ -40,6 +40,7 @@ export const ROUTES_NAMES = Object.freeze({
   analyticsLifeGraph: `${ROUTER_LAYOUTS.dashboard}.analytics.life-graph`,
   analyticsCoolingOff: `${ROUTER_LAYOUTS.dashboard}.analytics.cooling-off`,
   analyticsBehavior: `${ROUTER_LAYOUTS.dashboard}.analytics.behavior`,
+  analyticsGeoMap: `${ROUTER_LAYOUTS.dashboard}.analytics.geo-map`,
   loans: `${ROUTER_LAYOUTS.dashboard}.loans`,
   loanDetail: `${ROUTER_LAYOUTS.dashboard}.loan-detail`,
   investments: `${ROUTER_LAYOUTS.dashboard}.investments`,

@@ -28,6 +28,7 @@ import { getWrappedReport } from '@services/stats/reports/wrapped.report';
 import { runSimulatorReport } from '@services/stats/reports/simulator.report';
 import { getLifeGraphReport } from '@services/stats/reports/life-graph.report';
 import { getBehaviorReport } from '@services/stats/reports/behavior.report';
+import { getGeoMapReport, updateGeoPayeeLocationService } from '@services/stats/reports/geo-map.report';
 import { getExpensesAmountForPeriodReport } from '@services/stats/reports/expenses-amount-for-period.report';
 import { getInvestmentContributionsReport } from '@services/stats/reports/investment-contributions.report';
 import { getLoanPrincipalOutOfSpendingReport } from '@services/stats/reports/loan-principal-out-of-spending.report';
@@ -473,5 +474,36 @@ export const getBehavior = createController(behaviorSchema, async ({ user, query
     userId: user.id,
     period: query.period,
     timezone: await requestTimezone({ req }),
+  }),
+}));
+
+const geoMapSchema = z.object({
+  query: z.object({
+    period: z.enum(['3m', '6m', '1y', 'all']).optional(),
+  }),
+});
+
+export const getGeoMap = createController(geoMapSchema, async ({ user, query, req }) => ({
+  data: await getGeoMapReport({
+    userId: user.id,
+    period: query.period,
+    timezone: await requestTimezone({ req }),
+  }),
+}));
+
+const updateGeoPayeeSchema = z.object({
+  params: z.object({ payeeId: z.string().uuid() }),
+  body: z.object({
+    latitude: z.number().min(-90).max(90).nullable(),
+    longitude: z.number().min(-180).max(180).nullable(),
+  }),
+});
+
+export const updateGeoPayeeLocation = createController(updateGeoPayeeSchema, async ({ user, params, body }) => ({
+  data: await updateGeoPayeeLocationService({
+    userId: user.id,
+    payeeId: params.payeeId,
+    latitude: body.latitude,
+    longitude: body.longitude,
   }),
 }));

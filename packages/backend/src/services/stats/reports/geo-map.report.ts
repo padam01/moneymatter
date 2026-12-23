@@ -1,0 +1,272 @@
+import {
+  type GeoCityCluster,
+  type GeoMapPeriod,
+  type GeoMapResponse,
+  type GeoPayeeReviewRow,
+  type GeoPresetCity,
+  TRANSACTION_TYPES,
+} from '@bt/shared/types';
+import { toZonedDateString } from '@common/utils/date';
+import { NotFoundError } from '@js/errors';
+import Payees from '@models/payees.model';
+import { getBaseCurrency } from '@models/users-currencies.model';
+import { statsTransactions } from '@services/stats/stats-transactions';
+import { subMonths } from 'date-fns';
+
+interface CityRule extends GeoPresetCity {
+  keywords: string[];
+}
+
+export const CITY_RULES: CityRule[] = [
+  { name: 'Szombathely', latitude: 47.2307, longitude: 16.6218, keywords: ['szombathely', 'savaria', 'varasd', 'szimt', 'gyor var'] },
+  { name: 'Vasvár', latitude: 47.0493, longitude: 16.7985, keywords: ['vasvar', 'vasvár', 'hegyhat', 'hegyhát'] },
+  { name: 'Pácsony', latitude: 47.0189, longitude: 16.8622, keywords: ['pacsony', 'pácsony'] },
+  { name: 'Sopron', latitude: 47.6817, longitude: 16.5845, keywords: ['sopron', 'lackner', 'erhardt', 'kormanyablak'] },
+  { name: 'Győr', latitude: 47.6875, longitude: 17.6504, keywords: ['gyor', 'győr'] },
+  { name: 'Zalaegerszeg', latitude: 46.8417, longitude: 16.8416, keywords: ['zalaegerszeg'] },
+  { name: 'Kaposvár', latitude: 46.3594, longitude: 17.7968, keywords: ['kaposvar', 'kaposvár'] },
+  { name: 'Budapest', latitude: 47.4979, longitude: 19.0402, keywords: ['budapest', 'budapestgo', 'elte', 'keleti', 'deli pu', 'nyugati'] },
+  { name: 'Sümeg', latitude: 46.9767, longitude: 17.2833, keywords: ['sumeg', 'sümeg'] },
+  { name: 'Körmend', latitude: 47.0111, longitude: 16.6056, keywords: ['kormend', 'körmend'] },
+  { name: 'Sárvár', latitude: 47.2537, longitude: 16.9353, keywords: ['sarvar', 'sárvár'] },
+  { name: 'Érd', latitude: 47.3782, longitude: 18.9219, keywords: ['erd ', 'érd'] },
+  { name: 'Székesfehérvár', latitude: 47.186, longitude: 18.4221, keywords: ['szekesfehervar', 'székesfehérvár'] },
+  { name: 'Veszprém', latitude: 47.0933, longitude: 17.9115, keywords: ['veszprem', 'veszprém'] },
+  { name: 'Pécs', latitude: 46.0727, longitude: 18.2323, keywords: ['pecs ', 'pécs'] },
+  { name: 'Szeged', latitude: 46.253, longitude: 20.1414, keywords: ['szeged'] },
+  { name: 'Debrecen', latitude: 47.5316, longitude: 21.6273, keywords: ['debrecen'] },
+  { name: 'Balaton', latitude: 46.885, longitude: 17.887, keywords: ['balaton', 'siofok', 'siófok', 'keszthely', 'fured', 'füred', 'tihany'] },
+  { name: 'Fertő-tó', latitude: 47.6667, longitude: 16.75, keywords: ['ferto', 'fertő'] },
+  { name: 'Wien', latitude: 48.2082, longitude: 16.3738, keywords: ['wien', 'vienna', 'oebb', 'prater', 'becsi'] },
+  { name: 'Prague', latitude: 50.0755, longitude: 14.4378, keywords: ['prague', 'praha', 'regiojet'] },
+  { name: 'Bratislava', latitude: 48.1486, longitude: 17.1077, keywords: ['bratislava', 'obchodna'] },
+  { name: 'Graz', latitude: 47.0707, longitude: 15.4395, keywords: ['graz'] },
+];
+
+const round2 = (v: number): number => Math.round(v * 100) / 100;
+
+const normalizeText = (raw: string): string =>
+  raw
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+
+const matchCityFromText = (text: string): CityRule | null => {
+  const norm = normalizeText(text);
+  for (const rule of CITY_RULES) {
+    if (rule.keywords.some((kw) => norm.includes(normalizeText(kw)))) {
+      return rule;
+    }
+  }
+  return null;
+};
+
+const nearestPresetName = (lat: number, lng: number): string => {
+  let bestName = `${lat.toFixed(2)}, ${lng.toFixed(2)}`;
+  let bestDist = 0.08; // ~8km threshold
+  for (const city of CITY_RULES) {
+    const d = Math.hypot(city.latitude - lat, city.longitude - lng);
+    if (d < bestDist) {
+      bestDist = d;
+      bestName = city.name;
+    }
+  }
+  return bestName;
+};
+
+export const getGeoMapReport = async ({
+  userId,
+  period = '1y',
+  timezone = 'UTC',
+}: {
+  userId: number;
+  period?: GeoMapPeriod;
+  timezone?: string;
+}): Promise<GeoMapResponse> => {
+  const now = new Date();
+  const todayStr = toZonedDateString({ date: now, timezone });
+  let fromStr: string | undefined;
+  if (period === '3m') fromStr = toZonedDateString({ date: subMonths(now, 3), timezone });
+  else if (period === '6m') fromStr = toZonedDateString({ date: subMonths(now, 6), timezone });
+  else if (period === '1y') fromStr = toZonedDateString({ date: subMonths(now, 12), timezone });
+
+  const [baseCurrency, txResult] = await Promise.all([
+    getBaseCurrency({ userId }),
+    statsTransactions({
+      access: { accessibleTo: userId },
+      planned: 'exclude',
+      refunds: 'ignore',
+      loanPrincipal: 'gross',
+      transfers: 'exclude',
+      window: { from: fromStr, to: todayStr, timezone },
+      where: {
+        transactionType: TRANSACTION_TYPES.expense,
+      },
+      attributes: ['id', 'time', 'refAmount', 'note', 'payeeId', 'location'],
+      include: [{ model: Payees, attributes: ['id', 'name', 'defaultLocation'], required: false }],
+    }),
+  ]);
+
+  const clusterMap = new Map<
+    string,
+    {
+      city: string;
+      latitude: number;
+      longitude: number;
+      totalAmount: number;
+      txCount: number;
+      source: 'gps' | 'payee' | 'auto';
+      payees: Map<string, { amount: number; count: number }>;
+    }
+  >();
+
+  const payeeReviewMap = new Map<string, GeoPayeeReviewRow>();
+
+  let totalTxCount = 0;
+  let mappedTxCount = 0;
+  let totalAmount = 0;
+  let mappedAmount = 0;
+
+  for (const tx of txResult.rows) {
+    const amount = Math.abs(tx.refAmount.toNumber());
+    if (amount <= 0) continue;
+
+    totalTxCount += 1;
+    totalAmount += amount;
+
+    const payeeName = tx.payee?.name ?? 'Unknown store';
+    const payeeLoc = tx.payee?.defaultLocation ?? null;
+    const txLoc = tx.location ?? null;
+
+    let lat: number | null = null;
+    let lng: number | null = null;
+    let cityName: string | null = null;
+    let source: 'gps' | 'payee' | 'auto' | null = null;
+
+    if (txLoc && Number.isFinite(txLoc.latitude) && Number.isFinite(txLoc.longitude)) {
+      lat = txLoc.latitude;
+      lng = txLoc.longitude;
+      cityName = nearestPresetName(lat, lng);
+      source = 'gps';
+    } else if (payeeLoc && Number.isFinite(payeeLoc.latitude) && Number.isFinite(payeeLoc.longitude)) {
+      lat = payeeLoc.latitude;
+      lng = payeeLoc.longitude;
+      cityName = nearestPresetName(lat, lng);
+      source = 'payee';
+    } else {
+      const auto = matchCityFromText(`${payeeName} ${tx.note ?? ''}`);
+      if (auto) {
+        lat = auto.latitude;
+        lng = auto.longitude;
+        cityName = auto.name;
+        source = 'auto';
+      }
+    }
+
+    if (tx.payee) {
+      let row = payeeReviewMap.get(tx.payee.id);
+      if (!row) {
+        const autoForPayee =
+          payeeLoc ?? matchCityFromText(`${tx.payee.name} ${tx.note ?? ''}`);
+        row = {
+          payeeId: tx.payee.id,
+          payeeName: tx.payee.name,
+          txCount: 0,
+          totalAmount: 0,
+          source: payeeLoc
+            ? 'payee_saved'
+            : autoForPayee
+              ? 'auto_city'
+              : 'unmapped',
+          cityLabel: payeeLoc
+            ? nearestPresetName(payeeLoc.latitude, payeeLoc.longitude)
+            : autoForPayee && 'name' in autoForPayee
+              ? autoForPayee.name
+              : null,
+          latitude: payeeLoc?.latitude ?? autoForPayee?.latitude ?? null,
+          longitude: payeeLoc?.longitude ?? autoForPayee?.longitude ?? null,
+          sampleNote: (tx.note ?? '').trim().slice(0, 80),
+        };
+        payeeReviewMap.set(tx.payee.id, row);
+      }
+      row.txCount += 1;
+      row.totalAmount = round2(row.totalAmount + amount);
+    }
+
+    if (lat !== null && lng !== null && cityName && source) {
+      mappedTxCount += 1;
+      mappedAmount += amount;
+      const key = `${cityName}:${lat.toFixed(2)}:${lng.toFixed(2)}`;
+      let cluster = clusterMap.get(key);
+      if (!cluster) {
+        cluster = {
+          city: cityName,
+          latitude: lat,
+          longitude: lng,
+          totalAmount: 0,
+          txCount: 0,
+          source,
+          payees: new Map(),
+        };
+        clusterMap.set(key, cluster);
+      }
+      cluster.totalAmount += amount;
+      cluster.txCount += 1;
+      const pEntry = cluster.payees.get(payeeName) ?? { amount: 0, count: 0 };
+      pEntry.amount += amount;
+      pEntry.count += 1;
+      cluster.payees.set(payeeName, pEntry);
+    }
+  }
+
+  const clusters: GeoCityCluster[] = Array.from(clusterMap.entries())
+    .map(([key, c]) => ({
+      key,
+      city: c.city,
+      latitude: c.latitude,
+      longitude: c.longitude,
+      totalAmount: round2(c.totalAmount),
+      txCount: c.txCount,
+      payeesCount: c.payees.size,
+      source: c.source,
+      topPayees: Array.from(c.payees.entries())
+        .sort((a, b) => b[1].amount - a[1].amount)
+        .slice(0, 5)
+        .map(([name, info]) => ({ name, amount: round2(info.amount), count: info.count })),
+    }))
+    .sort((a, b) => b.totalAmount - a.totalAmount);
+
+  const payees = Array.from(payeeReviewMap.values()).sort((a, b) => b.totalAmount - a.totalAmount);
+
+  return {
+    currencyCode: baseCurrency?.currencyCode ?? 'EUR',
+    period,
+    mappedTxCount,
+    totalTxCount,
+    mappedAmount: round2(mappedAmount),
+    totalAmount: round2(totalAmount),
+    clusters,
+    payees,
+    presets: CITY_RULES.map(({ name, latitude, longitude }) => ({ name, latitude, longitude })),
+  };
+};
+
+export const updateGeoPayeeLocationService = async ({
+  userId,
+  payeeId,
+  latitude,
+  longitude,
+}: {
+  userId: number;
+  payeeId: string;
+  latitude: number | null;
+  longitude: number | null;
+}) => {
+  const payee = await Payees.findOne({ where: { id: payeeId, userId } });
+  if (!payee) throw new NotFoundError({ message: 'Payee not found' });
+
+  const defaultLocation =
+    latitude !== null && longitude !== null ? { latitude, longitude } : null;
+  await payee.update({ defaultLocation });
+  return { payeeId: payee.id, defaultLocation };
+};

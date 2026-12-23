@@ -170,6 +170,7 @@ import {
   NetworkIcon,
   HourglassIcon,
   ZapIcon,
+  MapPinIcon,
 } from '@lucide/vue';
 import { type Component, computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
@@ -312,6 +313,13 @@ const sections = computed<NavSection[]>(() => [
         description: t('analytics.behavior.subtitle'),
         to: { name: ROUTES_NAMES.analyticsBehavior },
         icon: ZapIcon,
+      },
+      {
+        name: 'geo-map',
+        label: t('analytics.navigation.geoMap'),
+        description: t('analytics.geoMap.subtitle'),
+        to: { name: ROUTES_NAMES.analyticsGeoMap },
+        icon: MapPinIcon,
       },
       {
         name: 'net-worth-history',

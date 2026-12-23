@@ -22,7 +22,49 @@
       "simulator": "What-If Simulator",
       "lifeGraph": "Life-Projects Graph",
       "coolingOff": "Cooling-Off Escrow",
-      "behavior": "Payday & Behavior X-Ray"
+      "behavior": "Payday & Behavior X-Ray",
+      "geoMap": "Geo-Financial Map"
+    },
+    "geoMap": {
+      "subtitle": "Interactive spending map with automatic city detection and location review editor",
+      "loadError": "Failed to load geo-financial map.",
+      "tabs": {
+        "map": "Map & Cities",
+        "review": "Location Review ({count})"
+      },
+      "periods": {
+        "3m": "3M",
+        "6m": "6M",
+        "1y": "1Y",
+        "all": "All"
+      },
+      "kpi": {
+        "coverage": "Mapped spending",
+        "txCoverage": "{mapped} of {total} expenses located",
+        "cities": "Cities visited",
+        "topCity": "Top city"
+      },
+      "citiesTitle": "Spending by city",
+      "review": {
+        "searchPlaceholder": "Search payees...",
+        "filters": {
+          "all": "All",
+          "auto_city": "Auto-detected",
+          "payee_saved": "Saved",
+          "unmapped": "Unmapped"
+        },
+        "sources": {
+          "payee_saved": "Saved",
+          "auto_city": "Auto",
+          "unmapped": "Unmapped",
+          "tx_gps": "GPS"
+        },
+        "pickCity": "Pick city...",
+        "save": "Save",
+        "confirm": "Confirm",
+        "clear": "Clear",
+        "empty": "No payees match this filter."
+      }
     },
     "behavior": {
       "subtitle": "Discover your Payday Effect curve, peak impulse hours, and top spending triggers",

@@ -220,6 +220,11 @@ const routes: RouteRecordRaw[] = [
             component: () => import('@/pages/analytics/subpages/behavior/index.vue'),
           },
           {
+            path: 'geo-map',
+            name: ROUTES_NAMES.analyticsGeoMap,
+            component: () => import('@/pages/analytics/subpages/geo-map/index.vue'),
+          },
+          {
             path: 'investment-calculator',
             name: ROUTES_NAMES.analyticsInvestmentCalculator,
             component: () => import('@/pages/analytics/subpages/investment-calculator/index.vue'),

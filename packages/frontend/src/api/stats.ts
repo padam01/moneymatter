@@ -29,6 +29,9 @@ import type {
   LifeGraphResponse,
   BehaviorPeriod,
   BehaviorResponse,
+  GeoMapPeriod,
+  GeoMapResponse,
+  UpdateGeoPayeeLocationPayload,
 } from '@bt/shared/types';
 import { format } from 'date-fns';
 
@@ -492,4 +495,16 @@ export const getLifeGraph = async ({ period = '1y' }: { period?: LifeGraphPeriod
 
 export const getBehavior = async ({ period = '1y' }: { period?: BehaviorPeriod } = {}): Promise<BehaviorResponse> => {
   return api.get('/stats/behavior', { period });
+};
+
+export const getGeoMap = async ({ period = '1y' }: { period?: GeoMapPeriod } = {}): Promise<GeoMapResponse> => {
+  return api.get('/stats/geo-map', { period });
+};
+
+export const updateGeoPayeeLocation = async ({
+  payeeId,
+  latitude,
+  longitude,
+}: UpdateGeoPayeeLocationPayload & { payeeId: string }): Promise<{ payeeId: string }> => {
+  return api.patch(`/stats/geo-map/payee/${payeeId}`, { latitude, longitude });
 };
