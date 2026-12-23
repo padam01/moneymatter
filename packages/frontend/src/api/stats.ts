@@ -27,6 +27,8 @@ import type {
   SimulatorResponse,
   LifeGraphPeriod,
   LifeGraphResponse,
+  BehaviorPeriod,
+  BehaviorResponse,
 } from '@bt/shared/types';
 import { format } from 'date-fns';
 
@@ -486,4 +488,8 @@ export const runSimulator = async (payload: SimulatorRequest = {}): Promise<Simu
 
 export const getLifeGraph = async ({ period = '1y' }: { period?: LifeGraphPeriod } = {}): Promise<LifeGraphResponse> => {
   return api.get('/stats/life-graph', { period });
+};
+
+export const getBehavior = async ({ period = '1y' }: { period?: BehaviorPeriod } = {}): Promise<BehaviorResponse> => {
+  return api.get('/stats/behavior', { period });
 };

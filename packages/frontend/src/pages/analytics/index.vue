@@ -169,6 +169,7 @@ import {
   ActivityIcon,
   NetworkIcon,
   HourglassIcon,
+  ZapIcon,
 } from '@lucide/vue';
 import { type Component, computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
@@ -304,6 +305,13 @@ const sections = computed<NavSection[]>(() => [
         description: t('analytics.coolingOff.subtitle'),
         to: { name: ROUTES_NAMES.analyticsCoolingOff },
         icon: HourglassIcon,
+      },
+      {
+        name: 'behavior',
+        label: t('analytics.navigation.behavior'),
+        description: t('analytics.behavior.subtitle'),
+        to: { name: ROUTES_NAMES.analyticsBehavior },
+        icon: ZapIcon,
       },
       {
         name: 'net-worth-history',

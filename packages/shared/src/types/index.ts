@@ -53,3 +53,4 @@ export * from './data-quality';
 export * from './simulator';
 export * from './life-graph';
 export * from './cooling-off';
+export * from './behavior';

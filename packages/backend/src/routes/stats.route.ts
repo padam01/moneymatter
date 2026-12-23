@@ -25,5 +25,6 @@ router.get('/wrapped', statsController.getWrapped);
 router.get('/data-quality', statsController.getDataQuality);
 router.post('/simulator', statsController.runSimulator);
 router.get('/life-graph', statsController.getLifeGraph);
+router.get('/behavior', statsController.getBehavior);
 
 export default router;

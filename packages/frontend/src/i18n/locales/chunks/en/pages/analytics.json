@@ -21,7 +21,55 @@
       "dataQuality": "Data Quality",
       "simulator": "What-If Simulator",
       "lifeGraph": "Life-Projects Graph",
-      "coolingOff": "Cooling-Off Escrow"
+      "coolingOff": "Cooling-Off Escrow",
+      "behavior": "Payday & Behavior X-Ray"
+    },
+    "behavior": {
+      "subtitle": "Discover your Payday Effect curve, peak impulse hours, and top spending triggers",
+      "loadError": "Failed to load behavior analytics.",
+      "periods": {
+        "3m": "3M",
+        "6m": "6M",
+        "1y": "1Y",
+        "all": "All"
+      },
+      "kpi": {
+        "first5Days": "First 5 days after payday",
+        "first5Hint": "{pct}% of total spend · {count} paydays detected",
+        "dangerWindow": "Peak danger window",
+        "dangerMultiplier": "{mult}x avg Want spend",
+        "weekendWant": "Weekend Want share",
+        "weekendHint": "Sat–Sun share of Want spend",
+        "timestamps": "Timestamped coverage",
+        "timestampsHint": "{count} of {total} expenses have exact time"
+      },
+      "paydayTitle": "Payday Effect (avg daily spend by day since payday)",
+      "paydayLegend": {
+        "need": "Need",
+        "want": "Want",
+        "other": "Other"
+      },
+      "heatmapTitle": "Impulse Heatmap (Want spend by day & time of day)",
+      "slots": {
+        "night": "00–06",
+        "morning": "06–10",
+        "midday": "10–14",
+        "afternoon": "14–18",
+        "evening": "18–22",
+        "late": "22–24"
+      },
+      "days": {
+        "0": "Mon",
+        "1": "Tue",
+        "2": "Wed",
+        "3": "Thu",
+        "4": "Fri",
+        "5": "Sat",
+        "6": "Sun"
+      },
+      "triggersTitle": "Top Impulse Triggers (Want)",
+      "triggersEmpty": "No Want-tagged transactions found in this period.",
+      "coolingCta": "Open Cooling-Off Escrow"
     },
     "coolingOff": {
       "subtitle": "24–72h impulse brake with work-hours cost and live Monte Carlo impact check",

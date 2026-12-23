@@ -27,6 +27,7 @@ import { getEarliestTransactionDateReport } from '@services/stats/reports/earlie
 import { getWrappedReport } from '@services/stats/reports/wrapped.report';
 import { runSimulatorReport } from '@services/stats/reports/simulator.report';
 import { getLifeGraphReport } from '@services/stats/reports/life-graph.report';
+import { getBehaviorReport } from '@services/stats/reports/behavior.report';
 import { getExpensesAmountForPeriodReport } from '@services/stats/reports/expenses-amount-for-period.report';
 import { getInvestmentContributionsReport } from '@services/stats/reports/investment-contributions.report';
 import { getLoanPrincipalOutOfSpendingReport } from '@services/stats/reports/loan-principal-out-of-spending.report';
@@ -455,6 +456,20 @@ const lifeGraphSchema = z.object({
 
 export const getLifeGraph = createController(lifeGraphSchema, async ({ user, query, req }) => ({
   data: await getLifeGraphReport({
+    userId: user.id,
+    period: query.period,
+    timezone: await requestTimezone({ req }),
+  }),
+}));
+
+const behaviorSchema = z.object({
+  query: z.object({
+    period: z.enum(['3m', '6m', '1y', 'all']).optional(),
+  }),
+});
+
+export const getBehavior = createController(behaviorSchema, async ({ user, query, req }) => ({
+  data: await getBehaviorReport({
     userId: user.id,
     period: query.period,
     timezone: await requestTimezone({ req }),

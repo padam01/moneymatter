@@ -215,6 +215,11 @@ const routes: RouteRecordRaw[] = [
             component: () => import('@/pages/analytics/subpages/cooling-off/index.vue'),
           },
           {
+            path: 'behavior',
+            name: ROUTES_NAMES.analyticsBehavior,
+            component: () => import('@/pages/analytics/subpages/behavior/index.vue'),
+          },
+          {
             path: 'investment-calculator',
             name: ROUTES_NAMES.analyticsInvestmentCalculator,
             component: () => import('@/pages/analytics/subpages/investment-calculator/index.vue'),
