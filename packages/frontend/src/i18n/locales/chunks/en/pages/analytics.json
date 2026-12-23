@@ -20,7 +20,42 @@
       "wrapped": "Year Wrapped",
       "dataQuality": "Data Quality",
       "simulator": "What-If Simulator",
-      "lifeGraph": "Life-Projects Graph"
+      "lifeGraph": "Life-Projects Graph",
+      "coolingOff": "Cooling-Off Escrow"
+    },
+    "coolingOff": {
+      "subtitle": "24–72h impulse brake with work-hours cost and live Monte Carlo impact check",
+      "loadError": "Failed to load cooling-off items.",
+      "ready": "Ready to decide",
+      "kpi": {
+        "saved": "Saved by skipping",
+        "skippedCount": "{count} impulses skipped",
+        "locked": "Currently cooling off",
+        "activeCount": "{count} waiting items",
+        "resistance": "Resistance rate",
+        "boughtCount": "{count} bought after wait"
+      },
+      "form": {
+        "title": "Park an impulse purchase",
+        "name": "Item",
+        "namePlaceholder": "e.g. New helmet visor or gadget",
+        "amount": "Price",
+        "waitHours": "Wait period",
+        "add": "Lock in",
+        "note": "Why do you want it? (optional)",
+        "notePlaceholder": "Check again after the timer expires"
+      },
+      "activeTitle": "Waiting chamber",
+      "emptyActive": "Nothing in the cooling-off chamber right now.",
+      "historyTitle": "Past decisions",
+      "statusSkipped": "Skipped",
+      "statusBought": "Bought",
+      "impactLine": "24-month cash impact: {delta} · Buffer breach risk: {risk}%",
+      "actions": {
+        "skip": "Skip & Save",
+        "buy": "Buy anyway",
+        "checkImpact": "Check simulator impact"
+      }
     },
     "lifeGraph": {
       "subtitle": "Interactive knowledge graph connecting your receipts, stores, and transactions into real-world life projects",

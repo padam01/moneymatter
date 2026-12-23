@@ -26,6 +26,7 @@ import ChatMessagesModel from './chat-messages.model';
 import ChatProposalsModel from './chat-proposals.model';
 import ChatThreadsModel from './chat-threads.model';
 import { connection } from './connection';
+import CoolingOffItemsModel from './cooling-off-items.model';
 import CurrenciesModel from './currencies.model';
 import DeviceTokensModel from './device-tokens.model';
 import ExchangeRatesModel from './exchange-rates.model';
@@ -222,6 +223,7 @@ const models = [
   ChatProposalsModel,
   ChatAttachmentsModel,
   PushSubscriptionsModel,
+  CoolingOffItemsModel,
 ];
 
 const sequelize = new Sequelize({

@@ -63,6 +63,7 @@ import ventureRoutes from './routes/venture.route';
 import webPushRoutes from './routes/web-push.route';
 import webhooksRoutes from './routes/webhooks.route';
 import receiptItemsRoutes from './routes/receipt-items.route';
+import coolingOffRoutes from './routes/cooling-off.route';
 
 export function setupRoutes(app: Express) {
   app.get('/health', (_req: Request, res: Response) => {
@@ -227,6 +228,7 @@ export function setupRoutes(app: Express) {
   app.use(`${API_PREFIX}/client-logs`, clientLogsRoutes);
   app.use(`${API_PREFIX}/sse`, sseRoutes);
   app.use(`${API_PREFIX}/webhooks`, webhooksRoutes);
+  app.use(`${API_PREFIX}/cooling-off`, coolingOffRoutes);
   app.use(`${API_PREFIX}/github`, githubRoutes);
   app.use(`${API_PREFIX}/landing`, landingRoutes);
   app.use(`${API_PREFIX}/billing`, billingRoutes);
