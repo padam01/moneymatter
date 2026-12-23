@@ -5,13 +5,13 @@ import {
   listCoolingOffItems,
   resolveCoolingOffItem,
 } from '@/api/cooling-off';
-import { runSimulator } from '@/api/stats';
 import InputField from '@/components/fields/input-field.vue';
 import { Button } from '@/components/lib/ui/button';
 import { Callout } from '@/components/lib/ui/callout';
 import { Card } from '@/components/lib/ui/card';
 import { useFormatCurrency } from '@/composable/formatters';
 import { useWorkHours } from '@/composable/use-work-hours';
+import { ROUTES_NAMES } from '@/routes';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
 import {
   CheckCircle2Icon,
@@ -24,8 +24,10 @@ import {
 } from '@lucide/vue';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
+import { useRouter } from 'vue-router';
 
 const { t } = useI18n();
+const router = useRouter();
 const { formatBaseCurrency } = useFormatCurrency();
 const { formatWorkHours } = useWorkHours();
 const queryClient = useQueryClient();
@@ -35,7 +37,6 @@ const amount = ref<number | string>('');
 const waitHours = ref(48);
 const note = ref('');
 const nowMs = ref(Date.now());
-const impactResult = ref<{ itemId: string; endingDelta: number; breachPct: number } | null>(null);
 
 let ticker: ReturnType<typeof setInterval> | null = null;
 onMounted(() => {
@@ -74,31 +75,15 @@ const deleteMutation = useMutation({
   onSuccess: invalidate,
 });
 
-const impactMutation = useMutation({
-  mutationFn: async (item: { id: string; name: string; amount: number }) => {
-    const res = await runSimulator({
-      horizonMonths: 24,
-      simulations: 500,
-      events: [
-        {
-          id: `cool-${item.id}`,
-          name: item.name,
-          kind: 'one_time',
-          monthOffset: 0,
-          amount: -Math.abs(item.amount),
-        },
-      ],
-    });
-    return {
-      itemId: item.id,
-      endingDelta: res.summary.endingCashDeltaVsBaseline,
-      breachPct: res.summary.breachProbabilityPct,
-    };
-  },
-  onSuccess: (res) => {
-    impactResult.value = res;
-  },
-});
+const openInSimulator = (item: { name: string; amount: number }) => {
+  router.push({
+    name: ROUTES_NAMES.analyticsSimulator,
+    query: {
+      name: item.name,
+      amount: String(item.amount),
+    },
+  });
+};
 
 const handleAdd = () => {
   const numAmount = Number(amount.value);
@@ -276,16 +261,6 @@ const formatCountdown = (unlockAt: string): { unlocked: boolean; label: string }
 
             <p v-if="item.note" class="text-muted-foreground text-xs">{{ item.note }}</p>
 
-            <div
-              v-if="impactResult && impactResult.itemId === item.id"
-              class="border-border bg-muted/40 rounded-md border px-3 py-2 text-xs"
-            >
-              {{ $t('analytics.coolingOff.impactLine', {
-                delta: formatBaseCurrency(impactResult.endingDelta),
-                risk: impactResult.breachPct,
-              }) }}
-            </div>
-
             <div class="flex flex-wrap items-center gap-2">
               <Button
                 size="sm"
@@ -308,8 +283,7 @@ const formatCountdown = (unlockAt: string): { unlocked: boolean; label: string }
               <Button
                 size="sm"
                 variant="ghost"
-                :disabled="impactMutation.isPending.value"
-                @click="impactMutation.mutate(item)"
+                @click="openInSimulator(item)"
               >
                 {{ $t('analytics.coolingOff.actions.checkImpact') }}
               </Button>

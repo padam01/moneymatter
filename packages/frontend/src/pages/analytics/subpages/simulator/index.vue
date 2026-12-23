@@ -12,11 +12,13 @@ import { refDebounced } from '@vueuse/core';
 import { Loader2Icon, PlusIcon, RotateCcwIcon, Trash2Icon, TriangleAlertIcon } from '@lucide/vue';
 import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
+import { useRoute } from 'vue-router';
 
 import SimulatorFanChart from './simulator-fan-chart.vue';
 
 const { formatBaseCurrency } = useFormatCurrency();
 useI18n();
+const route = useRoute();
 
 const metric = ref<'cash' | 'netWorth'>('cash');
 const horizonMonths = ref(36);
@@ -26,7 +28,20 @@ const annualReturnPct = ref(7);
 const annualVolatilityPct = ref(12);
 const wantAdjustmentPct = ref(0);
 const incomeAdjustmentPct = ref(0);
-const events = ref<SimulatorEvent[]>([]);
+const queryAmount = Number(route.query.amount);
+const initialEvents: SimulatorEvent[] =
+  Number.isFinite(queryAmount) && queryAmount > 0
+    ? [
+        {
+          id: `ev-cool-${Date.now()}`,
+          name: String(route.query.name || 'Cooling-off item'),
+          kind: 'one_time',
+          monthOffset: 0,
+          amount: -Math.abs(queryAmount),
+        },
+      ]
+    : [];
+const events = ref<SimulatorEvent[]>(initialEvents);
 
 const toNumber = (val: string | number | null | undefined, fallback = 0): number => {
   if (val === null || val === undefined || val === '') return fallback;
