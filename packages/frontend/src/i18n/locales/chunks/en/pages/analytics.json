@@ -48,9 +48,26 @@
         "topCity": "Top city"
       },
       "citiesTitle": "Spending by city",
+      "zoomHintClusters": "Zoom in (or click a city) to see exact purchase pins",
+      "zoomHintPins": "Detailed view · Showing exact purchase locations",
       "review": {
         "searchPlaceholder": "Search payees or notes...",
         "customCoords": "Coords",
+        "edit": "Edit location",
+        "showingRange": "Showing {from}–{to} of {total}",
+        "prev": "Prev",
+        "next": "Next",
+        "modal": {
+          "title": "Set location: {name}",
+          "searchCity": "Search any city or address (OpenStreetMap)",
+          "searchPlaceholder": "e.g. Kőszeg, Burger King Győr...",
+          "searchBtn": "Search",
+          "searching": "Searching...",
+          "noResults": "No places found.",
+          "clickMapHint": "Or click anywhere on the map to place the pin",
+          "presetLabel": "Quick city preset",
+          "cancel": "Cancel"
+        },
         "filters": {
           "all": "All",
           "auto_city": "Auto city",

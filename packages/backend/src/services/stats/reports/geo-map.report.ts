@@ -3,6 +3,7 @@ import {
   type GeoMapPeriod,
   type GeoMapResponse,
   type GeoPayeeReviewRow,
+  type GeoPinPoint,
   type GeoPresetCity,
   type GeoTxReviewRow,
   TRANSACTION_TYPES,
@@ -190,6 +191,7 @@ export const getGeoMapReport = async ({
 
   const payeeReviewMap = new Map<string, GeoPayeeReviewRow>();
   const txReviewList: GeoTxReviewRow[] = [];
+  const pins: GeoPinPoint[] = [];
 
   let totalTxCount = 0;
   let mappedTxCount = 0;
@@ -304,6 +306,17 @@ export const getGeoMapReport = async ({
       pEntry.amount += amount;
       pEntry.count += 1;
       cluster.payees.set(payeeName, pEntry);
+
+      pins.push({
+        txId: tx.id,
+        date: toZonedDateString({ date: new Date(tx.time), timezone }),
+        payeeName,
+        note: (tx.note ?? '').trim().slice(0, 80),
+        amount: round2(amount),
+        latitude: lat,
+        longitude: lng,
+        source,
+      });
     }
 
     if (txReviewList.length < 300) {
@@ -362,6 +375,7 @@ export const getGeoMapReport = async ({
     onlineTxCount,
     onlineAmount: round2(onlineAmount),
     clusters,
+    pins,
     payees,
     transactions: txReviewList,
     presets: CITY_RULES.map(({ name, latitude, longitude }) => ({ name, latitude, longitude })),

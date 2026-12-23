@@ -4,6 +4,7 @@ import InputField from '@/components/fields/input-field.vue';
 import { Button } from '@/components/lib/ui/button';
 import { Callout } from '@/components/lib/ui/callout';
 import { Card } from '@/components/lib/ui/card';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/lib/ui/dialog';
 import {
   Select,
   SelectContent,
@@ -17,10 +18,19 @@ import type {
   GeoLocationSource,
   GeoMapPeriod,
   GeoPayeeReviewRow,
+  GeoPinPoint,
   GeoTxReviewRow,
 } from '@bt/shared/types';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
-import { CheckIcon, GlobeIcon, MapPinIcon, SlidersHorizontalIcon, TriangleAlertIcon, XIcon } from '@lucide/vue';
+import {
+  CheckIcon,
+  GlobeIcon,
+  MapPinIcon,
+  PencilIcon,
+  SearchIcon,
+  TriangleAlertIcon,
+  XIcon,
+} from '@lucide/vue';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
@@ -30,20 +40,48 @@ const { formatBaseCurrency } = useFormatCurrency();
 useI18n();
 const queryClient = useQueryClient();
 
+const PAGE_SIZE = 25;
+const PIN_ZOOM_THRESHOLD = 11;
+
 const period = ref<GeoMapPeriod>('1y');
 const periods: GeoMapPeriod[] = ['3m', '6m', '1y', 'all'];
 const activeTab = ref<'map' | 'payees' | 'transactions'>('map');
 const selectedCluster = ref<GeoCityCluster | null>(null);
+const currentZoom = ref(7);
 
-// Review state
+// Review list state (lightweight, paginated)
 const searchQuery = ref('');
-const sourceFilter = ref<'all' | 'auto_city' | 'auto_online' | 'online' | 'payee_saved' | 'tx_gps' | 'unmapped'>('all');
-const showCustomCoords = ref(false);
-const draftCoords = ref<Record<string, { lat: string; lng: string }>>({});
+const sourceFilter = ref<
+  'all' | 'auto_city' | 'auto_online' | 'online' | 'payee_saved' | 'tx_gps' | 'unmapped'
+>('all');
+const page = ref(1);
 
-const mapContainerRef = ref<HTMLElement | null>(null);
-let mapInstance: L.Map | null = null;
-let markerLayer: L.LayerGroup | null = null;
+watch([searchQuery, sourceFilter, activeTab], () => {
+  page.value = 1;
+});
+
+// Single Location Picker Modal state
+type EditTarget =
+  | { kind: 'payee'; row: GeoPayeeReviewRow }
+  | { kind: 'tx'; row: GeoTxReviewRow }
+  | null;
+
+const editTarget = ref<EditTarget>(null);
+const modalLat = ref('');
+const modalLng = ref('');
+const modalPreset = ref('');
+const geoSearchQuery = ref('');
+const geoSearching = ref(false);
+const geoSearchEmpty = ref(false);
+const geoResults = ref<Array<{ display_name: string; lat: string; lon: string }>>([]);
+
+const mainMapRef = ref<HTMLElement | null>(null);
+let mainMap: L.Map | null = null;
+let mainLayer: L.LayerGroup | null = null;
+
+const modalMapRef = ref<HTMLElement | null>(null);
+let modalMap: L.Map | null = null;
+let modalMarker: L.CircleMarker | null = null;
 
 const { data, isPending, isError, refetch } = useQuery({
   queryKey: ['stats', 'geo-map', period],
@@ -55,43 +93,63 @@ const invalidateGeo = () => queryClient.invalidateQueries({ queryKey: ['stats', 
 
 const updatePayeeMutation = useMutation({
   mutationFn: updateGeoPayeeLocation,
-  onSuccess: invalidateGeo,
+  onSuccess: () => {
+    invalidateGeo();
+    editTarget.value = null;
+  },
 });
 
 const updateTxMutation = useMutation({
   mutationFn: updateGeoTransactionLocation,
-  onSuccess: invalidateGeo,
+  onSuccess: () => {
+    invalidateGeo();
+    editTarget.value = null;
+  },
 });
 
-const initOrUpdateMap = async () => {
-  if (activeTab.value !== 'map' || !data.value) return;
-  await nextTick();
-  const el = mapContainerRef.value;
-  if (!el) return;
+const renderMainMarkers = () => {
+  if (!mainMap || !mainLayer || !data.value) return;
+  mainLayer.clearLayers();
+  const z = mainMap.getZoom();
+  currentZoom.value = z;
 
-  if (!mapInstance) {
-    mapInstance = L.map(el, {
-      center: [47.2, 17.5],
-      zoom: 7,
-      zoomControl: true,
-    });
-    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      attribution: '&copy; OpenStreetMap contributors',
-      maxZoom: 19,
-    }).addTo(mapInstance);
-    markerLayer = L.layerGroup().addTo(mapInstance);
+  if (z >= PIN_ZOOM_THRESHOLD && data.value.pins.length > 0) {
+    // Detailed per-transaction / per-store pins
+    const seen = new Map<string, number>();
+    for (const pin of data.value.pins) {
+      const coordKey = `${pin.latitude.toFixed(4)}:${pin.longitude.toFixed(4)}`;
+      const idx = seen.get(coordKey) ?? 0;
+      seen.set(coordKey, idx + 1);
+      // Small deterministic spiral offset if multiple purchases share exact same coords
+      const angle = idx * 1.1;
+      const offset = idx === 0 ? 0 : 0.0007 * Math.sqrt(idx);
+      const lat = pin.latitude + Math.sin(angle) * offset;
+      const lng = pin.longitude + Math.cos(angle) * offset;
+
+      const color = pin.source === 'gps' ? '#22c55e' : pin.source === 'payee' ? '#3b82f6' : '#a855f7';
+      const marker = L.circleMarker([lat, lng], {
+        radius: 7,
+        color: '#ffffff',
+        fillColor: color,
+        fillOpacity: 0.9,
+        weight: 1.5,
+      });
+      marker.bindTooltip(
+        `<strong>${pin.payeeName}</strong><br/>${formatBaseCurrency(pin.amount)} · ${pin.date}${pin.note ? `<br/>${pin.note}` : ''}`,
+        { direction: 'top' },
+      );
+      mainLayer.addLayer(marker);
+    }
+    return;
   }
 
-  markerLayer?.clearLayers();
+  // City cluster bubbles
   const clusters = data.value.clusters;
   if (!clusters.length) return;
-
   const maxSpend = Math.max(1, ...clusters.map((c) => c.totalAmount));
-  const bounds: L.LatLngExpression[] = [];
 
   for (const c of clusters) {
-    bounds.push([c.latitude, c.longitude]);
-    const radius = Math.max(8, Math.min(28, 8 + Math.sqrt(c.totalAmount / maxSpend) * 20));
+    const radius = Math.max(9, Math.min(28, 9 + Math.sqrt(c.totalAmount / maxSpend) * 19));
     const color = c.source === 'gps' ? '#22c55e' : c.source === 'payee' ? '#3b82f6' : '#a855f7';
 
     const marker = L.circleMarker([c.latitude, c.longitude], {
@@ -101,35 +159,67 @@ const initOrUpdateMap = async () => {
       fillOpacity: 0.55,
       weight: 2,
     });
-
     marker.bindTooltip(`${c.city}: ${formatBaseCurrency(c.totalAmount)} (${c.txCount} tx)`, {
       direction: 'top',
     });
-
     marker.on('click', () => {
       selectedCluster.value = c;
+      mainMap?.setView([c.latitude, c.longitude], 12, { animate: true });
     });
-
-    markerLayer?.addLayer(marker);
-  }
-
-  if (bounds.length === 1) {
-    mapInstance.setView(bounds[0]!, 11);
-  } else {
-    mapInstance.fitBounds(L.latLngBounds(bounds), { padding: [36, 36], maxZoom: 12 });
+    mainLayer.addLayer(marker);
   }
 };
 
-watch([data, activeTab], initOrUpdateMap, { immediate: true });
+const initOrUpdateMainMap = async () => {
+  if (activeTab.value !== 'map' || !data.value) return;
+  await nextTick();
+  const el = mainMapRef.value;
+  if (!el) return;
+
+  if (!mainMap) {
+    mainMap = L.map(el, {
+      center: [47.2, 17.5],
+      zoom: 7,
+      zoomControl: true,
+    });
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: '&copy; OpenStreetMap contributors',
+      maxZoom: 19,
+    }).addTo(mainMap);
+    mainLayer = L.layerGroup().addTo(mainMap);
+    mainMap.on('zoomend', renderMainMarkers);
+
+    const clusters = data.value.clusters;
+    if (clusters.length === 1) {
+      mainMap.setView([clusters[0]!.latitude, clusters[0]!.longitude], 12);
+    } else if (clusters.length > 1) {
+      const bounds = clusters.map((c) => [c.latitude, c.longitude] as L.LatLngExpression);
+      mainMap.fitBounds(L.latLngBounds(bounds), { padding: [36, 36], maxZoom: 10 });
+    }
+  }
+
+  renderMainMarkers();
+};
+
+watch([data, activeTab], () => {
+  if (activeTab.value !== 'map' && mainMap) {
+    mainMap.remove();
+    mainMap = null;
+    mainLayer = null;
+  }
+  initOrUpdateMainMap();
+}, { immediate: true });
 
 onBeforeUnmount(() => {
-  mapInstance?.remove();
-  mapInstance = null;
+  mainMap?.remove();
+  mainMap = null;
+  modalMap?.remove();
+  modalMap = null;
 });
 
 const focusCity = (cluster: GeoCityCluster) => {
   selectedCluster.value = cluster;
-  mapInstance?.setView([cluster.latitude, cluster.longitude], 11, { animate: true });
+  mainMap?.setView([cluster.latitude, cluster.longitude], 12, { animate: true });
 };
 
 const filteredPayees = computed(() => {
@@ -166,70 +256,170 @@ const filteredTransactions = computed(() => {
   });
 });
 
-const getDraft = (key: string, lat: number | null, lng: number | null) => {
-  if (!draftCoords.value[key]) {
-    draftCoords.value[key] = {
-      lat: lat !== null ? String(lat) : '',
-      lng: lng !== null ? String(lng) : '',
-    };
+const activeTotalCount = computed(() =>
+  activeTab.value === 'payees' ? filteredPayees.value.length : filteredTransactions.value.length,
+);
+
+const totalPages = computed(() => Math.max(1, Math.ceil(activeTotalCount.value / PAGE_SIZE)));
+
+const pagedPayees = computed(() => {
+  const start = (page.value - 1) * PAGE_SIZE;
+  return filteredPayees.value.slice(start, start + PAGE_SIZE);
+});
+
+const pagedTransactions = computed(() => {
+  const start = (page.value - 1) * PAGE_SIZE;
+  return filteredTransactions.value.slice(start, start + PAGE_SIZE);
+});
+
+const syncModalPin = (lat: number, lng: number, pan = true) => {
+  modalLat.value = lat.toFixed(5);
+  modalLng.value = lng.toFixed(5);
+  if (!modalMap) return;
+  if (modalMarker) {
+    modalMarker.setLatLng([lat, lng]);
+  } else {
+    modalMarker = L.circleMarker([lat, lng], {
+      radius: 8,
+      color: '#ffffff',
+      fillColor: '#3b82f6',
+      fillOpacity: 0.9,
+      weight: 2,
+    }).addTo(modalMap);
   }
-  return draftCoords.value[key]!;
+  if (pan) modalMap.setView([lat, lng], Math.max(modalMap.getZoom(), 12));
 };
 
-const applyPresetToPayee = (row: GeoPayeeReviewRow, presetName: unknown) => {
-  if (typeof presetName !== 'string') return;
-  const preset = data.value?.presets.find((p) => p.name === presetName);
-  if (!preset) return;
-  draftCoords.value[row.payeeId] = { lat: String(preset.latitude), lng: String(preset.longitude) };
+const openModal = async (target: EditTarget) => {
+  editTarget.value = target;
+  geoSearchQuery.value = '';
+  geoResults.value = [];
+  geoSearchEmpty.value = false;
+
+  const lat = target?.row.latitude ?? 47.2307;
+  const lng = target?.row.longitude ?? 16.6218;
+  modalLat.value = target?.row.latitude !== null && target?.row.latitude !== undefined ? String(target.row.latitude) : '';
+  modalLng.value = target?.row.longitude !== null && target?.row.longitude !== undefined ? String(target.row.longitude) : '';
+  modalPreset.value =
+    target?.row.cityLabel && target.row.cityLabel !== 'Online' ? target.row.cityLabel : '';
+
+  await nextTick();
+  await new Promise((r) => setTimeout(r, 60));
+  if (modalMap) {
+    modalMap.remove();
+    modalMap = null;
+    modalMarker = null;
+  }
+  if (!modalMapRef.value) return;
+  modalMap = L.map(modalMapRef.value, { center: [lat, lng], zoom: target?.row.latitude ? 12 : 7 });
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    attribution: '&copy; OpenStreetMap',
+    maxZoom: 19,
+  }).addTo(modalMap);
+
+  if (target?.row.latitude !== null && target?.row.longitude !== null && target?.row.latitude !== undefined && target?.row.longitude !== undefined) {
+    syncModalPin(target.row.latitude, target.row.longitude, false);
+  }
+
+  modalMap.on('click', (e: L.LeafletMouseEvent) => {
+    modalPreset.value = '';
+    syncModalPin(e.latlng.lat, e.latlng.lng, false);
+  });
+};
+
+const closeModal = () => {
+  editTarget.value = null;
+  if (modalMap) {
+    modalMap.remove();
+    modalMap = null;
+    modalMarker = null;
+  }
+};
+
+const onModalPresetChange = (name: unknown) => {
+  if (typeof name !== 'string') return;
+  modalPreset.value = name;
+  const preset = data.value?.presets.find((p) => p.name === name);
+  if (preset) syncModalPin(preset.latitude, preset.longitude, true);
+};
+
+const searchOpenStreetMap = async () => {
+  const q = geoSearchQuery.value.trim();
+  if (!q) return;
+  geoSearching.value = true;
+  geoSearchEmpty.value = false;
+  try {
+    const res = await fetch(
+      `https://nominatim.openstreetmap.org/search?format=json&limit=5&q=${encodeURIComponent(q)}`,
+    );
+    const items = (await res.json()) as Array<{ display_name: string; lat: string; lon: string }>;
+    geoResults.value = items;
+    geoSearchEmpty.value = items.length === 0;
+  } catch {
+    geoResults.value = [];
+    geoSearchEmpty.value = true;
+  } finally {
+    geoSearching.value = false;
+  }
+};
+
+const pickGeoResult = (item: { display_name: string; lat: string; lon: string }) => {
+  const lat = Number(item.lat);
+  const lng = Number(item.lon);
+  if (Number.isFinite(lat) && Number.isFinite(lng)) {
+    modalPreset.value = '';
+    syncModalPin(lat, lng, true);
+  }
+};
+
+const saveModal = () => {
+  if (!editTarget.value) return;
+  const lat = Number(modalLat.value);
+  const lng = Number(modalLng.value);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+
+  if (editTarget.value.kind === 'payee') {
+    updatePayeeMutation.mutate({
+      payeeId: editTarget.value.row.payeeId,
+      latitude: lat,
+      longitude: lng,
+      isOnline: false,
+    });
+  } else {
+    updateTxMutation.mutate({
+      txId: editTarget.value.row.txId,
+      latitude: lat,
+      longitude: lng,
+    });
+  }
+};
+
+const markOnlineFromModal = () => {
+  if (editTarget.value?.kind !== 'payee') return;
   updatePayeeMutation.mutate({
-    payeeId: row.payeeId,
-    latitude: preset.latitude,
-    longitude: preset.longitude,
-    isOnline: false,
+    payeeId: editTarget.value.row.payeeId,
+    latitude: null,
+    longitude: null,
+    isOnline: true,
   });
 };
 
-const savePayeeRow = (row: GeoPayeeReviewRow) => {
-  const d = getDraft(row.payeeId, row.latitude, row.longitude);
-  const lat = Number(d.lat);
-  const lng = Number(d.lng);
-  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
-  updatePayeeMutation.mutate({ payeeId: row.payeeId, latitude: lat, longitude: lng, isOnline: false });
-};
-
-const markOnlineRow = (row: GeoPayeeReviewRow) => {
-  draftCoords.value[row.payeeId] = { lat: '', lng: '' };
-  updatePayeeMutation.mutate({ payeeId: row.payeeId, latitude: null, longitude: null, isOnline: true });
-};
-
-const clearPayeeRow = (row: GeoPayeeReviewRow) => {
-  draftCoords.value[row.payeeId] = { lat: '', lng: '' };
-  updatePayeeMutation.mutate({ payeeId: row.payeeId, latitude: null, longitude: null, isOnline: false });
-};
-
-const applyPresetToTx = (row: GeoTxReviewRow, presetName: unknown) => {
-  if (typeof presetName !== 'string') return;
-  const preset = data.value?.presets.find((p) => p.name === presetName);
-  if (!preset) return;
-  draftCoords.value[row.txId] = { lat: String(preset.latitude), lng: String(preset.longitude) };
-  updateTxMutation.mutate({
-    txId: row.txId,
-    latitude: preset.latitude,
-    longitude: preset.longitude,
-  });
-};
-
-const saveTxRow = (row: GeoTxReviewRow) => {
-  const d = getDraft(row.txId, row.latitude, row.longitude);
-  const lat = Number(d.lat);
-  const lng = Number(d.lng);
-  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
-  updateTxMutation.mutate({ txId: row.txId, latitude: lat, longitude: lng });
-};
-
-const clearTxRow = (row: GeoTxReviewRow) => {
-  draftCoords.value[row.txId] = { lat: '', lng: '' };
-  updateTxMutation.mutate({ txId: row.txId, latitude: null, longitude: null });
+const clearFromModal = () => {
+  if (!editTarget.value) return;
+  if (editTarget.value.kind === 'payee') {
+    updatePayeeMutation.mutate({
+      payeeId: editTarget.value.row.payeeId,
+      latitude: null,
+      longitude: null,
+      isOnline: false,
+    });
+  } else {
+    updateTxMutation.mutate({
+      txId: editTarget.value.row.txId,
+      latitude: null,
+      longitude: null,
+    });
+  }
 };
 
 const sourceBadgeClass = (src: GeoLocationSource) => {
@@ -240,6 +430,11 @@ const sourceBadgeClass = (src: GeoLocationSource) => {
   if (src === 'tx_gps') return 'bg-emerald-500/15 text-emerald-400';
   return 'bg-muted text-muted-foreground';
 };
+
+const editTitleName = computed(() => {
+  if (!editTarget.value) return '';
+  return editTarget.value.row.payeeName;
+});
 </script>
 
 <template>
@@ -334,10 +529,19 @@ const sourceBadgeClass = (src: GeoLocationSource) => {
         </Card>
       </div>
 
-      <!-- TAB 1: Map & Cities -->
+      <!-- TAB 1: Zoom-aware Map & City Explorer -->
       <div v-if="activeTab === 'map'" class="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_22rem]">
-        <Card class="overflow-hidden p-2">
-          <div ref="mapContainerRef" class="geo-dark-map h-[500px] w-full rounded-md" />
+        <Card class="relative overflow-hidden p-2">
+          <div ref="mainMapRef" class="geo-dark-map h-[520px] w-full rounded-md" />
+          <div
+            class="border-border bg-popover/90 text-muted-foreground pointer-events-none absolute bottom-4 left-4 z-[400] rounded-md border px-2.5 py-1 text-[11px] shadow-xs backdrop-blur-xs"
+          >
+            {{
+              currentZoom >= PIN_ZOOM_THRESHOLD
+                ? $t('analytics.geoMap.zoomHintPins')
+                : $t('analytics.geoMap.zoomHintClusters')
+            }}
+          </div>
         </Card>
 
         <div class="space-y-4">
@@ -384,30 +588,20 @@ const sourceBadgeClass = (src: GeoLocationSource) => {
         </div>
       </div>
 
-      <!-- TAB 2 & 3: Review Payees / Review Transactions -->
+      <!-- TAB 2 & 3: Fast Paginated Location Manager -->
       <Card v-else class="space-y-4 p-4">
         <div class="flex flex-wrap items-center justify-between gap-3">
-          <div class="flex flex-wrap items-center gap-2">
-            <InputField
-              v-model="searchQuery"
-              type="text"
-              size="sm"
-              class="w-64"
-              :placeholder="$t('analytics.geoMap.review.searchPlaceholder')"
-            />
-            <Button
-              size="sm"
-              :variant="showCustomCoords ? 'default' : 'outline'"
-              @click="showCustomCoords = !showCustomCoords"
-            >
-              <SlidersHorizontalIcon class="mr-1.5 size-3.5" />
-              {{ $t('analytics.geoMap.review.customCoords') }}
-            </Button>
-          </div>
+          <InputField
+            v-model="searchQuery"
+            type="text"
+            size="sm"
+            class="w-full sm:w-64"
+            :placeholder="$t('analytics.geoMap.review.searchPlaceholder')"
+          />
 
           <div class="bg-muted inline-flex flex-wrap rounded-md p-0.5 text-xs">
             <button
-              v-for="f in (['all', 'auto_city', 'auto_online', 'online', 'payee_saved', 'tx_gps', 'unmapped'] as const)"
+              v-for="f in (['all', 'unmapped', 'auto_city', 'auto_online', 'online', 'payee_saved', 'tx_gps'] as const)"
               :key="f"
               type="button"
               class="rounded px-2.5 py-1 font-medium transition-colors"
@@ -423,19 +617,19 @@ const sourceBadgeClass = (src: GeoLocationSource) => {
           </div>
         </div>
 
-        <!-- PAYEE REVIEW LIST -->
+        <!-- PAYEES TABLE -->
         <template v-if="activeTab === 'payees'">
-          <p v-if="!filteredPayees.length" class="text-muted-foreground py-6 text-center text-xs">
+          <p v-if="!pagedPayees.length" class="text-muted-foreground py-6 text-center text-xs">
             {{ $t('analytics.geoMap.review.empty') }}
           </p>
 
           <div v-else class="divide-border divide-y text-xs">
             <div
-              v-for="row in filteredPayees"
+              v-for="row in pagedPayees"
               :key="row.payeeId"
-              class="flex flex-col gap-2 py-3 lg:flex-row lg:items-center lg:justify-between"
+              class="flex flex-wrap items-center justify-between gap-3 py-2.5"
             >
-              <div class="min-w-0 space-y-0.5">
+              <div class="min-w-0 flex-1 space-y-0.5">
                 <div class="flex flex-wrap items-center gap-2">
                   <span class="font-semibold">{{ row.payeeName }}</span>
                   <span
@@ -454,53 +648,20 @@ const sourceBadgeClass = (src: GeoLocationSource) => {
                 </div>
               </div>
 
-              <div class="flex flex-wrap items-center gap-2">
-                <Select
-                  :model-value="row.cityLabel && row.cityLabel !== 'Online' ? row.cityLabel : ''"
-                  @update:model-value="applyPresetToPayee(row, $event)"
-                >
-                  <SelectTrigger class="h-8 w-44 text-xs">
-                    <SelectValue :placeholder="$t('analytics.geoMap.review.pickCity')" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem v-for="preset in data.presets" :key="preset.name" :value="preset.name">
-                      {{ preset.name }}
-                    </SelectItem>
-                  </SelectContent>
-                </Select>
-
-                <template v-if="showCustomCoords">
-                  <InputField
-                    v-model="getDraft(row.payeeId, row.latitude, row.longitude).lat"
-                    type="text"
-                    size="sm"
-                    placeholder="Lat"
-                    class="w-24"
-                  />
-                  <InputField
-                    v-model="getDraft(row.payeeId, row.latitude, row.longitude).lng"
-                    type="text"
-                    size="sm"
-                    placeholder="Lng"
-                    class="w-24"
-                  />
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    :disabled="updatePayeeMutation.isPending.value"
-                    @click="savePayeeRow(row)"
-                  >
-                    <CheckIcon class="mr-1 size-3" />
-                    {{ $t('analytics.geoMap.review.save') }}
-                  </Button>
-                </template>
-
+              <div class="flex items-center gap-1.5">
                 <Button
-                  v-else-if="row.source === 'auto_city' && row.latitude !== null"
+                  v-if="row.source === 'auto_city' && row.latitude !== null"
                   size="sm"
                   variant="outline"
                   :disabled="updatePayeeMutation.isPending.value"
-                  @click="savePayeeRow(row)"
+                  @click="
+                    updatePayeeMutation.mutate({
+                      payeeId: row.payeeId,
+                      latitude: row.latitude,
+                      longitude: row.longitude,
+                      isOnline: false,
+                    })
+                  "
                 >
                   <CheckIcon class="mr-1 size-3" />
                   {{ $t('analytics.geoMap.review.confirm') }}
@@ -510,39 +671,41 @@ const sourceBadgeClass = (src: GeoLocationSource) => {
                   size="sm"
                   :variant="row.source === 'online' ? 'default' : 'outline'"
                   :disabled="updatePayeeMutation.isPending.value"
-                  @click="markOnlineRow(row)"
+                  @click="
+                    updatePayeeMutation.mutate({
+                      payeeId: row.payeeId,
+                      latitude: null,
+                      longitude: null,
+                      isOnline: true,
+                    })
+                  "
                 >
                   <GlobeIcon class="mr-1 size-3" />
                   {{ $t('analytics.geoMap.review.markOnline') }}
                 </Button>
 
-                <Button
-                  v-if="row.source === 'payee_saved' || row.source === 'online'"
-                  size="icon-sm"
-                  variant="ghost"
-                  :title="$t('analytics.geoMap.review.clear')"
-                  @click="clearPayeeRow(row)"
-                >
-                  <XIcon class="size-3.5" />
+                <Button size="sm" variant="outline" @click="openModal({ kind: 'payee', row })">
+                  <PencilIcon class="mr-1 size-3" />
+                  {{ $t('analytics.geoMap.review.edit') }}
                 </Button>
               </div>
             </div>
           </div>
         </template>
 
-        <!-- PER-TRANSACTION REVIEW LIST (for multi-branch stores like Burger King, Lidl, Spar) -->
+        <!-- TRANSACTIONS TABLE -->
         <template v-else>
-          <p v-if="!filteredTransactions.length" class="text-muted-foreground py-6 text-center text-xs">
+          <p v-if="!pagedTransactions.length" class="text-muted-foreground py-6 text-center text-xs">
             {{ $t('analytics.geoMap.review.empty') }}
           </p>
 
           <div v-else class="divide-border divide-y text-xs">
             <div
-              v-for="tx in filteredTransactions"
+              v-for="tx in pagedTransactions"
               :key="tx.txId"
-              class="flex flex-col gap-2 py-3 lg:flex-row lg:items-center lg:justify-between"
+              class="flex flex-wrap items-center justify-between gap-3 py-2.5"
             >
-              <div class="min-w-0 space-y-0.5">
+              <div class="min-w-0 flex-1 space-y-0.5">
                 <div class="flex flex-wrap items-center gap-2">
                   <span class="font-semibold">{{ tx.payeeName }}</span>
                   <span
@@ -560,62 +723,141 @@ const sourceBadgeClass = (src: GeoLocationSource) => {
                 </div>
               </div>
 
-              <div class="flex flex-wrap items-center gap-2">
-                <Select
-                  :model-value="tx.cityLabel && tx.cityLabel !== 'Online' ? tx.cityLabel : ''"
-                  @update:model-value="applyPresetToTx(tx, $event)"
-                >
-                  <SelectTrigger class="h-8 w-44 text-xs">
-                    <SelectValue :placeholder="$t('analytics.geoMap.review.pickCity')" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem v-for="preset in data.presets" :key="preset.name" :value="preset.name">
-                      {{ preset.name }}
-                    </SelectItem>
-                  </SelectContent>
-                </Select>
-
-                <template v-if="showCustomCoords">
-                  <InputField
-                    v-model="getDraft(tx.txId, tx.latitude, tx.longitude).lat"
-                    type="text"
-                    size="sm"
-                    placeholder="Lat"
-                    class="w-24"
-                  />
-                  <InputField
-                    v-model="getDraft(tx.txId, tx.latitude, tx.longitude).lng"
-                    type="text"
-                    size="sm"
-                    placeholder="Lng"
-                    class="w-24"
-                  />
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    :disabled="updateTxMutation.isPending.value"
-                    @click="saveTxRow(tx)"
-                  >
-                    <CheckIcon class="mr-1 size-3" />
-                    {{ $t('analytics.geoMap.review.save') }}
-                  </Button>
-                </template>
-
-                <Button
-                  v-if="tx.source === 'tx_gps'"
-                  size="icon-sm"
-                  variant="ghost"
-                  :title="$t('analytics.geoMap.review.clear')"
-                  @click="clearTxRow(tx)"
-                >
-                  <XIcon class="size-3.5" />
-                </Button>
-              </div>
+              <Button size="sm" variant="outline" @click="openModal({ kind: 'tx', row: tx })">
+                <PencilIcon class="mr-1 size-3" />
+                {{ $t('analytics.geoMap.review.edit') }}
+              </Button>
             </div>
           </div>
         </template>
+
+        <!-- Pagination Bar -->
+        <div v-if="activeTotalCount > PAGE_SIZE" class="flex items-center justify-between pt-2 text-xs">
+          <span class="text-muted-foreground">
+            {{
+              $t('analytics.geoMap.review.showingRange', {
+                from: (page - 1) * PAGE_SIZE + 1,
+                to: Math.min(page * PAGE_SIZE, activeTotalCount),
+                total: activeTotalCount,
+              })
+            }}
+          </span>
+          <div class="flex items-center gap-2">
+            <Button size="sm" variant="outline" :disabled="page <= 1" @click="page -= 1">
+              {{ $t('analytics.geoMap.review.prev') }}
+            </Button>
+            <span>{{ page }} / {{ totalPages }}</span>
+            <Button size="sm" variant="outline" :disabled="page >= totalPages" @click="page += 1">
+              {{ $t('analytics.geoMap.review.next') }}
+            </Button>
+          </div>
+        </div>
       </Card>
     </template>
+
+    <!-- Single Location Picker Modal (supports Preset Cities, OSM Search for ANY city, & Click-on-Map) -->
+    <Dialog :open="Boolean(editTarget)" @update:open="(val) => !val && closeModal()">
+      <DialogContent class="max-w-xl">
+        <DialogHeader>
+          <DialogTitle>{{ $t('analytics.geoMap.review.modal.title', { name: editTitleName }) }}</DialogTitle>
+        </DialogHeader>
+
+        <div class="space-y-3 text-xs">
+          <!-- Search ANY city / address via Nominatim -->
+          <div class="flex items-end gap-2">
+            <InputField
+              v-model="geoSearchQuery"
+              type="text"
+              size="sm"
+              class="flex-1"
+              :label="$t('analytics.geoMap.review.modal.searchCity')"
+              :placeholder="$t('analytics.geoMap.review.modal.searchPlaceholder')"
+              @keyup.enter="searchOpenStreetMap"
+            />
+            <Button size="sm" variant="outline" :disabled="geoSearching" @click="searchOpenStreetMap">
+              <SearchIcon class="mr-1 size-3.5" />
+              {{ geoSearching ? $t('analytics.geoMap.review.modal.searching') : $t('analytics.geoMap.review.modal.searchBtn') }}
+            </Button>
+          </div>
+
+          <div v-if="geoResults.length" class="border-border bg-muted/40 max-h-32 divide-y overflow-y-auto rounded-md border">
+            <button
+              v-for="(item, idx) in geoResults"
+              :key="idx"
+              type="button"
+              class="hover:bg-muted block w-full cursor-pointer px-3 py-1.5 text-left"
+              @click="pickGeoResult(item)"
+            >
+              {{ item.display_name }}
+            </button>
+          </div>
+          <p v-else-if="geoSearchEmpty" class="text-muted-foreground">
+            {{ $t('analytics.geoMap.review.modal.noResults') }}
+          </p>
+
+          <!-- Quick Preset Select (MoneyMatter UI) -->
+          <div class="grid grid-cols-1 gap-2 sm:grid-cols-3 sm:items-end">
+            <div>
+              <div class="text-muted-foreground mb-1 font-medium">
+                {{ $t('analytics.geoMap.review.modal.presetLabel') }}
+              </div>
+              <Select :model-value="modalPreset" @update:model-value="onModalPresetChange">
+                <SelectTrigger class="h-8 w-full text-xs">
+                  <SelectValue :placeholder="$t('analytics.geoMap.review.pickCity')" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem v-for="preset in data?.presets ?? []" :key="preset.name" :value="preset.name">
+                    {{ preset.name }}
+                  </SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <InputField v-model="modalLat" type="text" size="sm" label="Lat" />
+            <InputField v-model="modalLng" type="text" size="sm" label="Lng" />
+          </div>
+
+          <!-- Interactive Mini-Map -->
+          <div class="space-y-1">
+            <div ref="modalMapRef" class="geo-dark-map border-border h-64 w-full rounded-md border" />
+            <div class="text-muted-foreground text-[11px]">
+              {{ $t('analytics.geoMap.review.modal.clickMapHint') }}
+            </div>
+          </div>
+
+          <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <div class="flex items-center gap-2">
+              <Button
+                v-if="editTarget?.kind === 'payee'"
+                size="sm"
+                variant="outline"
+                @click="markOnlineFromModal"
+              >
+                <GlobeIcon class="mr-1 size-3.5" />
+                {{ $t('analytics.geoMap.review.markOnline') }}
+              </Button>
+              <Button size="sm" variant="ghost" @click="clearFromModal">
+                <XIcon class="mr-1 size-3.5" />
+                {{ $t('analytics.geoMap.review.clear') }}
+              </Button>
+            </div>
+
+            <div class="flex items-center gap-2">
+              <Button size="sm" variant="outline" @click="closeModal">
+                {{ $t('analytics.geoMap.review.modal.cancel') }}
+              </Button>
+              <Button
+                size="sm"
+                :disabled="!modalLat || !modalLng || updatePayeeMutation.isPending.value || updateTxMutation.isPending.value"
+                @click="saveModal"
+              >
+                <CheckIcon class="mr-1 size-3.5" />
+                {{ $t('analytics.geoMap.review.save') }}
+              </Button>
+            </div>
+          </div>
+        </div>
+      </DialogContent>
+    </Dialog>
   </div>
 </template>
 

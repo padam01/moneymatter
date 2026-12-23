@@ -26,6 +26,17 @@ export interface GeoCityCluster {
   topPayees: Array<{ name: string; amount: number; count: number }>;
 }
 
+export interface GeoPinPoint {
+  txId: string;
+  date: string;
+  payeeName: string;
+  note: string;
+  amount: number;
+  latitude: number;
+  longitude: number;
+  source: 'gps' | 'payee' | 'auto';
+}
+
 export interface GeoPayeeReviewRow {
   payeeId: string;
   payeeName: string;
@@ -60,6 +71,7 @@ export interface GeoMapResponse {
   onlineTxCount: number;
   onlineAmount: number;
   clusters: GeoCityCluster[];
+  pins: GeoPinPoint[];
   payees: GeoPayeeReviewRow[];
   transactions: GeoTxReviewRow[];
   presets: GeoPresetCity[];
