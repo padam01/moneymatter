@@ -512,6 +512,67 @@ const sourceBadgeClass = (src: GeoLocationSource) => {
 };
 
 const editTitleName = computed(() => editTarget.value?.row.payeeName ?? '');
+
+interface KnownPayeeLocation {
+  key: string;
+  latitude: number;
+  longitude: number;
+  cityLabel: string;
+  count: number;
+  isGps: boolean;
+}
+
+const payeeKnownLocations = computed<KnownPayeeLocation[]>(() => {
+  if (!editTarget.value || !data.value) return [];
+  const targetPayee = editTarget.value.row.payeeName;
+  const currentTxId = editTarget.value.kind === 'tx' ? editTarget.value.row.txId : null;
+  const map = new Map<string, KnownPayeeLocation>();
+
+  for (const tx of data.value.transactions) {
+    if (tx.payeeName !== targetPayee) continue;
+    if (tx.txId === currentTxId) continue;
+    if (tx.latitude === null || tx.longitude === null) continue;
+    if (tx.source === 'online' || tx.source === 'auto_online') continue;
+
+    const key = `${tx.latitude.toFixed(4)}:${tx.longitude.toFixed(4)}`;
+    const existing = map.get(key);
+    const isGps = tx.source === 'tx_gps';
+    if (existing) {
+      existing.count += 1;
+      if (isGps) existing.isGps = true;
+    } else {
+      map.set(key, {
+        key,
+        latitude: tx.latitude,
+        longitude: tx.longitude,
+        cityLabel:
+          tx.cityLabel && tx.cityLabel !== 'Online'
+            ? tx.cityLabel
+            : `${tx.latitude.toFixed(4)}, ${tx.longitude.toFixed(4)}`,
+        count: 1,
+        isGps,
+      });
+    }
+  }
+
+  return Array.from(map.values()).sort((a, b) => {
+    if (a.isGps !== b.isGps) return a.isGps ? -1 : 1;
+    return b.count - a.count;
+  });
+});
+
+const isKnownLocationSelected = (loc: KnownPayeeLocation) => {
+  const lat = Number(modalLat.value);
+  const lng = Number(modalLng.value);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return false;
+  return lat.toFixed(4) === loc.latitude.toFixed(4) && lng.toFixed(4) === loc.longitude.toFixed(4);
+};
+
+const pickKnownLocation = (loc: KnownPayeeLocation) => {
+  modalPreset.value = '';
+  syncModalPin(loc.latitude, loc.longitude, false);
+  modalMap?.setView([loc.latitude, loc.longitude], 15, { animate: true });
+};
 </script>
 
 <template>
@@ -908,6 +969,33 @@ const editTitleName = computed(() => editTarget.value?.row.payeeName ?? '');
         </DialogHeader>
 
         <div class="space-y-3 text-xs">
+          <div v-if="payeeKnownLocations.length" class="space-y-1.5">
+            <div class="text-muted-foreground font-medium">
+              {{ $t('analytics.geoMap.review.modal.savedLocationsLabel', { name: editTitleName }) }}
+            </div>
+            <div class="flex flex-wrap gap-1.5">
+              <button
+                v-for="loc in payeeKnownLocations"
+                :key="loc.key"
+                type="button"
+                class="border-border inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1 text-left text-[11px] transition-colors"
+                :class="
+                  isKnownLocationSelected(loc)
+                    ? 'border-primary bg-primary/15 text-primary font-medium'
+                    : 'bg-muted/40 hover:bg-muted text-foreground'
+                "
+                @click="pickKnownLocation(loc)"
+              >
+                <MapPinIcon class="size-3 shrink-0" :class="loc.isGps ? 'text-emerald-400' : 'text-blue-400'" />
+                <span>{{ loc.cityLabel }}</span>
+                <span class="text-muted-foreground">({{ loc.count }} tx)</span>
+                <span class="text-muted-foreground text-[10px]">
+                  {{ loc.latitude.toFixed(4) }}, {{ loc.longitude.toFixed(4) }}
+                </span>
+              </button>
+            </div>
+          </div>
+
           <div class="flex items-end gap-2">
             <InputField
               v-model="geoSearchQuery"

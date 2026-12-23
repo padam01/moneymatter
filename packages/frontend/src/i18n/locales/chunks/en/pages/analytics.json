@@ -71,6 +71,7 @@
           "noResults": "No places found.",
           "clickMapHint": "Or click anywhere on the map to place the pin",
           "presetLabel": "Quick city preset",
+          "savedLocationsLabel": "Already used locations for {name}",
           "cancel": "Cancel"
         },
         "filters": {
