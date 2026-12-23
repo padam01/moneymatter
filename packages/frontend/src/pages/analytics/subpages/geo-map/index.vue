@@ -56,9 +56,9 @@ const initOrUpdateMap = async () => {
       zoom: 7,
       zoomControl: true,
     });
-    L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
-      attribution: '&copy; OpenStreetMap &copy; CARTO',
-      maxZoom: 18,
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: '&copy; OpenStreetMap contributors',
+      maxZoom: 19,
     }).addTo(mapInstance);
     markerLayer = L.layerGroup().addTo(mapInstance);
   }
@@ -249,7 +249,7 @@ const sourceBadgeClass = (src: GeoLocationSource) => {
       <!-- TAB 1: Map & Cities -->
       <div v-if="activeTab === 'map'" class="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_22rem]">
         <Card class="overflow-hidden p-2">
-          <div ref="mapContainerRef" class="h-[500px] w-full rounded-md" />
+          <div ref="mapContainerRef" class="geo-dark-map h-[500px] w-full rounded-md" />
         </Card>
 
         <div class="space-y-4">
@@ -405,3 +405,9 @@ const sourceBadgeClass = (src: GeoLocationSource) => {
     </template>
   </div>
 </template>
+
+<style scoped>
+.geo-dark-map :deep(.leaflet-tile-pane) {
+  filter: invert(100%) hue-rotate(180deg) brightness(92%) contrast(88%);
+}
+</style>
