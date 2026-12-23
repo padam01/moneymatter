@@ -312,7 +312,10 @@ export const getLifeGraphReport = async ({
         acc.items.set(itemLabel, (acc.items.get(itemLabel) ?? 0) + val);
       }
     } else {
-      const label = tx.note?.trim() || catName || payeeName;
+      const rawNote = (tx.note ?? '')
+        .replace(/^\d{4}\.\d{2}\.\d{2}\s+\d{6,}\s*/g, '')
+        .trim();
+      const label = rawNote || catName || payeeName;
       const proj = matchProject(`${tx.note ?? ''} ${payeeName} ${catName} ${txTagNames}`);
       const acc = ensureProject(proj);
       acc.amount += txAmount;
