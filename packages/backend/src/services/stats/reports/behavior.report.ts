@@ -3,6 +3,7 @@ import {
   type BehaviorPeriod,
   type BehaviorResponse,
   type BehaviorTriggerPayee,
+  type BehaviorTxItem,
   type PaydayCurvePoint,
   type TimeSlotBucket,
   TRANSACTION_TYPES,
@@ -67,7 +68,10 @@ const parseZonedParts = (date: Date, timezone: string) => {
   }
   const dayOfWeek = WEEKDAY_MAP[weekday] ?? 0;
   const isMidnight = hour === 0 && minute === 0 && second === 0;
-  return { dayOfWeek, hour, isMidnight };
+  const timeStr = isMidnight
+    ? ''
+    : `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
+  return { dayOfWeek, hour, isMidnight, timeStr };
 };
 
 export const getBehaviorReport = async ({
@@ -96,7 +100,7 @@ export const getBehaviorReport = async ({
           [Op.in]: [TRANSACTION_TYPES.income, TRANSACTION_TYPES.expense],
         },
       },
-      attributes: ['id', 'time', 'refAmount', 'transactionType', 'payeeId'],
+      attributes: ['id', 'time', 'refAmount', 'transactionType', 'payeeId', 'note'],
       include: [{ model: Payees, attributes: ['id', 'name'], required: false }],
     }),
     Tags.findAll({ where: { userId }, attributes: ['id', 'name'], raw: true }),
@@ -172,6 +176,7 @@ export const getBehaviorReport = async ({
   let first5Total = 0;
   let weekendWant = 0;
   let timestampedTxCount = 0;
+  const transactions: BehaviorTxItem[] = [];
 
   for (const tx of expenseRows) {
     const amount = Math.abs(tx.refAmount.toNumber());
@@ -182,21 +187,24 @@ export const getBehaviorReport = async ({
     if (kind === 'want') totalWant += amount;
 
     const dt = new Date(tx.time);
-    const { dayOfWeek, hour, isMidnight } = parseZonedParts(dt, timezone);
+    const dateStr = toZonedDateString({ date: dt, timezone });
+    const { dayOfWeek, hour, isMidnight, timeStr } = parseZonedParts(dt, timezone);
     if (kind === 'want' && (dayOfWeek === 5 || dayOfWeek === 6)) {
       weekendWant += amount;
     }
 
     // Payday offset
-    const dayMs = Date.parse(`${toZonedDateString({ date: dt, timezone })}T00:00:00Z`);
+    const dayMs = Date.parse(`${dateStr}T00:00:00Z`);
     let latestPaydayMs: number | null = null;
     for (const pMs of paydayDatesMs) {
       if (pMs <= dayMs) latestPaydayMs = pMs;
       else break;
     }
+    let dayOffset: number | null = null;
     if (latestPaydayMs !== null) {
       const offset = Math.floor((dayMs - latestPaydayMs) / 86_400_000);
       if (offset >= 0 && offset <= 30) {
+        dayOffset = offset;
         const b = paydayBuckets[offset]!;
         b.txCount += 1;
         if (kind === 'need') b.need += amount;
@@ -221,9 +229,22 @@ export const getBehaviorReport = async ({
       if (kind === 'want') cell.want += amount;
     }
 
+    const payeeName = tx.payee?.name ?? 'Unknown store';
+    transactions.push({
+      id: tx.id,
+      date: dateStr,
+      time: timeStr,
+      payee: payeeName,
+      note: tx.note?.trim() ?? '',
+      amount: round2(amount),
+      kind,
+      dayOfWeek,
+      slot: txSlot,
+      dayOffset,
+    });
+
     // Trigger payees (Want spending)
     if (kind === 'want') {
-      const payeeName = tx.payee?.name ?? 'Unknown store';
       let trig = triggerMap.get(payeeName);
       if (!trig) {
         trig = { want: 0, total: 0, count: 0, slotCounts: new Map() };
@@ -296,12 +317,15 @@ export const getBehaviorReport = async ({
       };
     });
 
+  transactions.sort((a, b) => b.amount - a.amount);
+
   return {
     currencyCode: baseCurrency?.currencyCode ?? 'EUR',
     period,
     paydayCurve,
     heatmap,
     topTriggers,
+    transactions: transactions.slice(0, 400),
     summary: {
       paydayCount: paydayDatesMs.length,
       first5DaysWantSharePct: totalWant > 0 ? round2((first5Want / totalWant) * 100) : 0,

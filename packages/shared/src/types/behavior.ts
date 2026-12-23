@@ -44,6 +44,19 @@ export interface BehaviorSummary {
   } | null;
 }
 
+export interface BehaviorTxItem {
+  id: string;
+  date: string;
+  time: string;
+  payee: string;
+  note: string;
+  amount: number;
+  kind: 'need' | 'want' | 'other';
+  dayOfWeek: number;
+  slot: TimeSlotBucket | null;
+  dayOffset: number | null;
+}
+
 export interface BehaviorResponse {
   currencyCode: string;
   period: BehaviorPeriod;
@@ -51,4 +64,5 @@ export interface BehaviorResponse {
   heatmap: BehaviorHeatmapCell[];
   topTriggers: BehaviorTriggerPayee[];
   summary: BehaviorSummary;
+  transactions: BehaviorTxItem[];
 }

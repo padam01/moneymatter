@@ -69,7 +69,13 @@
       },
       "triggersTitle": "Top Impulse Triggers (Want)",
       "triggersEmpty": "No Want-tagged transactions found in this period.",
-      "coolingCta": "Open Cooling-Off Escrow"
+      "coolingCta": "Open Cooling-Off Escrow",
+      "drilldown": {
+        "title": "Matching transactions",
+        "defaultHint": "Top Want transactions (click any Payday bar, Heatmap cell, or Trigger store to filter)",
+        "clear": "Clear filter",
+        "empty": "No transactions match this selection."
+      }
     },
     "coolingOff": {
       "subtitle": "24–72h impulse brake with work-hours cost and live Monte Carlo impact check",
