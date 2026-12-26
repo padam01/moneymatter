@@ -20,6 +20,7 @@ import { giftDeliveryCron } from './crons/gift-delivery';
 import { goalsReachedCheckCron } from './crons/goals-reached-check';
 import { httpRatesSyncCron } from './crons/http-rates-sync';
 import { ibkrPortfolioSyncCron } from './crons/ibkr-portfolio-sync';
+import { managedBankSyncLifecycleCron } from './crons/managed-bank-sync-lifecycle';
 import { priceHistoryBackfillCron } from './crons/price-history-backfill';
 import { purgeDeletedPortfoliosCron } from './crons/purge-deleted-portfolios';
 import { securitiesDailySyncCron } from './crons/securities-daily-sync';
@@ -62,6 +63,7 @@ const prodOnlyCrons = [
   automaticBackupsCron,
   bankAccountsSyncCron,
   ibkrPortfolioSyncCron,
+  managedBankSyncLifecycleCron,
   trackerSmartScanCron,
   trackerRulesSyncCron,
   aiUsageMonthEndCron,

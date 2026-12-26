@@ -357,6 +357,13 @@ const TABLE_DEFS = [
     scope: { strategy: 'userColumn', column: 'userId' },
     restoreMode: 'insert',
   },
+  {
+    fileName: 'tracked-securities',
+    model: models.TrackedSecurities,
+    tier: 3,
+    scope: { strategy: 'userColumn', column: 'userId' },
+    restoreMode: 'insert',
+  },
 
   // tier 4
   {
@@ -807,6 +814,11 @@ export const BACKUP_EXCLUDED: readonly BackupExcludedDef[] = [
     model: models.PendingEmailReceipts,
     reason:
       'Inbound email receipt queue items tied to this instance inbox and attachment storage; processed or dismissed on this server.',
+  },
+  {
+    model: models.ReviewItems,
+    reason:
+      'Prompts about recent rows, not data the user entered. A restore starts with an empty queue, and later syncs fill it with new rows.',
   },
 ];
 

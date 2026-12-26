@@ -1,79 +1,91 @@
-import enLayout from '@/i18n/locales/chunks/en/layout.json';
-import { ROUTES_NAMES } from '@/routes/constants';
-import { flushPromises, mount } from '@vue/test-utils';
-import { describe, expect, it, vi } from 'vitest';
-import { defineComponent } from 'vue';
+import { SIDEBAR_NAV_PAGES } from '@/components/sidebar/nav-items';
+import { mount } from '@vue/test-utils';
+import { nextTick, ref } from 'vue';
 import { createI18n } from 'vue-i18n';
 import { createMemoryHistory, createRouter } from 'vue-router';
 
 import NavigationLinks from './navigation-links.vue';
 
-vi.mock('./nav-items', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('./nav-items')>()),
-  useAccountsNavChildren: () => [],
-}));
+const query = vi.hoisted(() => ({ current: {} as Record<string, unknown> }));
+vi.mock('@/composable/data-queries/user-settings', () => ({ useUserSettings: () => query.current }));
 
-const Blank = defineComponent({ template: '<div />' });
+const OPEN_SECTION_KEY = 'sidebar:nav-open-section';
 
-const mountNav = async ({ path }: { path: string }) => {
+const mountNav = async ({ path, bottomNav = false }: { path: string; bottomNav?: boolean }) => {
+  const data = ref<unknown>();
+  const isPending = ref(true);
+  const failureCount = ref(0);
+  const errorUpdateCount = ref(0);
+  const isPaused = ref(false);
+  query.current = { data, isPending, failureCount, errorUpdateCount, isPaused };
   const router = createRouter({
     history: createMemoryHistory(),
-    routes: [
-      { path: '/', name: ROUTES_NAMES.home, component: Blank },
-      { path: '/accounts', name: ROUTES_NAMES.accounts, component: Blank, meta: { navSection: 'accounts' } },
-      {
-        path: '/transactions',
-        name: ROUTES_NAMES.transactions,
-        component: Blank,
-        meta: { navSection: 'transactions' },
-      },
-      { path: '/analytics', name: ROUTES_NAMES.analytics, component: Blank },
-      { path: '/chat', name: ROUTES_NAMES.chat, component: Blank, meta: { navSection: 'chat' } },
-    ],
+    routes: Object.entries(SIDEBAR_NAV_PAGES).map(([id, { routeName }]) => ({
+      path: `/${id}`,
+      name: routeName,
+      component: { template: '<div />' },
+      meta: { navItem: id as keyof typeof SIDEBAR_NAV_PAGES },
+    })),
   });
   await router.push(path);
-  await router.isReady();
-
   const wrapper = mount(NavigationLinks, {
-    props: { bottomNav: true },
+    props: { bottomNav },
     global: {
-      plugins: [router, createI18n({ legacy: false, locale: 'en', messages: { en: enLayout }, missingWarn: false })],
+      plugins: [
+        router,
+        createI18n({ legacy: false, locale: 'en', messages: { en: {} }, missingWarn: false, fallbackWarn: false }),
+      ],
     },
   });
-  await flushPromises();
-  return { wrapper, router };
+  const load = async (settings: unknown) => {
+    data.value = settings;
+    isPending.value = false;
+    await nextTick();
+    await nextTick();
+  };
+  const active = () => wrapper.findAll('.nav-item-active').map((item) => item.text());
+  return { wrapper, load, active, failureCount, errorUpdateCount, isPaused };
 };
 
-describe('NavigationLinks (bottom nav)', () => {
-  it('renders five links, with the AI chat one last and named', async () => {
-    const { wrapper } = await mountNav({ path: '/' });
-    const links = wrapper.findAll('a');
+describe('NavigationLinks', () => {
+  it("opens and highlights by the user's layout, never by the default one shown before it loads", async () => {
+    const { wrapper, load, active } = await mountNav({ path: '/investments' });
+    expect(wrapper.findAll('a')).toHaveLength(0);
+    expect(localStorage.getItem(OPEN_SECTION_KEY)).toBeNull();
 
-    expect(links).toHaveLength(5);
-    expect(links.map((link) => link.attributes('aria-label'))).toEqual([
-      'Dashboard',
-      'Accounts',
-      'Transactions',
-      'Analytics',
-      'AI chat',
-    ]);
+    await load({ sidebarNavLayout: [{ id: 'investments' }] });
+    expect(active()).toEqual(['navigation.investments']);
+    expect(localStorage.getItem(OPEN_SECTION_KEY)).toBeNull();
+
+    await load({ sidebarNavLayout: [{ id: 'planned', children: ['investments'] }] });
+    expect(active()).toEqual(['navigation.investments']);
+    expect(localStorage.getItem(OPEN_SECTION_KEY)).toBe('planned');
+
+    await load({
+      sidebarNavLayout: [{ id: 'planned', children: ['investments'] }],
+      sidebarNav: { investments: false },
+    });
+    expect(active()).toEqual(['navigation.planned.planned']);
   });
 
-  it('points the AI chat link at the chat page', async () => {
-    const { wrapper } = await mountNav({ path: '/' });
+  // `errorUpdateCount` is what survives into a retry: that attempt starts over with no failures.
+  it.each(['failureCount', 'errorUpdateCount', 'isPaused'] as const)(
+    'shows the default menu without the settings (%s), and stores no open section',
+    async (signal) => {
+      localStorage.removeItem(OPEN_SECTION_KEY);
+      const { wrapper, failureCount, errorUpdateCount, isPaused } = await mountNav({ path: '/investments' });
+      if (signal === 'isPaused') isPaused.value = true;
+      else ({ failureCount, errorUpdateCount })[signal].value = 1;
+      await nextTick();
+      expect(wrapper.findAll('a').length).toBeGreaterThan(0);
+      expect(localStorage.getItem(OPEN_SECTION_KEY)).toBeNull();
+    },
+  );
 
-    expect(wrapper.find('a[aria-label="AI chat"]').attributes('href')).toBe('/chat');
-  });
-
-  it('highlights the AI chat link only while on the chat page', async () => {
-    const { wrapper, router } = await mountNav({ path: '/chat' });
-    const chatLink = () => wrapper.find('a[aria-label="AI chat"]');
-
-    expect(chatLink().find('span').classes()).toContain('bg-primary/10');
-
-    await router.push('/analytics');
-    await flushPromises();
-
-    expect(chatLink().find('span').classes()).not.toContain('bg-primary/10');
+  it('keeps the same four links in the bottom bar whatever the user hides', async () => {
+    const { wrapper, load } = await mountNav({ path: '/investments', bottomNav: true });
+    expect(wrapper.findAll('a')).toHaveLength(4);
+    await load({ sidebarNav: { dashboard: false, accountsList: false } });
+    expect(wrapper.findAll('a')).toHaveLength(4);
   });
 });

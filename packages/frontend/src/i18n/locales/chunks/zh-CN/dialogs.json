@@ -83,6 +83,7 @@
       "detailsTitle": "交易详情",
       "title": "管理交易",
       "description": "创建或编辑交易",
+      "oppositeLegLoadError": "Couldn't load the other side of this transfer. Try again.",
       "linkSection": {
         "linkButton": "关联至另一方",
         "title": "寻找此转账的另一方",
@@ -202,6 +203,14 @@
         "portfolioCashAlreadyReflectedHint": "记录这笔转账以用于保留缴款历史，但不向投资组合增加现金。如果投资组合创建时已设定正确的当前余额，请使用此选项记录之前的交易。",
         "selectPortfolioPlaceholder": "选择投资组合",
         "noPortfoliosExist": "无投资组合",
+        "sides": {
+          "split": "Set for each side",
+          "merge": "Same for both sides",
+          "attachmentsDiffer": "Each side has different files. Make the files match to combine them.",
+          "bankPaymentType": "The bank sets this side's payment type, so the sides can't be combined.",
+          "splitFieldAriaLabel": "{field}: set for each side",
+          "excludeFromStatsAriaLabel": "Exclude from stats: {account}"
+        },
         "validation": {
           "required": "此字段为必填",
           "minValue": "金额必须大于或等于 0",
@@ -214,6 +223,7 @@
         },
         "attachments": {
           "label": "Attachments",
+          "sideTitle": "Attachments for {account}",
           "loading": "Loading attachments…",
           "listLoadFailed": "Couldn't load attachments. Close and reopen this dialog to try again.",
           "hint": "Up to {max} files, {size} each. JPEG, PNG, WebP or PDF.",
@@ -526,7 +536,6 @@
         "removeLabel": "Remove loan payment",
         "removedText": "Removed. Saving makes this a plain expense again.",
         "undo": "Undo",
-        "loadLegError": "Couldn't open this loan payment. Try again.",
         "loanUnavailable": "This payment's loan isn't available to you, so it can't be edited here.",
         "unlinkedEditFailed": "The loan link was removed, but your other changes weren't saved.",
         "loanPlaceholder": "Select a loan",
@@ -571,7 +580,13 @@
         "success": "已添加持仓。",
         "error": "无法添加持仓。"
       },
-      "cryptoProviderNotConfigured": "无法搜索加密货币。请在您的环境内设置 COINGECKO_API_KEY。"
+      "cryptoProviderNotConfigured": "无法搜索加密货币。请在您的环境内设置 COINGECKO_API_KEY。",
+      "custom": {
+        "heading": "Your custom investments",
+        "add": "Add custom investment",
+        "hint": "Not listed anywhere?",
+        "loadError": "Couldn't load your custom investments"
+      }
     },
     "deleteInvestmentTransaction": {
       "title": "删除交易",
@@ -926,6 +941,53 @@
         "manualOnly": "此处只列出您手动管理的账户。",
         "whySynced": "银行同步账户中的交易记录会直接从您的银行导入。在这里记录新的贷款还款会与您银行将要同步的交易记录重复。",
         "howToLink": "因此，请在完成银行同步后，打开对应的交易记录并选择“链接交易”以关联至这笔贷款。这样可以确保只有一条交易记录是唯一真实来源，并正确更新贷款余额。"
+      }
+    },
+    "customInvestment": {
+      "form": {
+        "createTitle": "Add custom investment",
+        "editTitle": "Edit custom investment",
+        "description": "For investments no market data provider lists. You enter the prices yourself.",
+        "symbolLabel": "Ticker",
+        "symbolPlaceholder": "e.g. MYFUND",
+        "nameLabel": "Name",
+        "namePlaceholder": "e.g. Private growth fund",
+        "typeLabel": "Type",
+        "typePlaceholder": "Select a type",
+        "currencyLabel": "Currency",
+        "currencyPlaceholder": "Select a currency",
+        "currencyFixedHint": "The currency can't be changed after creation.",
+        "exchangeLabel": "Exchange or platform (optional)",
+        "exchangePlaceholder": "e.g. Company stock plan",
+        "priceOptionalHint": "You can add a price later. Until then, holdings are valued at what you paid for them.",
+        "createButton": "Add investment"
+      },
+      "price": {
+        "addTitle": "Update price",
+        "editTitle": "Edit price",
+        "label": "Price per unit ({currency})",
+        "labelNoCurrency": "Price per unit",
+        "placeholder": "Enter the price of one unit",
+        "dateLabel": "Price date",
+        "replaceNote": "This date already has a price of {price}. Saving replaces it.",
+        "replaceUnknownNote": "If this date already has a price, it will be replaced.",
+        "aiNote": "Don't want to type prices? {link}",
+        "aiNoteLink": "Connect Claude or ChatGPT"
+      },
+      "errors": {
+        "price": "Enter a price from 0 to 9,999,999,999",
+        "date": "Pick a date from January 1, 1970 to today"
+      },
+      "notifications": {
+        "created": "Custom investment added",
+        "updated": "Custom investment updated",
+        "deleted": "Custom investment deleted",
+        "saveFailed": "Couldn't save the custom investment",
+        "deleteFailed": "Couldn't delete the custom investment",
+        "pricesSaved": "Prices saved",
+        "pricesSaveFailed": "Couldn't save the prices",
+        "priceDeleted": "Price deleted",
+        "priceDeleteFailed": "Couldn't delete the price"
       }
     }
   }

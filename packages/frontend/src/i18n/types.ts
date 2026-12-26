@@ -50,6 +50,7 @@ const I18N_CHUNKS = [
   'pages/household',
   'pages/payees',
   'pages/chat',
+  'pages/review',
   // Settings subpages
   'settings/index',
   'settings/categories',

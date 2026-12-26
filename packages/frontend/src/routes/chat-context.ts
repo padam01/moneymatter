@@ -93,6 +93,7 @@ export const ROUTE_CHAT_CONTEXT: Readonly<Record<string, RouteChatContext>> = {
   [ROUTES_NAMES.transactions]: page('transactions'),
   [ROUTES_NAMES.transactionGroups]: page('transactionGroups'),
   [ROUTES_NAMES.transactionsTrash]: page('transactionsTrash'),
+  [ROUTES_NAMES.review]: page('review'),
   [ROUTES_NAMES.optimizations]: page('optimizations'),
   [ROUTES_NAMES.optimizationsTransfers]: page('transferMatching'),
   [ROUTES_NAMES.optimizationsAiCategorization]: page('aiCategorization'),

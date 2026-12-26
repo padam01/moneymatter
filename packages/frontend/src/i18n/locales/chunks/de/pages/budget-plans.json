@@ -238,11 +238,31 @@
       "dayOf": "Tag {day} von {totalDays}"
     },
     "tiles": {
+      "budgetStatus": "Budgetstatus",
+      "received": "Erhalten",
+      "paid": "Bezahlt",
+      "incoming": "Eingehend",
+      "outgoing": "Ausgehend",
       "assigned": "Zugewiesen",
       "spent": "Ausgegeben",
       "available": "Verfügbar",
       "overspent": "Überzogen",
-      "overspentLines": "{count} Zeile | {count} Zeilen"
+      "overspentLines": "{count} Zeile | {count} Zeilen",
+      "spentTransactions": "In \"Ausgegeben\" enthaltene Transaktionen",
+      "overspentTransactions": "Transaktionen auf überzogenen Positionen",
+      "overspentTransactionsHint": "Überzogen umfasst auch Zuweisungen und Vorträge aus früheren Zeiträumen.",
+      "periodTransactionsEmpty": "Keine passenden Transaktionen in diesem Zeitraum.",
+      "budgetActivity": "Budgetaktivität"
+    },
+    "cashForecast": {
+      "title": "Prognostizierter Endsaldo",
+      "currentPeriodOnly": "Nur aktueller Zeitraum",
+      "netCashFlow": "Netto-Cashflow",
+      "openingBalance": "Anfangssaldo",
+      "income": "Prognostizierte Einnahmen",
+      "spending": "Prognostizierte Ausgaben",
+      "otherMovements": "Sonstige Saldoänderungen",
+      "hint": "Einnahmen umfassen bereits erhaltenes Geld und noch fällige wiederkehrende Zahlungen. Ausgaben umfassen bereits ausgegebenes Geld, unbezahlte wiederkehrende Ausgaben sowie verbleibende Zuweisungen nach Abzug der damit abgedeckten Rechnungen."
     },
     "grid": {
       "assigned": "Zugewiesen",
@@ -357,6 +377,7 @@
     },
     "pool": {
       "readyToAssign": "Noch zu verteilen",
+      "readyToAssignForecast": "Zum Zuweisen verfügbar (Prognose)",
       "assign": "Zuweisen",
       "calc": {
         "title": "Budget-Berechnung",
@@ -368,6 +389,8 @@
         "changedThisPeriod": "Was sich in diesem Zeitraum geändert hat",
         "startingBalance": "Anfangssaldo",
         "income": "Einnahmen",
+        "actualIncome": "Tatsächliche Einnahmen",
+        "expectedRecurringIncome": "Erwartete wiederkehrende Einnahmen",
         "outsideSpending": "Ausgaben außerhalb deiner Zeilen",
         "fromLines": "Aus Zeilen (Übertrag zurückerstattet / Mehrausgaben gedeckt)",
         "assigned": "In diesem Zeitraum zugewiesen",
@@ -385,6 +408,8 @@
       "enableConfirmDescription": "Der Pool beginnt ab dem aktuellen Zeitraum. Frühere Zeiträume zeigen kein \"Noch zu verteilen\" an.",
       "zeroSumLabel": "\"Noch zu verteilen\" bei 0 halten",
       "zeroSumHint": "Der Header fordert dich auf, den Rest zuzuweisen, bis \"Noch zu verteilen\" 0 ist.",
+      "includeExpectedRecurringIncomeLabel": "Erwartete wiederkehrende Einnahmen einbeziehen",
+      "includeExpectedRecurringIncomeHint": "Lege unter {recurringPayments} eine Zahlung an, stelle den Transaktionstyp auf Einnahme, wähle ein nächstes Zahlungsdatum und verknüpfe ein Konto, das in diesem Budget enthalten ist. Verknüpfte Eingänge ersetzen Schätzwerte durch die tatsächlich erhaltenen Beträge.",
       "assignAmount": "{amount} zuweisen",
       "zeroSumNag": "Rest zuweisen, um auf 0 zu kommen",
       "allAssigned": "Alles Geld zugewiesen",
@@ -490,6 +515,7 @@
       "inflows": "Zuflüsse",
       "transactionCount": "{count} Transaktion | {count} Transaktionen",
       "nothingScheduled": "Nichts geplant",
+      "cashForecast": "Liquiditätsprognose",
       "trend": {
         "title": "Zugewiesen vs. ausgegeben",
         "assigned": "Zugewiesen",

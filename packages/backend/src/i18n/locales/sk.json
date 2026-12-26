@@ -56,9 +56,11 @@
   "categories": {
     "notFound": "Kategória so zadaným ID neexistuje.",
     "systemCannotBeMoved": "Systémové kategórie nemožno presúvať.",
+    "systemCannotBeArchived": "Systémové kategórie nie je možné archivovať.",
     "parentNotFound": "Kategória s týmto nadradeným ID neexistuje.",
     "systemParentForbidden": "Systémové kategórie nemožno použiť ako nadradené.",
     "defaultCannotBeDeleted": "Táto kategória obsahuje nekategorizované transakcie a nemožno ju odstrániť.",
+    "defaultCannotBeArchived": "Predvolenú kategóriu nie je možné archivovať a nemôže byť ani pod archivovanou kategóriou. Vyberte inú predvolenú kategóriu.",
     "ownParent": "Kategória nemôže byť sama sebe nadradená.",
     "underOwnSubcategory": "Kategóriu nemožno presunúť pod jej vlastnú podkategóriu.",
     "nestingTooDeep": "Kategórie nemožno vnárať hlbšie než na {{max}} úrovní."
@@ -82,6 +84,9 @@
     "unmatchNotAllowed": "Spárovanie možno zrušiť len pri transakcii zlúčenej s transakciou z banky.",
     "unmatchSyncRunning": "Tento účet sa synchronizuje s bankou. Skúste to znova po dokončení synchronizácie.",
     "oppositeLegOnBankAccount": "Druhá strana tohto prevodu je na účte prepojenom s bankou, preto tu táto zmena nie je povolená.",
+    "oppositeLegNotAllowed": "Podrobnosti druhej strany je možné nastaviť len pri prevode medzi dvoma účtami.",
+    "oppositeLegExclusionNotAllowed": "Vylúčiť druhú stranu prevodu zo štatistík môže len vlastník druhého účtu.",
+    "categoryRequired": "Táto transakcia musí mať kategóriu.",
     "bothRefundFieldsNotAllowed": "Nemožno použiť súčasne „refundedByTxIds\" aj „refundsTargets\". Vyberte jedno z nich, prosím.",
     "oppositeTransactionNotFound": "Opačnú transakciu na aktualizáciu sa nepodarilo nájsť",
     "transactionIdNotExist": "Transakcia so zadaným id neexistuje!",
@@ -103,7 +108,7 @@
     "linkValuationNotAllowed": "Ocenenie sa nedá prepojiť ako prevod.",
     "valuationReadonlyFields": "Sumu, typ, účet, dátum a plánovaný stav ocenenia nie je možné zmeniť. Namiesto toho nastavte hodnotu k jeho dátumu znova.",
     "invalidTagIds": "Jedno alebo viac ID značiek je neplatných, alebo nepatrí tomuto používateľovi",
-    "cannotEditPortfolioLinkedTransaction": "Transakciu prepojenú s portfóliom nemožno upraviť. Najprv ju odpojte.",
+    "cannotEditPortfolioLinkedTransaction": "Sumu, dátum, typ a účet transakcie prepojenej s investíciou nie je možné zmeniť. Najprv zrušte prepojenie.",
     "refFieldsRequiredForTransferToPortfolio": "Pri prevodoch do portfólia musia byť nastavené referenčná mena a referenčná suma.",
     "vehicleAccountReadonly": "Tento účet sleduje vozidlo. Jeho hodnotu možno zmeniť len na stránke vozidla.",
     "assetAccountReadonly": "Majetok neprijíma príjmy, výdavky ani prevody. Jeho hodnota sa mení len cez Nastaviť hodnotu.",
@@ -368,6 +373,13 @@
       "emailCta": "Otvoriť zoznam sledovaných",
       "emailFooter": "Tento e-mail dostávate, pretože ste zapli e-mail pre tieto upozornenia zo zoznamu sledovaných.",
       "digestSubject": "Spustené upozornenia zo zoznamu sledovaných: {{count}}"
+    },
+    "customSecurity": {
+      "symbolTaken": "Vlastnú investíciu s tickerom {{symbol}} už máte.",
+      "tooMany": "Maximálny počet vlastných investícií je {{max}}.",
+      "inUse": "Táto investícia sa používa v portfóliách: {{portfolios}}. Najprv ju z nich odstráňte, a to aj z portfólií v koši.",
+      "priceNotFound": "Pre tento dátum nie je k dispozícii žiadna cena.",
+      "importCurrencyMismatch": "Táto vlastná investícia je v mene {{securityCurrency}}, ale importované obchody sú v mene {{holdingCurrency}}."
     }
   },
   "landingFaq": {
@@ -495,7 +507,18 @@
       "invalidCredentialsFormat": "Neplatný formát prístupových údajov Synci: vyžaduje sa API token.",
       "rateLimited": "Dosiahli ste limit požiadaviek Synci. Skúste to znova o minútu, prosím.",
       "accountNoExternalId": "Tento účet Synci nemá externé ID a nedá sa synchronizovať.",
-      "accountNotFound": "Účet Synci sa nenašiel. Skontrolujte, či v Synci stále existuje a či k nemu má váš API token prístup."
+      "accountNotFound": "Účet Synci sa nenašiel. Skontrolujte, či v Synci stále existuje a či k nemu má váš API token prístup.",
+      "managedUnavailable": "Synchronizácia s bankou momentálne nie je dostupná. Skúste to znova neskôr.",
+      "managedEmailConflict": "Synchronizáciu s bankou sa pre váš účet nepodarilo nastaviť. Kontaktujte podporu.",
+      "managedPlanEnded": "Váš plán nezahŕňa synchronizáciu s bankou. Ak ju chcete používať, prejdite na Premium.",
+      "managedTrialRemoved": {
+        "title": "Skúšobné obdobie synchronizácie s bankou sa skončilo",
+        "message": "Bankové prepojenie sme odstránili. Vaše účty a transakcie tu zostali a transakcie môžete naďalej pridávať manuálne. Ak chcete banku znova prepojiť, prejdite na Premium."
+      },
+      "managedReconnect": "Túto synchronizáciu s bankou je potrebné znova nastaviť. Otvorte ju a znova prepojte svoje banky.",
+      "managedCleanupFailed": "Vaše bankové prepojenia sa nepodarilo odstrániť, preto sa nič nezmazalo. Skúste to znova o niekoľko minút.",
+      "managedConnectionName": "Synchronizácia s bankou",
+      "managedAccountNotShared": "Tento účet už nie je zdieľaný s MoneyMatter. Ak ho chcete znova zdieľať, otvorte bankové prepojenie a vyberte „Pridať alebo spravovať banky“, prípadne zrušte prepojenie účtu."
     },
     "walutomat": {
       "invalidCredentialsFormat": "Neplatný formát prístupových údajov pre Walutomat. API kľúč aj súkromný kľúč sú povinné.",
@@ -895,7 +918,7 @@
     "payeeNotFoundOrNotBelongToUser": "Protistrana sa nenašla, alebo nepatrí používateľovi.",
     "tagsNotFoundOrNotBelongToUser": "Jedna alebo viac značiek sa nenašli, alebo nepatria používateľovi.",
     "occurrencesRangeTooWide": "Rozsah dátumov je príliš široký. Vyberte kratší rozsah.",
-    "periodNotFound": "Subscription period not found.",
+    "periodNotFound": "Obdobie predplatného sa nenašlo.",
     "validation": {
       "autoRecord": {
         "requiresAccount": "Automatické zaznamenávanie vyžaduje účet, na ktorý sa zaúčtovaná transakcia zapíše.",
@@ -911,10 +934,10 @@
         "countOutOfRange": "Počet intervalov musí byť pre túto jednotku v rozsahu {{min}} až {{max}}."
       },
       "movePeriod": {
-        "notOpen": "Only an open payment can be moved. Revert it first.",
-        "outOfRange": "Pick a day from today on, after the previous payment and before the next one."
+        "notOpen": "Presunúť možno len otvorenú platbu. Najprv ju vráťte do pôvodného stavu.",
+        "outOfRange": "Vyberte dnešný alebo neskorší deň, ktorý je po predchádzajúcej platbe a pred nasledujúcou."
       },
-      "anchorDayMismatch": "The payment day must match the payment date, or be a later day when that date is the last day of its month.",
+      "anchorDayMismatch": "Deň platby sa musí zhodovať s dátumom platby alebo môže byť neskorší, ak je tento dátum posledným dňom mesiaca.",
       "semiMonthly": {
         "daysRequired": "Pri platbe dvakrát mesačne treba zadať oba dni platby.",
         "daysConflict": "Dni platby možno nastaviť len pri platbe dvakrát mesačne.",
@@ -1072,6 +1095,11 @@
     "cancelAppStoreFirst": "Vaše predplatné sa obnovuje cez App Store. Vypnite automatické obnovovanie v nastaveniach Apple ID a potom uplatnite darček. Začne platiť po skončení vášho zaplateného obdobia.",
     "checkoutBlocked": "Máte darčekové predplatné do {{date}}. Predplatiť si môžete po jeho skončení."
   },
+  "billing": {
+    "premiumUnavailable": "Premium momentálne nie je možné kúpiť.",
+    "higherPlanActive": "Máte plán {{plan}}, ktorý sa stále obnovuje. Najprv zrušte plán {{plan}} a potom to skúste znova.",
+    "bankTrialUnavailable": "Skúšobné obdobie synchronizácie s bankou nie je pre váš účet dostupné."
+  },
   "sharing": {
     "permissions": {
       "read": "Len na zobrazenie",
@@ -1084,6 +1112,9 @@
   },
   "onboardingSetup": {
     "alreadyCompleted": "Nastavenie už bolo dokončené."
+  },
+  "calendar": {
+    "accountNotSupported": "Prognóza zostatku nepodporuje archivované účty ani účty úverov, vozidiel a majetku"
   },
   "emails": {
     "footer": {

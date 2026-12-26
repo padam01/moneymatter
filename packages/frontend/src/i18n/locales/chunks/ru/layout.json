@@ -12,6 +12,7 @@
     "analytics": "Аналитика",
     "optimizations": "Оптимизации",
     "automations": "Автоматизации",
+    "calendar": "Calendar",
     "accountDetails": "Сведения о счёте",
     "helpAndDocs": "Помощь и документация",
     "community": "Сообщество",
@@ -34,13 +35,19 @@
     "expand": "Развернуть панель",
     "hideAmounts": "Скрыть балансы",
     "resize": "Изменить размер панели",
+    "manage": {
+      "title": "Customize sidebar",
+      "description": "Drag pages to reorder them or to move them in and out of groups.",
+      "menu": "Menu",
+      "accountSections": "Account list",
+      "emptyGroup": "Drop pages here",
+      "reset": "Reset to default",
+      "saved": "Sidebar saved",
+      "loadFailed": "Couldn't load the sidebar editor. Try again.",
+      "expandGroup": "Expand {group}",
+      "collapseGroup": "Collapse {group}"
+    },
     "settings": {
-      "title": "Настройки",
-      "sections": {
-        "label": "Разделы боковой панели",
-        "description": "Выберите разделы, которые будут отображаться на боковой панели.",
-        "alwaysVisibleTooltip": "Этот раздел отображается всегда."
-      },
       "hideZeroBalances": {
         "label": "Скрывать нулевые балансы",
         "description": "Скрывать счета и группы с нулевым балансом"
@@ -54,6 +61,7 @@
       "title": "Счета",
       "bankAccounts": "Банковские счета",
       "newAccount": "Новый счёт",
+      "addAccounts": "Add accounts",
       "newAccountsGroup": "Новая группа счетов",
       "portfolios": "Портфели",
       "newPortfolio": "Новый портфель",

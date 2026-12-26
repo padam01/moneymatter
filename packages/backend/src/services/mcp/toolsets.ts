@@ -27,6 +27,7 @@ import { createBudgetPlanGroupTool } from './tools/create-budget-plan-group';
 import { createBudgetPlanLineTool } from './tools/create-budget-plan-line';
 import { createCategoryTool } from './tools/create-category';
 import { createCustomCurrencyTool } from './tools/create-custom-currency';
+import { createCustomSecurityTool } from './tools/create-custom-security';
 import { createGoalTool } from './tools/create-goal';
 import { createHoldingTool } from './tools/create-holding';
 import { createInvestmentTransactionTool } from './tools/create-investment-transaction';
@@ -173,6 +174,7 @@ import { listBrandsTool } from './tools/list-brands';
 import { listBudgetPlanPeriodsTool } from './tools/list-budget-plan-periods';
 import { listBudgetPlansTool } from './tools/list-budget-plans';
 import { listCustomCurrenciesTool } from './tools/list-custom-currencies';
+import { listCustomSecuritiesTool } from './tools/list-custom-securities';
 import { listImportBatchesTool } from './tools/list-import-batches';
 import { listPortfolioTransfersTool } from './tools/list-portfolio-transfers';
 import { listProductsTool } from './tools/list-products';
@@ -218,6 +220,7 @@ import { setBudgetPlanAccountsTool } from './tools/set-budget-plan-accounts';
 import { setBudgetPlanAssignmentTool } from './tools/set-budget-plan-assignment';
 import { setBudgetPlanLineGoalTool } from './tools/set-budget-plan-line-goal';
 import { setCurrencyRateSourceTool } from './tools/set-currency-rate-source';
+import { setCustomSecurityPricesTool } from './tools/set-custom-security-prices';
 import { setExchangeRatesTool } from './tools/set-exchange-rates';
 import { setPortfolioTransferAdjustmentTool } from './tools/set-portfolio-transfer-adjustment';
 import { skipRecurringPaymentPeriodTool } from './tools/skip-recurring-payment-period';
@@ -299,6 +302,7 @@ export const ALL_TOOLS: readonly ToolDef[] = [
   createBudgetPlanTool,
   createCategoryTool,
   createCustomCurrencyTool,
+  createCustomSecurityTool,
   createGoalTool,
   createHoldingTool,
   createInvestmentTransactionTool,
@@ -445,6 +449,7 @@ export const ALL_TOOLS: readonly ToolDef[] = [
   listBudgetPlanPeriodsTool,
   listBudgetPlansTool,
   listCustomCurrenciesTool,
+  listCustomSecuritiesTool,
   listImportBatchesTool,
   listPortfolioTransfersTool,
   listProductsTool,
@@ -490,6 +495,7 @@ export const ALL_TOOLS: readonly ToolDef[] = [
   setBudgetPlanAssignmentTool,
   setBudgetPlanLineGoalTool,
   setCurrencyRateSourceTool,
+  setCustomSecurityPricesTool,
   setExchangeRatesTool,
   setPortfolioTransferAdjustmentTool,
   skipRecurringPaymentPeriodTool,

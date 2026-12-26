@@ -52,9 +52,13 @@ const GUARD_EXEMPT_ROUTES = new Set<string>([
   // Push test send: no monetary data.
   'POST /api/v1/push/test',
 
+  // Dismissing a review prompt deletes the prompt only.
+  'POST /api/v1/review/dismiss',
+
   // Billing and admin plan grants: Stripe sessions and plan flags, no monetary data.
   'PATCH /api/v1/admin/users/:id/plan',
   'POST /api/v1/billing/checkout',
+  'POST /api/v1/billing/bank-trial/checkout',
   'POST /api/v1/billing/lifetime/checkout',
   'POST /api/v1/billing/portal',
   'POST /api/v1/billing/apple/transactions',
@@ -133,6 +137,8 @@ const GUARD_EXEMPT_ROUTES = new Set<string>([
   'POST /api/v1/investments/portfolios/:id/watchlist/items/:itemId/alerts',
   'PATCH /api/v1/investments/portfolios/:id/watchlist/items/:itemId/alerts/:alertId',
   'DELETE /api/v1/investments/portfolios/:id/watchlist/items/:itemId/alerts/:alertId',
+  'POST /api/v1/investments/tracked-securities',
+  'DELETE /api/v1/investments/tracked-securities/:securityId',
 
   // Attachments are files on a transaction; they touch no amounts.
   'DELETE /api/v1/attachments/:id',

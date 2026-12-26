@@ -83,6 +83,7 @@
       "detailsTitle": "Transaktionsdetails",
       "title": "Transaktion verwalten",
       "description": "Transaktion erstellen oder bearbeiten",
+      "oppositeLegLoadError": "Couldn't load the other side of this transfer. Try again.",
       "linkSection": {
         "linkButton": "Gegenbuchung verknüpfen",
         "title": "Finde die Gegenbuchung dieser Umbuchung",
@@ -202,6 +203,14 @@
         "portfolioCashAlreadyReflectedHint": "Erfasst die Umbuchung für die Einzahlungshistorie, ohne dem Portfolio Bargeld hinzuzufügen. Verwende dies für ältere Transaktionen, wenn das Portfolio bereits mit seinem aktuellen Kontostand eingerichtet wurde.",
         "selectPortfolioPlaceholder": "Portfolio auswählen",
         "noPortfoliosExist": "Keine Portfolios vorhanden",
+        "sides": {
+          "split": "Set for each side",
+          "merge": "Same for both sides",
+          "attachmentsDiffer": "Each side has different files. Make the files match to combine them.",
+          "bankPaymentType": "The bank sets this side's payment type, so the sides can't be combined.",
+          "splitFieldAriaLabel": "{field}: set for each side",
+          "excludeFromStatsAriaLabel": "Exclude from stats: {account}"
+        },
         "validation": {
           "required": "Dieses Feld ist erforderlich",
           "minValue": "Der Betrag muss 0 oder größer sein",
@@ -214,6 +223,7 @@
         },
         "attachments": {
           "label": "Anhänge",
+          "sideTitle": "Attachments for {account}",
           "loading": "Anhänge werden geladen…",
           "listLoadFailed": "Anhänge konnten nicht geladen werden. Schließe diesen Dialog und öffne ihn erneut, um es noch einmal zu versuchen.",
           "hint": "Bis zu {max} Dateien, jeweils {size}. JPEG, PNG, WebP oder PDF.",
@@ -526,7 +536,6 @@
         "removeLabel": "Kreditrückzahlung entfernen",
         "removedText": "Entfernt. Beim Speichern wird daraus wieder eine normale Ausgabe.",
         "undo": "Rückgängig",
-        "loadLegError": "Diese Kreditrückzahlung konnte nicht geöffnet werden. Versuche es erneut.",
         "loanUnavailable": "Der Kredit zu dieser Zahlung steht dir nicht zur Verfügung und kann hier nicht bearbeitet werden.",
         "unlinkedEditFailed": "Die Kreditverknüpfung wurde entfernt, aber deine übrigen Änderungen wurden nicht gespeichert.",
         "loanPlaceholder": "Kredit auswählen",
@@ -571,7 +580,13 @@
         "success": "Position hinzugefügt.",
         "error": "Position konnte nicht hinzugefügt werden."
       },
-      "cryptoProviderNotConfigured": "Krypto-Suche ist nicht verfügbar. Richte COINGECKO_API_KEY in deiner Umgebung ein, um sie zu aktivieren."
+      "cryptoProviderNotConfigured": "Krypto-Suche ist nicht verfügbar. Richte COINGECKO_API_KEY in deiner Umgebung ein, um sie zu aktivieren.",
+      "custom": {
+        "heading": "Deine eigenen Investments",
+        "add": "Eigenes Investment hinzufügen",
+        "hint": "Nirgendwo gelistet?",
+        "loadError": "Deine eigenen Investments konnten nicht geladen werden"
+      }
     },
     "deleteInvestmentTransaction": {
       "title": "Transaktion löschen",
@@ -605,7 +620,7 @@
       "defaultTagsHint": "Wird einer Transaktion hinzugefügt, wenn du diese Kategorie auswählst.",
       "applyTagsOnAiLabel": "Auch anwenden, wenn KI eine Transaktion kategorisiert",
       "applyTagsOnAiHint": "Tags bleiben auf der Transaktion erhalten, wenn du die Kategorie später änderst.",
-      "applyTagsToExisting": "Apply to existing transactions",
+      "applyTagsToExisting": "Auf bestehende Transaktionen anwenden",
       "settingsDivider": "Einstellungen",
       "saveButton": "Speichern",
       "createButton": "Erstellen",
@@ -613,7 +628,7 @@
         "updated": "Kategorie aktualisiert",
         "created": "Kategorie erstellt",
         "saveFailed": "Kategorie konnte nicht gespeichert werden",
-        "tagsAppliedToExisting": "Tags applied to {count} transaction | Tags applied to {count} transactions",
+        "tagsAppliedToExisting": "Tags auf {count} Transaktion angewendet | Tags auf {count} Transaktionen angewendet",
         "unexpectedError": "Unerwarteter Fehler"
       }
     },
@@ -926,6 +941,53 @@
         "manualOnly": "Diese Auswahl zeigt nur deine manuell verwalteten Konten.",
         "whySynced": "Transaktionen von synchronisierten Konten werden direkt von deiner Bank importiert. Das Erfassen einer Kreditrückzahlung an dieser Stelle würde ein Duplikat der von deiner Bank gesendeten Transaktion erzeugen.",
         "howToLink": "Sobald die Banktransaktion erscheint, öffne stattdessen diesen Kredit, wähle \"Mehr → Frühere Zahlungen verknüpfen\" und wähle sie aus. So bleibt alles an einer Stelle konsistent und der Kreditsaldo wird korrekt aktualisiert."
+      }
+    },
+    "customInvestment": {
+      "form": {
+        "createTitle": "Eigenes Investment hinzufügen",
+        "editTitle": "Eigenes Investment bearbeiten",
+        "description": "Für Investments, die kein Kursanbieter führt. Du trägst die Kurse selbst ein.",
+        "symbolLabel": "Ticker",
+        "symbolPlaceholder": "z.B. MEINFONDS",
+        "nameLabel": "Name",
+        "namePlaceholder": "z.B. Privater Wachstumsfonds",
+        "typeLabel": "Typ",
+        "typePlaceholder": "Typ auswählen",
+        "currencyLabel": "Währung",
+        "currencyPlaceholder": "Währung auswählen",
+        "currencyFixedHint": "Die Währung kann nach dem Anlegen nicht mehr geändert werden.",
+        "exchangeLabel": "Börse oder Plattform (optional)",
+        "exchangePlaceholder": "z.B. Mitarbeiteraktienplan",
+        "priceOptionalHint": "Du kannst einen Kurs später hinzufügen. Bis dahin werden Bestände mit dem Kaufpreis bewertet.",
+        "createButton": "Investment hinzufügen"
+      },
+      "price": {
+        "addTitle": "Kurs aktualisieren",
+        "editTitle": "Kurs bearbeiten",
+        "label": "Kurs pro Einheit ({currency})",
+        "labelNoCurrency": "Kurs pro Einheit",
+        "placeholder": "Kurs einer Einheit eingeben",
+        "dateLabel": "Kursdatum",
+        "replaceNote": "Für dieses Datum existiert bereits ein Kurs von {price}. Beim Speichern wird er ersetzt.",
+        "replaceUnknownNote": "Falls für dieses Datum bereits ein Kurs existiert, wird er ersetzt.",
+        "aiNote": "Don't want to type prices? {link}",
+        "aiNoteLink": "Connect Claude or ChatGPT"
+      },
+      "errors": {
+        "price": "Gib einen Kurs von 0 bis 9.999.999.999 ein",
+        "date": "Wähle ein Datum vom 1. Januar 1970 bis heute"
+      },
+      "notifications": {
+        "created": "Eigenes Investment hinzugefügt",
+        "updated": "Eigenes Investment aktualisiert",
+        "deleted": "Eigenes Investment gelöscht",
+        "saveFailed": "Eigenes Investment konnte nicht gespeichert werden",
+        "deleteFailed": "Eigenes Investment konnte nicht gelöscht werden",
+        "pricesSaved": "Kurse gespeichert",
+        "pricesSaveFailed": "Kurse konnten nicht gespeichert werden",
+        "priceDeleted": "Kurs gelöscht",
+        "priceDeleteFailed": "Kurs konnte nicht gelöscht werden"
       }
     }
   }
