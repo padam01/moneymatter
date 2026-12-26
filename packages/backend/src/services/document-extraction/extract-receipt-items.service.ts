@@ -202,6 +202,7 @@ function resolveMatchedAlias({
  */
 export async function extractReceiptItems({
   userId,
+  catalogUserId,
   bytes,
   payeeId = null,
   transactionTotal = null,
@@ -209,12 +210,14 @@ export async function extractReceiptItems({
   allowOperatorKey = false,
 }: {
   userId: number;
+  catalogUserId?: number;
   bytes: Buffer;
   payeeId?: RecordId | null;
   transactionTotal?: number | null;
   transactionCurrency?: string | null;
   allowOperatorKey?: boolean;
 }): Promise<ExtractReceiptItemsResult> {
+  const effectiveCatalogUserId = catalogUserId ?? userId;
   const mimeType = detectMimeType({ bytes });
   if (!mimeType) {
     throw new ValidationError({ message: t({ key: 'invoiceMatching.unsupportedFileType' }) });
@@ -226,9 +229,9 @@ export async function extractReceiptItems({
   }
 
   const [catalog, userSettings, categoryMatcher] = await Promise.all([
-    loadKnownCatalog({ userId }),
+    loadKnownCatalog({ userId: effectiveCatalogUserId }),
     getUserSettings({ userId }),
-    loadPayeeAndCategoryMatcher({ userId }),
+    loadPayeeAndCategoryMatcher({ userId: effectiveCatalogUserId }),
   ]);
   const productNameLanguage = userSettings.receiptItems?.productNameLanguage ?? 'auto';
   const systemPrompt = buildReceiptItemsSystemPrompt({ productNameLanguage });
@@ -416,8 +419,29 @@ export async function extractReceiptItems({
 
   // Auto-scale foreign-currency invoices (e.g. EUR/USD/PLN receipt against HUF/USD transaction)
   // only when the detected receipt currency differs from the transaction currency.
-  const receiptCurrency = answer.currency?.trim().toUpperCase() || null;
-  const txCurrency = transactionCurrency?.trim().toUpperCase() || null;
+  const CURRENCY_ALIASES: Record<string, string> = {
+    FT: 'HUF',
+    '€': 'EUR',
+    EURO: 'EUR',
+    $: 'USD',
+    'US$': 'USD',
+    '£': 'GBP',
+    '₴': 'UAH',
+    ГРН: 'UAH',
+    ZŁ: 'PLN',
+    ZL: 'PLN',
+    KČ: 'CZK',
+    KC: 'CZK',
+  };
+  const normalizeCurrencyCode = (code: string | null | undefined): string | null => {
+    const trimmed = code?.trim();
+    if (!trimmed) return null;
+    const upper = trimmed.toUpperCase();
+    return CURRENCY_ALIASES[upper] ?? upper;
+  };
+
+  const receiptCurrency = normalizeCurrencyCode(answer.currency);
+  const txCurrency = normalizeCurrencyCode(transactionCurrency);
   const currencyDiffers = Boolean(receiptCurrency && txCurrency && receiptCurrency !== txCurrency);
 
   if (absTxTotal !== null && absTxTotal > 0 && itemsTotal > 0 && items.length > 0 && currencyDiffers) {
@@ -425,7 +449,7 @@ export async function extractReceiptItems({
     let decimals = 2;
     if (txCurrency) {
       try {
-        decimals = await getCurrencyDecimals({ userId, code: txCurrency });
+        decimals = await getCurrencyDecimals({ userId: effectiveCatalogUserId, code: txCurrency });
       } catch {
         decimals = 2;
       }
@@ -434,33 +458,61 @@ export async function extractReceiptItems({
     const scaleMoney = (val: number | null): number | null =>
       val !== null ? Number((val * ratio).toFixed(decimals)) : null;
 
-    let scaledSum = 0;
+    const scaledTotals = items.map((item) => Number((item.totalPrice * ratio).toFixed(decimals)));
+    let diff = Number((absTxTotal - scaledTotals.reduce((sum, val) => sum + val, 0)).toFixed(decimals));
+
+    if (diff > 0) {
+      const lastIdx = scaledTotals.length - 1;
+      scaledTotals[lastIdx] = Number((scaledTotals[lastIdx]! + diff).toFixed(decimals));
+    } else if (diff < 0) {
+      let excess = Number((-diff).toFixed(decimals));
+      const indicesBySize = scaledTotals
+        .map((_, idx) => idx)
+        .toSorted((a, b) => scaledTotals[b]! - scaledTotals[a]!);
+
+      for (const idx of indicesBySize) {
+        if (excess <= 0) break;
+        const reducible = Number(Math.max(0, scaledTotals[idx]! - minUnit).toFixed(decimals));
+        if (reducible <= 0) continue;
+        const cut = Number(Math.min(excess, reducible).toFixed(decimals));
+        scaledTotals[idx] = Number((scaledTotals[idx]! - cut).toFixed(decimals));
+        excess = Number((excess - cut).toFixed(decimals));
+      }
+
+      if (excess > 0) {
+        for (const idx of indicesBySize) {
+          if (excess <= 0) break;
+          const cut = Number(Math.min(excess, scaledTotals[idx]!).toFixed(decimals));
+          scaledTotals[idx] = Number((scaledTotals[idx]! - cut).toFixed(decimals));
+          excess = Number((excess - cut).toFixed(decimals));
+        }
+      }
+    }
+
     for (let i = 0; i < items.length; i++) {
       const item = items[i]!;
-      const isLast = i === items.length - 1;
-      const scaledTotal = isLast
-        ? Number(Math.max(minUnit, absTxTotal - scaledSum).toFixed(decimals))
-        : Number((item.totalPrice * ratio).toFixed(decimals));
-      scaledSum += scaledTotal;
+      const scaledTotal = scaledTotals[i]!;
       item.totalPrice = scaledTotal;
       item.unitPrice = item.quantity > 0 ? Number((scaledTotal / item.quantity).toFixed(4)) : scaledTotal;
-      if (isLast) {
+
+      if (item.originalTotalPrice !== null) {
+        const scaledOrig = scaleMoney(item.originalTotalPrice);
+        item.originalTotalPrice = scaledOrig !== null && scaledOrig > scaledTotal ? scaledOrig : null;
+        item.discountAmount =
+          item.originalTotalPrice !== null
+            ? Number(Math.max(0, item.originalTotalPrice - scaledTotal).toFixed(decimals))
+            : null;
+      } else if (item.discountAmount !== null) {
         const scaledDiscount = scaleMoney(item.discountAmount);
         if (scaledDiscount !== null && scaledDiscount > 0) {
           item.discountAmount = scaledDiscount;
           item.originalTotalPrice = Number((scaledTotal + scaledDiscount).toFixed(decimals));
-        } else if (item.originalTotalPrice !== null) {
-          const scaledOrig = scaleMoney(item.originalTotalPrice);
-          item.originalTotalPrice = scaledOrig !== null && scaledOrig > scaledTotal ? scaledOrig : null;
-          item.discountAmount =
-            item.originalTotalPrice !== null
-              ? Number(Math.max(0, item.originalTotalPrice - scaledTotal).toFixed(decimals))
-              : null;
+        } else {
+          item.discountAmount = null;
+          item.originalTotalPrice = null;
         }
-      } else {
-        item.originalTotalPrice = scaleMoney(item.originalTotalPrice);
-        item.discountAmount = scaleMoney(item.discountAmount);
       }
+
       item.originalUnitPrice =
         item.originalTotalPrice !== null
           ? item.quantity > 0

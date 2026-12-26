@@ -10,12 +10,17 @@ import { logger } from '@js/utils/logger';
 import Accounts from '@models/accounts.model';
 import Payees from '@models/payees.model';
 import PendingEmailReceipts from '@models/pending-email-receipts.model';
+import ReceiptItems from '@models/receipt-items.model';
 import TransactionAttachments from '@models/transaction-attachments.model';
-import Transactions from '@models/transactions.model';
+import { findTransactions } from '@models/transactions-query';
 import { uploadAttachment } from '@services/attachments/attachments.service';
 import { deleteObject, getObjectStream } from '@services/attachments/storage';
-import { runAfterCommit, withTransaction } from '@services/common/with-transaction';
-import { autoExtractReceiptItemsForAttachment } from '@services/receipt-items/receipt-items.service';
+import { withTransaction } from '@services/common/with-transaction';
+import {
+  extractItemsFromAttachment,
+  saveTransactionReceiptItems,
+} from '@services/receipt-items/receipt-items.service';
+import { getAccessibleAccountIdsForUser } from '@services/sharing/auth/get-accessible-account-ids.service';
 import type { Readable } from 'node:stream';
 import { Op, Transaction, type WhereOptions, col, fn } from 'sequelize';
 
@@ -230,24 +235,33 @@ const loadFlatExpensesAndLookups = async ({
   payeeNames: Map<string, string>;
   accountNames: Map<string, string>;
 }> => {
+  const accessibleAccountIds = await getAccessibleAccountIdsForUser({ userId });
+  if (accessibleAccountIds.length === 0) {
+    return { txs: [], payeeNames: new Map(), accountNames: new Map() };
+  }
+
+  const baseWhere: WhereOptions = {
+    accountId: { [Op.in]: accessibleAccountIds },
+    transactionType: TRANSACTION_TYPES.expense,
+  };
   const where: WhereOptions =
     minDate && maxDate
       ? {
-          userId,
-          transactionType: TRANSACTION_TYPES.expense,
+          ...baseWhere,
           time: { [Op.gte]: minDate, [Op.lte]: maxDate },
         }
-      : {
-          userId,
-          transactionType: TRANSACTION_TYPES.expense,
-        };
+      : baseWhere;
 
   const [txs, payees, accounts] = await Promise.all([
-    Transactions.findAll({
+    findTransactions({
+      planned: 'exclude',
+      access: 'unscoped-internal',
+      balanceAdjustments: 'exclude',
+      transfers: 'exclude',
+      completeness: { cap: { limit: 15000, onTruncated: 'log', context: { userId } } },
       where,
       attributes: ['id', 'time', 'amount', 'currencyCode', 'note', 'payeeId', 'accountId'],
       order: [['time', 'DESC']],
-      limit: 15000,
       raw: true,
     }) as unknown as Promise<FlatExpenseTx[]>,
     Payees.findAll({
@@ -256,7 +270,7 @@ const loadFlatExpensesAndLookups = async ({
       raw: true,
     }) as unknown as Promise<Array<{ id: string; name: string }>>,
     Accounts.findAll({
-      where: { userId },
+      where: { id: { [Op.in]: accessibleAccountIds } },
       attributes: ['id', 'name'],
       raw: true,
     }) as unknown as Promise<Array<{ id: string; name: string }>>,
@@ -559,18 +573,64 @@ export const getPendingEmailReceiptFile = async ({
   return { receipt, stream };
 };
 
-export const attachPendingEmailReceipt = withTransaction(
-  async ({
-    userId,
-    id,
-    transactionId,
-    triggerExtract = false,
-  }: {
-    userId: number;
-    id: string;
-    transactionId: string;
-    triggerExtract?: boolean;
-  }): Promise<AttachEmailReceiptResult> => {
+const triggerForcedReceiptExtract = async ({
+  userId,
+  attachmentId,
+  transactionId,
+}: {
+  userId: number;
+  attachmentId: string;
+  transactionId: string;
+}): Promise<void> => {
+  try {
+    const existingCount = await ReceiptItems.count({ where: { transactionId } });
+    if (existingCount > 0) return;
+
+    const typedAttachmentId = attachmentId as Parameters<typeof extractItemsFromAttachment>[0]['attachmentId'];
+    const typedTransactionId = transactionId as Parameters<typeof saveTransactionReceiptItems>[0]['transactionId'];
+
+    const result = await extractItemsFromAttachment({ userId, attachmentId: typedAttachmentId });
+    if (!result.items.length) return;
+
+    await saveTransactionReceiptItems({
+      userId,
+      transactionId: typedTransactionId,
+      attachmentId: typedAttachmentId,
+      items: result.items.map((item) => ({
+        rawName: item.rawName,
+        productId: item.suggestedProductId,
+        newProductName: item.suggestedProductId ? null : item.suggestedProductName,
+        defaultUnit: item.normalizedUnit,
+        categoryId: item.suggestedCategoryId,
+        brand: item.brand,
+        quantity: item.quantity,
+        unit: item.unit,
+        packageSize: item.packageSize ?? null,
+        packageUnit: item.packageUnit ?? null,
+        normalizedQuantity: item.normalizedQuantity,
+        normalizedUnit: item.normalizedUnit,
+        unitPrice: item.unitPrice,
+        totalPrice: item.totalPrice,
+        originalUnitPrice: item.originalUnitPrice,
+        originalTotalPrice: item.originalTotalPrice,
+        discountAmount: item.discountAmount,
+        position: item.position,
+      })),
+    });
+  } catch (err) {
+    logger.warn('[Email Inbox] Forced receipt item extraction failed', {
+      userId,
+      attachmentId,
+      transactionId,
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+};
+
+const STALE_CLAIM_MS = 5 * 60_000;
+
+const claimPendingReceiptForAttach = withTransaction(
+  async ({ userId, id }: { userId: number; id: string }): Promise<{ oldKey: string; filename: string }> => {
     const receipt = await PendingEmailReceipts.findOne({
       where: { id, userId },
       lock: Transaction.LOCK.UPDATE,
@@ -578,63 +638,111 @@ export const attachPendingEmailReceipt = withTransaction(
     if (!receipt) {
       throw new NotFoundError({ message: 'Email receipt not found.' });
     }
-    if (receipt.status !== 'pending' || !receipt.storageKey) {
+    const isStaleClaim =
+      receipt.processedAt !== null && Date.now() - new Date(receipt.processedAt).getTime() > STALE_CLAIM_MS;
+    if (receipt.status !== 'pending' || !receipt.storageKey || (receipt.processedAt !== null && !isStaleClaim)) {
       throw new ValidationError({ message: 'This email receipt has already been processed.' });
     }
 
-    const oldKey = receipt.storageKey;
+    await receipt.update({ processedAt: new Date() });
+    return { oldKey: receipt.storageKey, filename: receipt.filename };
+  },
+);
+
+const finalizePendingReceiptAttach = withTransaction(
+  async ({
+    userId,
+    id,
+    transactionId,
+    attachmentId,
+  }: {
+    userId: number;
+    id: string;
+    transactionId: string;
+    attachmentId: string;
+  }): Promise<PendingEmailReceipts> => {
+    const receipt = await PendingEmailReceipts.findOne({
+      where: { id, userId },
+      lock: Transaction.LOCK.UPDATE,
+    });
+    if (!receipt || receipt.status !== 'pending') {
+      throw new ValidationError({ message: 'This email receipt has already been processed.' });
+    }
+
+    await receipt.update({
+      status: 'attached',
+      attachedTransactionId: transactionId,
+      attachedAttachmentId: attachmentId,
+      processedAt: new Date(),
+      storageKey: null,
+    });
+    return receipt;
+  },
+);
+
+export const attachPendingEmailReceipt = async ({
+  userId,
+  id,
+  transactionId,
+  triggerExtract = false,
+}: {
+  userId: number;
+  id: string;
+  transactionId: string;
+  triggerExtract?: boolean;
+}): Promise<AttachEmailReceiptResult> => {
+  // Phase 1: short FOR UPDATE lock to claim the row, then release before S3 I/O.
+  const { oldKey, filename } = await claimPendingReceiptForAttach({ userId, id });
+
+  let attachment: Awaited<ReturnType<typeof uploadAttachment>>;
+  try {
+    // Phase 2: copy blob outside the DB transaction.
     const stream = await getObjectStream({ key: oldKey });
     const bytes = await streamToBuffer(stream);
 
-    const attachment = await uploadAttachment({
+    attachment = await uploadAttachment({
       userId,
       transactionId,
-      filename: receipt.filename,
+      filename,
       bytes,
     });
-
-    const [updatedCount] = await PendingEmailReceipts.update(
-      {
-        status: 'attached',
-        attachedTransactionId: attachment.transactionId,
-        attachedAttachmentId: attachment.id,
-        processedAt: new Date(),
-        storageKey: null,
-      },
+  } catch (err) {
+    await PendingEmailReceipts.update(
+      { processedAt: null },
       { where: { id, userId, status: 'pending' } },
-    );
-    if (updatedCount === 0) {
-      throw new ValidationError({ message: 'This email receipt has already been processed.' });
-    }
+    ).catch(() => undefined);
+    throw err;
+  }
 
-    await receipt.reload();
+  // Phase 3: finalize DB state in a short transaction.
+  const receipt = await finalizePendingReceiptAttach({
+    userId,
+    id,
+    transactionId: attachment.transactionId,
+    attachmentId: attachment.id,
+  });
 
-    await runAfterCommit({
-      fn: async () => {
-        await deleteObject({ key: oldKey }).catch((err) => {
-          logger.warn('[Email Inbox] Failed to delete temporary inbox blob after attach', {
-            receiptId: id,
-            error: err instanceof Error ? err.message : String(err),
-          });
-        });
-
-        if (triggerExtract) {
-          void autoExtractReceiptItemsForAttachment({
-            userId,
-            attachmentId: attachment.id,
-            transactionId: attachment.transactionId,
-          });
-        }
-      },
+  await deleteObject({ key: oldKey }).catch((err) => {
+    logger.warn('[Email Inbox] Failed to delete temporary inbox blob after attach', {
+      receiptId: id,
+      error: err instanceof Error ? err.message : String(err),
     });
+  });
 
-    return {
-      receipt: serializeReceipt({ row: receipt }),
-      transactionId: attachment.transactionId,
+  if (triggerExtract) {
+    void triggerForcedReceiptExtract({
+      userId,
       attachmentId: attachment.id,
-    };
-  },
-);
+      transactionId: attachment.transactionId,
+    });
+  }
+
+  return {
+    receipt: serializeReceipt({ row: receipt }),
+    transactionId: attachment.transactionId,
+    attachmentId: attachment.id,
+  };
+};
 
 export const dismissPendingEmailReceipt = async ({
   userId,

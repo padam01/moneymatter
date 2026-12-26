@@ -1158,5 +1158,10 @@
   },
   "review": {
     "itemNotFound": "This has changed since you opened it. Check it and save again."
+  },
+  "coolingOff": {
+    "notFound": "Cooling-off item not found.",
+    "alreadyResolved": "Cooling-off item is already resolved.",
+    "periodNotElapsed": "Cooling-off period has not elapsed yet."
   }
 }

@@ -59,6 +59,27 @@ if [ -n "${BACKEND_URL-}" ]; then
   BACKEND_URL="${BACKEND_URL%/}"
 fi
 
+BACKEND_UPSTREAM_SERVER=""
+PROXY_TARGET="${BACKEND_URL-}"
+PROXY_SSL_DIRECTIVES=""
+if [ -n "${BACKEND_URL-}" ]; then
+  case "$BACKEND_URL" in
+    http://* )
+      BACKEND_HOST_PORT="${BACKEND_URL#http://}"
+      case "$BACKEND_HOST_PORT" in
+        */* ) : ;;
+        * )
+          BACKEND_UPSTREAM_SERVER="$BACKEND_HOST_PORT"
+          PROXY_TARGET="http://backend_pool"
+          ;;
+      esac
+      ;;
+    https://* )
+      PROXY_SSL_DIRECTIVES="  proxy_ssl_server_name on;"
+      ;;
+  esac
+fi
+
 # --- Runtime config shim ----------------------------------------------------
 
 # Escape a value for embedding inside a JS double-quoted string literal.
@@ -120,9 +141,27 @@ LANDING_REDIRECT=""
 # template is an nginx runtime variable and must be left intact.
 export CSP_EXTRA_CONNECT CSP_EXTRA_FORM_ACTION CSP_EXTRA_ANALYTICS LANDING_REDIRECT LISTEN_PORT
 export CSP_PLAID_SCRIPT CSP_PLAID_FRAME CSP_PLAID_CONNECT
-envsubst '$CSP_EXTRA_CONNECT $CSP_EXTRA_FORM_ACTION $CSP_EXTRA_ANALYTICS $CSP_PLAID_SCRIPT $CSP_PLAID_FRAME $CSP_PLAID_CONNECT $LANDING_REDIRECT $LISTEN_PORT' \
-  < /etc/nginx/templates/nginx.conf.template \
-  > /etc/nginx/nginx.conf
+if [ -n "$BACKEND_UPSTREAM_SERVER" ]; then
+  envsubst '$CSP_EXTRA_CONNECT $CSP_EXTRA_FORM_ACTION $CSP_EXTRA_ANALYTICS $CSP_PLAID_SCRIPT $CSP_PLAID_FRAME $CSP_PLAID_CONNECT $LANDING_REDIRECT $LISTEN_PORT' \
+    < /etc/nginx/templates/nginx.conf.template \
+    | awk -v srv="$BACKEND_UPSTREAM_SERVER" '
+        !done && /^http \{/ {
+          print
+          print "  upstream backend_pool {"
+          print "    server " srv ";"
+          print "    keepalive 32;"
+          print "  }"
+          done=1
+          next
+        }
+        { print }
+      ' \
+    > /etc/nginx/nginx.conf
+else
+  envsubst '$CSP_EXTRA_CONNECT $CSP_EXTRA_FORM_ACTION $CSP_EXTRA_ANALYTICS $CSP_PLAID_SCRIPT $CSP_PLAID_FRAME $CSP_PLAID_CONNECT $LANDING_REDIRECT $LISTEN_PORT' \
+    < /etc/nginx/templates/nginx.conf.template \
+    > /etc/nginx/nginx.conf
+fi
 
 # --- Conditional /api reverse proxy -----------------------------------------
 
@@ -133,7 +172,7 @@ API_PROXY_INCLUDE="/etc/nginx/includes/api-proxy.conf"
 if [ -n "${BACKEND_URL-}" ]; then
   cat > "$API_PROXY_INCLUDE" <<EOF
 location /api/ {
-  proxy_pass ${BACKEND_URL};
+  proxy_pass ${PROXY_TARGET};
   proxy_http_version 1.1;
   proxy_set_header Host \$host;
   proxy_set_header X-Real-IP \$remote_addr;
@@ -141,6 +180,7 @@ location /api/ {
   proxy_set_header X-Forwarded-Proto \$scheme;
   proxy_set_header X-Forwarded-Host \$host;
   proxy_set_header Connection "";
+${PROXY_SSL_DIRECTIVES}
   # Backend streams Server-Sent Events; buffering would stall them.
   proxy_buffering off;
   proxy_read_timeout 3600s;
@@ -167,7 +207,7 @@ OAUTH_MCP_INCLUDE="/etc/nginx/includes/oauth-mcp.conf"
 if [ -n "${BACKEND_URL-}" ]; then
   cat > "$OAUTH_MCP_INCLUDE" <<EOF
 location = /mcp {
-  proxy_pass ${BACKEND_URL};
+  proxy_pass ${PROXY_TARGET};
   proxy_http_version 1.1;
   proxy_set_header Host \$host;
   proxy_set_header X-Real-IP \$remote_addr;
@@ -175,6 +215,7 @@ location = /mcp {
   proxy_set_header X-Forwarded-Proto \$scheme;
   proxy_set_header X-Forwarded-Host \$host;
   proxy_set_header Connection "";
+${PROXY_SSL_DIRECTIVES}
   # MCP responses stream over SSE; buffering would stall them.
   proxy_buffering off;
   proxy_read_timeout 3600s;

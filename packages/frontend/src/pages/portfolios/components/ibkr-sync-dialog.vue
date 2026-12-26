@@ -5,6 +5,7 @@ import {
   runIbkrSync,
   upsertIbkrSyncConnection,
 } from '@/api/portfolios';
+import ResponsiveAlertDialog from '@/components/common/responsive-alert-dialog.vue';
 import ResponsiveDialog from '@/components/common/responsive-dialog.vue';
 import UiButton from '@/components/lib/ui/button/Button.vue';
 import { Label } from '@/components/lib/ui/label';
@@ -35,6 +36,7 @@ const isLoading = ref(false);
 const isSaving = ref(false);
 const isSyncing = ref(false);
 const isDeleting = ref(false);
+const showDisconnectConfirm = ref(false);
 
 const connection = ref<IbkrSyncConnectionInfo | null>(null);
 const queryId = ref('');
@@ -64,14 +66,14 @@ watch(isOpen, (open) => {
   }
 });
 
-const handleSave = async () => {
+const handleSave = async (): Promise<boolean> => {
   if (!queryId.value.trim()) {
     toast.error(t('portfolioDetail.ibkrSync.queryIdRequired'));
-    return;
+    return false;
   }
   if (!connection.value && !flexToken.value.trim()) {
     toast.error(t('portfolioDetail.ibkrSync.tokenRequired'));
-    return;
+    return false;
   }
 
   isSaving.value = true;
@@ -86,17 +88,24 @@ const handleSave = async () => {
     });
     flexToken.value = '';
     toast.success(t('portfolioDetail.ibkrSync.saved'));
+    return true;
   } catch (error) {
     toast.error(getErrorMessage(error, t('portfolioDetail.ibkrSync.saveFailed')));
+    return false;
   } finally {
     isSaving.value = false;
   }
 };
 
 const handleSyncNow = async () => {
-  if (!connection.value) {
-    await handleSave();
-    if (!connection.value) return;
+  const isDirty =
+    !connection.value ||
+    queryId.value.trim() !== connection.value.queryId ||
+    Boolean(flexToken.value.trim()) ||
+    autoSyncEnabled.value !== connection.value.autoSyncEnabled;
+  if (isDirty) {
+    const saved = await handleSave();
+    if (!saved) return;
   }
 
   isSyncing.value = true;
@@ -122,6 +131,7 @@ const handleSyncNow = async () => {
 };
 
 const handleDisconnect = async () => {
+  showDisconnectConfirm.value = false;
   isDeleting.value = true;
   try {
     await deleteIbkrSyncConnection({ portfolioId: props.portfolioId });
@@ -220,6 +230,9 @@ const handleDisconnect = async () => {
             })
           }}
         </p>
+        <ul v-if="latestSummary?.warnings?.length" class="text-warning-text mt-1.5 list-disc space-y-0.5 pl-4">
+          <li v-for="(warning, idx) in latestSummary.warnings" :key="idx">{{ warning }}</li>
+        </ul>
       </div>
 
       <div class="flex flex-wrap items-center justify-between gap-2 pt-2">
@@ -229,7 +242,7 @@ const handleDisconnect = async () => {
           size="sm"
           class="text-destructive-text"
           :disabled="isDeleting || isSyncing"
-          @click="handleDisconnect"
+          @click="showDisconnectConfirm = true"
         >
           <Trash2Icon class="size-4" />
           {{ $t('portfolioDetail.ibkrSync.disconnect') }}
@@ -246,4 +259,14 @@ const handleDisconnect = async () => {
       </div>
     </div>
   </ResponsiveDialog>
+
+  <ResponsiveAlertDialog
+    v-model:open="showDisconnectConfirm"
+    confirm-variant="destructive"
+    :confirm-label="$t('portfolioDetail.ibkrSync.disconnect')"
+    @confirm="handleDisconnect"
+  >
+    <template #title>{{ $t('portfolioDetail.ibkrSync.disconnect') }}</template>
+    <template #description>{{ $t('portfolioDetail.ibkrSync.description') }}</template>
+  </ResponsiveAlertDialog>
 </template>

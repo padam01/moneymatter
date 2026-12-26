@@ -1,8 +1,8 @@
 $ErrorActionPreference = 'Stop'
 
 # Raspberry Pi deployment settings
-$PI_USER = 'pala'
-$PI_HOST = '172.16.16.25'
+$PI_USER = if ($env:PI_USER) { $env:PI_USER } else { 'pala' }
+$PI_HOST = if ($env:PI_HOST) { $env:PI_HOST } else { '172.16.16.25' }
 $PI_COMPOSE_DIR = '/opt/stacks/budget-tracker-prod'
 $BACKEND_IMAGE = 'letehaha/budget-tracker-be:custom'
 $FRONTEND_IMAGE = 'letehaha/budget-tracker-fe:custom'
@@ -43,7 +43,7 @@ function Invoke-Checked([string] $Step, [scriptblock] $Command) {
 }
 
 $backendFingerprint = Get-TreeFingerprint @(
-    'package.json', 'package-lock.json', 'post-install.sh', 'tsconfig.json',
+    'package.json', 'package-lock.json', 'post-install.sh', 'patches', 'tsconfig.json',
     'self-hosting/backend', 'packages/backend', 'packages/shared'
 )
 $frontendFingerprint = Get-TreeFingerprint @(
@@ -97,7 +97,7 @@ try {
     }
 
     $serviceList = $servicesToRestart -join ' '
-    $remoteCommand = "docker load -i /tmp/$TAR_FILE && rm -f /tmp/$TAR_FILE && cd $PI_COMPOSE_DIR && docker compose up -d --no-deps --force-recreate $serviceList"
+    $remoteCommand = "trap 'rm -f /tmp/$TAR_FILE' EXIT; docker load -i /tmp/$TAR_FILE && cd $PI_COMPOSE_DIR && docker compose up -d --no-deps --force-recreate $serviceList"
     Invoke-Checked 'Loading changed images and restarting changed services...' {
         ssh "${PI_USER}@${PI_HOST}" $remoteCommand
     }

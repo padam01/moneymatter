@@ -272,6 +272,7 @@ const props = withDefaults(
     toAccountDisabled?: boolean;
     /** Locks the destination-type pills while keeping the pickers themselves usable. */
     destinationTypeDisabled?: boolean;
+    isIncomeTransfer?: boolean;
     disabled?: boolean;
   }>(),
   {
@@ -284,10 +285,13 @@ const props = withDefaults(
     fromAccountDisabled: false,
     toAccountDisabled: false,
     destinationTypeDisabled: false,
+    isIncomeTransfer: false,
   },
 );
 
-const isIncomeSourceSelectable = computed(() => Boolean(props.toAccountDisabled && !props.fromAccountDisabled));
+const isIncomeSourceSelectable = computed(() =>
+  Boolean(props.isIncomeTransfer || (props.toAccountDisabled && !props.fromAccountDisabled)),
+);
 
 const destinationTypeItems = computed(() =>
   (Object.keys(DESTINATION_TYPE_META) as TransferDestinationType[]).map((value) => ({

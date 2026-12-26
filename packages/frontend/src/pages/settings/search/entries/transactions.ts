@@ -159,4 +159,22 @@ export const TRANSACTIONS_ENTRIES: SettingsSearchEntry[] = [
     labelKey: 'settings.general.iosAddExpense.hiddenCategories.label',
     descriptionKey: 'settings.general.iosAddExpense.hiddenCategories.description',
   },
+  {
+    id: 'webhook-ingest',
+    page,
+    labelKey: 'settings.general.webhookIngest.label',
+    descriptionKey: 'settings.general.webhookIngest.description',
+  },
+  {
+    id: 'work-hours-cost',
+    page,
+    labelKey: 'settings.general.workHours.label',
+    descriptionKey: 'settings.general.workHours.description',
+  },
+  {
+    id: 'google-maps-api',
+    page,
+    labelKey: 'settings.general.googleMapsApi.label',
+    descriptionKey: 'settings.general.googleMapsApi.description',
+  },
 ];

@@ -287,6 +287,20 @@ export const messageExtractionRateLimit = perUserNonDevRateLimit({
   maxAttempts: 30,
 });
 
+/** Receipt line-item AI extraction rate limit (per user, 20 requests per minute). */
+export const receiptItemExtractionRateLimit = perUserNonDevRateLimit({
+  prefix: 'receipt-item-extraction',
+  windowSeconds: 60,
+  maxAttempts: 20,
+});
+
+/** Geo-Financial Map geocoding rate limit (per user, 60 requests per minute). */
+export const geoMapGeocodeRateLimit = perUserNonDevRateLimit({
+  prefix: 'geo-map-geocode',
+  windowSeconds: 60,
+  maxAttempts: 60,
+});
+
 /**
  * Client-log rate limit. Every accepted call becomes a Loki line, so this bounds
  * how much log volume one session can generate.

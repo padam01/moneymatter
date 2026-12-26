@@ -18,6 +18,7 @@ import Securities from '@models/investments/securities.model';
 import Payees from '@models/payees.model';
 import Products from '@models/products.model';
 import ReceiptItems from '@models/receipt-items.model';
+import TransactionSplits from '@models/transaction-splits.model';
 import Transactions from '@models/transactions.model';
 import { getBaseCurrency } from '@models/users-currencies.model';
 import { statsTransactions } from '@services/stats/stats-transactions';
@@ -91,7 +92,7 @@ export const getWrappedReport = async ({
         {
           model: Transactions,
           required: true,
-          attributes: ['id', 'time'],
+          attributes: ['id', 'time', 'amount', 'refAmount'],
           where: {
             time: { [Op.gte]: startInstant, [Op.lte]: endInstant },
             isPlanned: false,
@@ -112,6 +113,24 @@ export const getWrappedReport = async ({
       attributes: ['id'],
     }),
   ]);
+
+  const expenseIds = rows
+    .filter((r) => r.transactionType === TRANSACTION_TYPES.expense)
+    .map((r) => r.id);
+  const splitRows =
+    expenseIds.length > 0
+      ? await TransactionSplits.findAll({
+          where: { transactionId: { [Op.in]: expenseIds } },
+          include: [{ model: Categories, attributes: ['id', 'name', 'color'], required: false }],
+          attributes: ['transactionId', 'categoryId', 'refAmount'],
+        })
+      : [];
+  const splitsByTxId = new Map<string, TransactionSplits[]>();
+  for (const sp of splitRows) {
+    const list = splitsByTxId.get(sp.transactionId) ?? [];
+    list.push(sp);
+    splitsByTxId.set(sp.transactionId, list);
+  }
 
   let totalIncome = 0;
   let totalExpense = 0;
@@ -151,18 +170,46 @@ export const getWrappedReport = async ({
     dayEntry.count += 1;
     spendingByDay.set(dateStr, dayEntry);
 
-    const catName = row.category?.name ?? 'Uncategorized';
-    const catKey = row.categoryId ?? 'uncategorized';
-    const catEntry = categoryMap.get(catKey) ?? {
-      categoryId: row.categoryId ?? null,
-      name: catName,
-      color: row.category?.color ?? null,
-      total: 0,
-      count: 0,
+    const addCategoryAmount = (
+      categoryId: string | null,
+      name: string,
+      color: string | null,
+      val: number,
+    ) => {
+      const catKey = categoryId ?? 'uncategorized';
+      const catEntry = categoryMap.get(catKey) ?? {
+        categoryId,
+        name,
+        color,
+        total: 0,
+        count: 0,
+      };
+      catEntry.total += val;
+      catEntry.count += 1;
+      categoryMap.set(catKey, catEntry);
     };
-    catEntry.total += amount;
-    catEntry.count += 1;
-    categoryMap.set(catKey, catEntry);
+
+    const catName = row.category?.name ?? 'Uncategorized';
+    const txSplits = splitsByTxId.get(row.id);
+    if (txSplits && txSplits.length > 0) {
+      let splitSum = 0;
+      for (const sp of txSplits) {
+        const spAmt = Math.abs(sp.refAmount.toNumber());
+        splitSum += spAmt;
+        addCategoryAmount(
+          sp.categoryId,
+          sp.category?.name ?? 'Uncategorized',
+          sp.category?.color ?? null,
+          spAmt,
+        );
+      }
+      const remainder = Math.max(0, amount - splitSum);
+      if (remainder > 1e-6) {
+        addCategoryAmount(row.categoryId ?? null, catName, row.category?.color ?? null, remainder);
+      }
+    } else {
+      addCategoryAmount(row.categoryId ?? null, catName, row.category?.color ?? null, amount);
+    }
 
     const payeeName = row.payee?.name ?? (row.note?.trim() || null);
     if (payeeName) {
@@ -243,28 +290,48 @@ export const getWrappedReport = async ({
   // Receipt items aggregation
   const receiptTxIds = new Set<string>();
   let totalDiscountsSaved = 0;
-  const productAgg = new Map<string, { name: string; totalSpent: number; itemCount: number; totalQuantity: number; unit: string | null }>();
+  const productAgg = new Map<
+    string,
+    { name: string; totalSpent: number; itemCount: number; totalQuantity: number; unit: string | null; unitMismatch: boolean }
+  >();
   const brandAgg = new Map<string, { name: string; totalSpent: number; itemCount: number }>();
 
   for (const item of receiptRows) {
     receiptTxIds.add(item.transactionId);
-    const spent = Math.max(0, item.totalPrice.toNumber());
-    const discount = item.discountAmount ? Math.max(0, item.discountAmount.toNumber()) : 0;
+    const txAmt = Math.abs(item.transaction?.amount?.toNumber() ?? 0);
+    const txRef = Math.abs(item.transaction?.refAmount?.toNumber() ?? 0);
+    const fxRatio = txAmt > 0 ? txRef / txAmt : 1;
+    const spent = Math.max(0, item.totalPrice.toNumber()) * fxRatio;
+    const discount = item.discountAmount ? Math.max(0, item.discountAmount.toNumber()) * fxRatio : 0;
     totalDiscountsSaved += discount;
 
     const productName = item.product?.name ?? item.rawName;
     const productKey = item.productId ?? `raw:${item.rawName.toLowerCase()}`;
-    const pEntry = productAgg.get(productKey) ?? {
-      name: productName,
-      totalSpent: 0,
-      itemCount: 0,
-      totalQuantity: 0,
-      unit: item.product?.defaultUnit ?? item.unit ?? null,
-    };
-    pEntry.totalSpent += spent;
-    pEntry.itemCount += 1;
-    pEntry.totalQuantity += item.normalizedQuantity ?? item.quantity ?? 1;
-    productAgg.set(productKey, pEntry);
+    const itemUnit = item.product?.defaultUnit ?? item.unit ?? null;
+    const itemQty = item.normalizedQuantity ?? item.quantity ?? 1;
+    const existing = productAgg.get(productKey);
+    if (!existing) {
+      productAgg.set(productKey, {
+        name: productName,
+        totalSpent: spent,
+        itemCount: 1,
+        totalQuantity: itemQty,
+        unit: itemUnit,
+        unitMismatch: false,
+      });
+    } else {
+      existing.totalSpent += spent;
+      existing.itemCount += 1;
+      if (!existing.unitMismatch) {
+        if (itemUnit !== existing.unit) {
+          existing.unitMismatch = true;
+          existing.totalQuantity = 0;
+          existing.unit = null;
+        } else {
+          existing.totalQuantity += itemQty;
+        }
+      }
+    }
 
     if (item.brand?.trim()) {
       const bKey = item.normalizedBrand || item.brand.trim().toLowerCase();

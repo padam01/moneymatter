@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import InputField from '@/components/fields/input-field.vue';
 import { Switch } from '@/components/lib/ui/switch';
 import { useFormatCurrency } from '@/composable/formatters';
 import { useWorkHours } from '@/composable/use-work-hours';
@@ -11,10 +12,20 @@ const { t } = useI18n();
 const { settings, effectiveHourlyRate, formatWorkHours } = useWorkHours();
 const { formatBaseCurrency } = useFormatCurrency();
 
-const previewAmount = computed(() => Math.max(1000, Math.round(effectiveHourlyRate.value * 10) || 35000));
+const previewAmount = computed(() => {
+  const rate = effectiveHourlyRate.value;
+  if (!Number.isFinite(rate) || rate <= 0) return 100;
+  return Number((rate * 10).toFixed(2));
+});
 const previewText = computed(() =>
   formatWorkHours(previewAmount.value, { ignoreEnabled: true, ignoreThreshold: true, includeDays: true }),
 );
+
+const toPositiveNumber = (val: string | number | null, fallback = 0): number => {
+  if (val === null || val === '') return fallback;
+  const num = Number(val);
+  return Number.isFinite(num) ? num : fallback;
+};
 </script>
 
 <template>
@@ -58,74 +69,60 @@ const previewText = computed(() =>
 
       <!-- Rate inputs -->
       <div v-if="settings.mode === 'hourly'" class="grid gap-3 sm:grid-cols-2">
-        <label class="flex flex-col gap-1 text-xs font-medium">
-          <span>{{ t('settings.general.workHours.hourlyRateLabel') }}</span>
-          <input
-            v-model.number="settings.hourlyRate"
-            type="number"
-            min="1"
-            step="100"
-            class="border-input bg-background text-foreground h-9 rounded-md border px-2.5 text-sm font-normal focus:ring-primary focus:ring-1 focus:outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
-          />
-        </label>
-        <label class="flex flex-col gap-1 text-xs font-medium">
-          <span>{{ t('settings.general.workHours.hoursPerWorkdayLabel') }}</span>
-          <input
-            v-model.number="settings.hoursPerWorkday"
-            type="number"
-            min="1"
-            max="24"
-            step="0.5"
-            class="border-input bg-background text-foreground h-9 rounded-md border px-2.5 text-sm font-normal focus:ring-primary focus:ring-1 focus:outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
-          />
-        </label>
+        <InputField
+          :label="t('settings.general.workHours.hourlyRateLabel')"
+          :model-value="settings.hourlyRate"
+          type="number"
+          step="any"
+          only-positive
+          @update:model-value="settings.hourlyRate = toPositiveNumber($event)"
+        />
+        <InputField
+          :label="t('settings.general.workHours.hoursPerWorkdayLabel')"
+          :model-value="settings.hoursPerWorkday"
+          type="number"
+          step="any"
+          only-positive
+          @update:model-value="settings.hoursPerWorkday = toPositiveNumber($event)"
+        />
       </div>
 
       <div v-else class="grid gap-3 sm:grid-cols-3">
-        <label class="flex flex-col gap-1 text-xs font-medium">
-          <span>{{ t('settings.general.workHours.monthlyIncomeLabel') }}</span>
-          <input
-            v-model.number="settings.monthlyIncome"
-            type="number"
-            min="1"
-            step="1000"
-            class="border-input bg-background text-foreground h-9 rounded-md border px-2.5 text-sm font-normal focus:ring-primary focus:ring-1 focus:outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
-          />
-        </label>
-        <label class="flex flex-col gap-1 text-xs font-medium">
-          <span>{{ t('settings.general.workHours.monthlyHoursLabel') }}</span>
-          <input
-            v-model.number="settings.monthlyHours"
-            type="number"
-            min="1"
-            step="1"
-            class="border-input bg-background text-foreground h-9 rounded-md border px-2.5 text-sm font-normal focus:ring-primary focus:ring-1 focus:outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
-          />
-        </label>
-        <label class="flex flex-col gap-1 text-xs font-medium">
-          <span>{{ t('settings.general.workHours.hoursPerWorkdayLabel') }}</span>
-          <input
-            v-model.number="settings.hoursPerWorkday"
-            type="number"
-            min="1"
-            max="24"
-            step="0.5"
-            class="border-input bg-background text-foreground h-9 rounded-md border px-2.5 text-sm font-normal focus:ring-primary focus:ring-1 focus:outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
-          />
-        </label>
+        <InputField
+          :label="t('settings.general.workHours.monthlyIncomeLabel')"
+          :model-value="settings.monthlyIncome"
+          type="number"
+          step="any"
+          only-positive
+          @update:model-value="settings.monthlyIncome = toPositiveNumber($event)"
+        />
+        <InputField
+          :label="t('settings.general.workHours.monthlyHoursLabel')"
+          :model-value="settings.monthlyHours"
+          type="number"
+          step="any"
+          only-positive
+          @update:model-value="settings.monthlyHours = toPositiveNumber($event)"
+        />
+        <InputField
+          :label="t('settings.general.workHours.hoursPerWorkdayLabel')"
+          :model-value="settings.hoursPerWorkday"
+          type="number"
+          step="any"
+          only-positive
+          @update:model-value="settings.hoursPerWorkday = toPositiveNumber($event)"
+        />
       </div>
 
       <div class="grid gap-3 sm:grid-cols-2">
-        <label class="flex flex-col gap-1 text-xs font-medium">
-          <span>{{ t('settings.general.workHours.minThresholdLabel') }}</span>
-          <input
-            v-model.number="settings.minThreshold"
-            type="number"
-            min="0"
-            step="500"
-            class="border-input bg-background text-foreground h-9 rounded-md border px-2.5 text-sm font-normal focus:ring-primary focus:ring-1 focus:outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
-          />
-        </label>
+        <InputField
+          :label="t('settings.general.workHours.minThresholdLabel')"
+          :model-value="settings.minThreshold"
+          type="number"
+          step="any"
+          only-positive
+          @update:model-value="settings.minThreshold = toPositiveNumber($event)"
+        />
         <label class="flex cursor-pointer items-center gap-2 self-end pb-2 text-xs text-muted-foreground">
           <Switch
             :model-value="settings.showInTransactionList"
@@ -139,7 +136,9 @@ const previewText = computed(() =>
       <div class="border-border/60 bg-muted/30 flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs">
         <span class="text-muted-foreground">
           {{ t('settings.general.workHours.effectiveRate') }}:
-          <strong class="text-foreground tabular-nums">{{ formatBaseCurrency(effectiveHourlyRate) }} / h</strong>
+          <strong class="text-foreground tabular-nums">
+            {{ formatBaseCurrency(effectiveHourlyRate) }} / {{ t('common.workHours.hourShort') }}
+          </strong>
         </span>
         <span v-if="previewText" class="text-muted-foreground tabular-nums">
           {{ formatBaseCurrency(previewAmount) }} ≈ <strong class="text-primary">{{ previewText }}</strong>

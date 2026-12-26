@@ -669,6 +669,7 @@ const workHoursLabel = computed(() => {
   if (!workHoursSettings.value.showInTransactionList) return null;
   if (transaction.value.transactionType !== TRANSACTION_TYPES.expense) return null;
   if (transaction.value.transferNature !== TRANSACTION_TRANSFER_NATURE.not_transfer) return null;
-  return formatWorkHours(Math.abs(transaction.value.refAmount));
+  const { refAmount } = getPaymentRowAmounts({ transaction: transaction.value });
+  return formatWorkHours(Math.abs(refAmount));
 });
 </script>

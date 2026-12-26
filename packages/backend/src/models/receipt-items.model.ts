@@ -1,4 +1,4 @@
-import { type RecordId } from '@bt/shared/types';
+import { type BaseProductUnit, type RecordId } from '@bt/shared/types';
 import { IdColumn } from '@common/types/id-column';
 import { Money } from '@common/types/money';
 import { MoneyField } from '@common/types/money-column';
@@ -95,6 +95,12 @@ export default class ReceiptItems extends Model {
     },
   })
   declare normalizedQuantity: number | null;
+
+  @Column({
+    type: DataType.STRING(16),
+    allowNull: true,
+  })
+  declare normalizedUnit: BaseProductUnit | null;
 
   @MoneyField()
   declare unitPrice: Money;

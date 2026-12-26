@@ -34,13 +34,13 @@ const HIGH_PRIORITY_LABELS = [
 ];
 
 const CURRENCY_AFTER_RE =
-  /([0-9]{1,3}(?:[\s\u00A0\u202F.,][0-9]{3})*(?:[.,][0-9]{1,2})?|[0-9]+(?:[.,][0-9]{1,2})?)\s*(?:,-\s*)?(ft|huf|forint|eur|usd|gbp|chf|pln|czk|ron|€|\$|£)(?![a-z])/i;
+  /([0-9]{1,3}(?:[\s\u00A0\u202F.,][0-9]{3})*(?:[.,][0-9]{1,2})?|[0-9]+(?:[.,][0-9]{1,2})?)\s*(?:,-\s*)?(ft|huf|forint|eur|usd|gbp|chf|pln|czk|ron|€|\$|£)(?![a-z])/gi;
 
 const CURRENCY_BEFORE_RE =
-  /(huf|eur|usd|gbp|chf|pln|czk|ron|€|\$|£)\s*([0-9]{1,3}(?:[\s\u00A0\u202F.,][0-9]{3})*(?:[.,][0-9]{1,2})?|[0-9]+(?:[.,][0-9]{1,2})?)/i;
+  /(huf|eur|usd|gbp|chf|pln|czk|ron|€|\$|£)\s*([0-9]{1,3}(?:[\s\u00A0\u202F.,][0-9]{3})*(?:[.,][0-9]{1,2})?|[0-9]+(?:[.,][0-9]{1,2})?)/gi;
 
 const BARE_FORMATTED_RE =
-  /(?<![0-9][.,])([0-9]{1,3}(?:[\s\u00A0\u202F][0-9]{3})+(?:[.,][0-9]{1,2})?|[0-9]+[.,][0-9]{2})(?![0-9]|[.,][0-9])/;
+  /(?<![0-9][.,])([0-9]{1,3}(?:[\s\u00A0\u202F][0-9]{3})+(?:[.,][0-9]{1,2})?|[0-9]+[.,][0-9]{2})(?![0-9]|[.,][0-9])/g;
 
 const detectDocumentCurrency = (normalized: string): string | null => {
   if (/\b(huf|ft|forint)\b/i.test(normalized)) return 'HUF';
@@ -58,33 +58,37 @@ const parseAmountFromSlice = (
   slice: string,
   fallbackCurrency: string | null,
 ): ExtractedInvoiceAmount | null => {
-  const afterMatch = slice.match(CURRENCY_AFTER_RE);
-  if (afterMatch) {
+  // Strip percentage values (e.g. "27%", "5 %") so VAT rates are never mistaken for amounts.
+  const cleaned = slice.replace(/\d+(?:[.,]\d+)?\s*%/g, ' ');
+
+  // Pick the last/gross amount on the row (e.g. "Összesen: <net> Ft  27%  <vat> Ft  <gross> Ft").
+  let lastResult: ExtractedInvoiceAmount | null = null;
+  for (const afterMatch of cleaned.matchAll(CURRENCY_AFTER_RE)) {
     const val = parseLocalizedNumber(afterMatch[1]!);
     const curr = normalizeCurrency(afterMatch[2]);
     if (val !== null && val > 0 && val < 100_000_000) {
-      return { amount: Math.abs(val), currencyCode: curr ?? fallbackCurrency };
+      lastResult = { amount: Math.abs(val), currencyCode: curr ?? fallbackCurrency };
     }
   }
+  if (lastResult) return lastResult;
 
-  const beforeMatch = slice.match(CURRENCY_BEFORE_RE);
-  if (beforeMatch) {
+  for (const beforeMatch of cleaned.matchAll(CURRENCY_BEFORE_RE)) {
     const curr = normalizeCurrency(beforeMatch[1]);
     const val = parseLocalizedNumber(beforeMatch[2]!);
     if (val !== null && val > 0 && val < 100_000_000) {
-      return { amount: Math.abs(val), currencyCode: curr ?? fallbackCurrency };
+      lastResult = { amount: Math.abs(val), currencyCode: curr ?? fallbackCurrency };
     }
   }
+  if (lastResult) return lastResult;
 
-  const bareMatch = slice.match(BARE_FORMATTED_RE);
-  if (bareMatch) {
+  for (const bareMatch of cleaned.matchAll(BARE_FORMATTED_RE)) {
     const val = parseLocalizedNumber(bareMatch[1]!);
     if (val !== null && val > 0 && val < 100_000_000) {
-      return { amount: Math.abs(val), currencyCode: fallbackCurrency };
+      lastResult = { amount: Math.abs(val), currencyCode: fallbackCurrency };
     }
   }
 
-  return null;
+  return lastResult;
 };
 
 /** Best-effort local invoice total parser using the existing `unpdf` extractor (no AI calls). */

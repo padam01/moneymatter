@@ -397,10 +397,14 @@ const existingPortfolioTransferOptions = computed(() => {
   const tx = transaction.value;
   if (!portfolioId || !tx || !portfolioTransfers.value) return [];
   const isExpense = tx.transactionType === TRANSACTION_TYPES.expense;
+  const txCurrency = accountsRecord.value[tx.accountId]?.currencyCode;
+  const txAbsAmount = Math.abs(tx.amount);
   const candidates = portfolioTransfers.value.filter(
     (entry) =>
       !entry.transactionId &&
       !entry.isAdjustment &&
+      (!txCurrency || entry.currencyCode === txCurrency) &&
+      Math.abs(Number(entry.amount) - txAbsAmount) < 0.01 &&
       (isExpense
         ? entry.toPortfolioId === portfolioId && !entry.fromPortfolioId
         : entry.fromPortfolioId === portfolioId && !entry.toPortfolioId),
@@ -1580,6 +1584,30 @@ const prepopulateIfReady = () => {
   hasPrepopulated.value = true;
 };
 
+const handleReceiptItemsSynced = async () => {
+  if (!transaction.value?.id) return;
+  try {
+    const freshTx = await loadTransactionById({ id: transaction.value.id });
+    if (!freshTx) return;
+    const refreshed = prepopulateForm({
+      transaction: freshTx,
+      oppositeTransaction: oppositeTransaction.value,
+      accounts: accountsRecord.value,
+      categories: effectiveCategoriesMap.value,
+      formattedCategories: effectiveFormattedCategories.value,
+      systemCurrencies: systemCurrencies.value,
+      getLoanDefaultCategoryIds,
+    });
+    if (refreshed) {
+      form.value.category = refreshed.category;
+      form.value.splits = refreshed.splits;
+      form.value.tagIds = refreshed.tagIds;
+    }
+  } catch {
+    // Best-effort refresh; query invalidation will still update lists on close.
+  }
+};
+
 onMounted(prepopulateIfReady);
 watch([isCategoriesReady, isAccountsFetched, isLoansPending], prepopulateIfReady);
 
@@ -1869,7 +1897,7 @@ onUnmounted(() => {
           :disabled="isFormFieldsDisabled"
         />
       </FormRow>
-      <ReceiptItemsSection v-if="transaction?.id" :transaction-id="transaction.id" />
+      <ReceiptItemsSection v-if="transaction?.id" :transaction-id="transaction.id" @synced="handleReceiptItemsSynced" />
       <FormRow v-if="shownFields.externalUrl" data-optional-field="externalUrl">
         <SideFields
           v-slot="{ side, label }"
@@ -2222,6 +2250,7 @@ onUnmounted(() => {
               :from-account-disabled="fromAccountFieldDisabled"
               :to-account-disabled="toAccountFieldDisabled"
               :destination-type-disabled="isDestinationTypeLocked"
+              :is-income-transfer="!isFormCreation && transaction?.transactionType === TRANSACTION_TYPES.income"
               :filtered-accounts="transferDestinationAccounts"
               :portfolios="portfolios ?? []"
             >

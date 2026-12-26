@@ -12,6 +12,7 @@ import { captureException } from '@/lib/sentry';
 import { useOnboardingStore } from '@/stores/onboarding';
 import { API_ERROR_CODES, type TransactionModel } from '@bt/shared/types';
 import { useMutation, useQueryClient } from '@tanstack/vue-query';
+import { format } from 'date-fns';
 
 import { isLoanLinkRemoval } from '../helpers';
 import type { UI_FORM_STRUCT } from '../types';
@@ -85,7 +86,7 @@ export function useSubmitTransaction({
             portfolioId: form.toPortfolio.id,
             accountId: form.account!.id,
             amount: String(form.amount!),
-            date: form.time.toISOString().split('T')[0]!,
+            date: format(form.time, 'yyyy-MM-dd'),
             description: form.note,
           });
           return {};
@@ -203,6 +204,7 @@ export function useSubmitTransaction({
 
       if (params.isTransferTx && params.form.toPortfolio) {
         invalidateTransferRelatedQueries(queryClient);
+        queryClient.invalidateQueries({ queryKey: ['portfolio-transfers-for-link'] });
       }
 
       // Loan caches need no extra handling: their keys are prefixed with

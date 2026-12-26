@@ -4,9 +4,19 @@ import PayeeSelectField from '@/components/fields/payee-select-field.vue';
 import { updateProduct } from '@/api/receipt-items';
 import { getDataQuality } from '@/api/stats';
 import { loadTags } from '@/api/tags';
-import { deleteTransaction, editTransaction, loadTransactionById } from '@/api/transactions';
+import { deleteTransaction, editTransaction, loadTransactionById, loadTransactionsByTransferId } from '@/api/transactions';
+import { VUE_QUERY_GLOBAL_PREFIXES } from '@/common/const';
+import ResponsiveAlertDialog from '@/components/common/responsive-alert-dialog.vue';
+import InputField from '@/components/fields/input-field.vue';
 import { Button } from '@/components/lib/ui/button';
 import { Card } from '@/components/lib/ui/card';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/lib/ui/select';
 import { useNotificationCenter } from '@/components/notification-center';
 import TransactionDetailsModal from '@/components/transactions-list/transaction-details-modal.vue';
 import { useManageTransactionDialog } from '@/components/transactions-list/use-manage-transaction-dialog';
@@ -17,7 +27,14 @@ import { maskAmountText } from '@/js/helpers/formatters';
 import { cn } from '@/lib/utils';
 import { ROUTES_NAMES } from '@/routes';
 import { useCategoriesStore } from '@/stores';
-import type { BaseProductUnit, DataQualityDuplicatePair, DataQualityProductItem, RecordId } from '@bt/shared/types';
+import type {
+  BaseProductUnit,
+  DataQualityDuplicatePair,
+  DataQualityProductItem,
+  DataQualityResponse,
+  RecordId,
+  TransactionModel,
+} from '@bt/shared/types';
 import {
   AlertTriangleIcon,
   ArrowRightIcon,
@@ -35,7 +52,7 @@ import {
   WalletIcon,
 } from '@lucide/vue';
 import { useQuery, useQueryClient } from '@tanstack/vue-query';
-import { useLocalStorage } from '@vueuse/core';
+import { refDebounced, useLocalStorage } from '@vueuse/core';
 import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 
@@ -62,10 +79,17 @@ onMounted(() => {
 });
 
 const activeTab = ref<SectionFilter>('all');
-const receiptThreshold = ref(20000);
+const receiptThresholdInput = ref<number | string>(20000);
+const effectiveReceiptThreshold = computed(() => {
+  const raw = String(receiptThresholdInput.value ?? '').trim();
+  const num = Number(raw);
+  return raw !== '' && Number.isFinite(num) && num >= 0 ? num : 20000;
+});
+const debouncedReceiptThreshold = refDebounced(effectiveReceiptThreshold, 400);
 const savingProductId = ref<string | null>(null);
 const savingTxId = ref<string | null>(null);
 const openingTxId = ref<string | null>(null);
+const confirmDeleteTxId = ref<string | null>(null);
 const showDismissedDuplicates = ref(false);
 const showExcludedCategories = ref(false);
 
@@ -75,21 +99,59 @@ const strictDuplicateMatch = computed(() => userSettings.value?.dataQuality?.str
 const excludedReceiptCategoryIds = computed(() => userSettings.value?.dataQuality?.excludedReceiptCategoryIds ?? []);
 const dismissedDuplicateKeys = computed(() => userSettings.value?.dataQuality?.dismissedDuplicateKeys ?? []);
 
-// One-time migration: push any previously browser-local dismissed pairs to UserSettings so phone/desktop stay in sync
+let persistQueue: Promise<void> = Promise.resolve();
+
+const persistDataQuality = (
+  updater: (current: {
+    dismissedDuplicateKeys: string[];
+    excludedReceiptCategoryIds: string[];
+    strictDuplicateMatch: boolean;
+  }) => {
+    dismissedDuplicateKeys?: string[];
+    excludedReceiptCategoryIds?: string[];
+    strictDuplicateMatch?: boolean;
+  },
+): Promise<void> => {
+  const run = persistQueue.then(async () => {
+    const current = {
+      dismissedDuplicateKeys: userSettings.value?.dataQuality?.dismissedDuplicateKeys ?? [],
+      excludedReceiptCategoryIds: userSettings.value?.dataQuality?.excludedReceiptCategoryIds ?? [],
+      strictDuplicateMatch: userSettings.value?.dataQuality?.strictDuplicateMatch ?? true,
+    };
+    const patch = updater(current);
+    await patchUserSettingsAsync({
+      dataQuality: {
+        dismissedDuplicateKeys: patch.dismissedDuplicateKeys ?? current.dismissedDuplicateKeys,
+        excludedReceiptCategoryIds: patch.excludedReceiptCategoryIds ?? current.excludedReceiptCategoryIds,
+        strictDuplicateMatch: patch.strictDuplicateMatch ?? current.strictDuplicateMatch,
+      },
+    });
+  });
+  persistQueue = run.catch(() => undefined);
+  return run;
+};
+
+// One-time migration: push any previously browser-local dismissed pairs to UserSettings and clear legacy storage
 const hasMigratedLocal = ref(false);
 watch(
   () => userSettings.value,
   async (settings) => {
     if (!settings || hasMigratedLocal.value) return;
     hasMigratedLocal.value = true;
-    const serverKeys = settings.dataQuality?.dismissedDuplicateKeys ?? [];
-    if (serverKeys.length === 0 && legacyLocalDismissed.value.length > 0) {
-      await patchUserSettingsAsync({
-        dataQuality: {
-          ...settings.dataQuality,
-          dismissedDuplicateKeys: [...new Set(legacyLocalDismissed.value)],
-        },
-      }).catch(() => undefined);
+    if (legacyLocalDismissed.value.length > 0) {
+      const serverKeys = settings.dataQuality?.dismissedDuplicateKeys ?? [];
+      if (serverKeys.length === 0) {
+        try {
+          await persistDataQuality(() => ({
+            dismissedDuplicateKeys: [...new Set(legacyLocalDismissed.value)],
+          }));
+          legacyLocalDismissed.value = [];
+        } catch {
+          // Keep legacy local keys for retry on next load
+        }
+      } else {
+        legacyLocalDismissed.value = [];
+      }
     }
   },
   { immediate: true },
@@ -115,10 +177,10 @@ const pairKey = (pair: DataQualityDuplicatePair): string =>
     .join('|');
 
 const { data, isPending, isError, refetch, isFetching } = useQuery({
-  queryKey: ['stats', 'data-quality', receiptThreshold, strictDuplicateMatch, excludedReceiptCategoryIds],
+  queryKey: ['stats', 'data-quality', debouncedReceiptThreshold, strictDuplicateMatch, excludedReceiptCategoryIds],
   queryFn: () =>
     getDataQuality({
-      receiptThreshold: receiptThreshold.value,
+      receiptThreshold: debouncedReceiptThreshold.value,
       strictDuplicates: strictDuplicateMatch.value,
       excludedCategoryIds: excludedReceiptCategoryIds.value,
     }),
@@ -133,40 +195,22 @@ const tags = computed(() => tagsData.value ?? []);
 
 const dismissedSet = computed(() => new Set(dismissedDuplicateKeys.value));
 
+const dismissedDuplicates = computed<DataQualityDuplicatePair[]>(
+  () =>
+    (data.value as (DataQualityResponse & { dismissedDuplicates?: DataQualityDuplicatePair[] }) | undefined)
+      ?.dismissedDuplicates ?? [],
+);
+
 const visibleDuplicatePairs = computed(() => {
-  const all = data.value?.potentialDuplicates ?? [];
-  if (showDismissedDuplicates.value) return all;
-  return all.filter((pair) => !dismissedSet.value.has(pairKey(pair)));
+  const active = data.value?.potentialDuplicates ?? [];
+  if (!showDismissedDuplicates.value) return active;
+  return [...active, ...dismissedDuplicates.value];
 });
 
-const activeDuplicateCount = computed(() => {
-  const all = data.value?.potentialDuplicates ?? [];
-  const remainingShown = all.filter((pair) => !dismissedSet.value.has(pairKey(pair))).length;
-  const totalInDb = data.value?.counts.potentialDuplicates ?? all.length;
-  const truncatedBeyondLoaded = Math.max(0, totalInDb - all.length);
-  return remainingShown + truncatedBeyondLoaded;
-});
-
-const hiddenDuplicateCount = computed(() => {
-  const all = data.value?.potentialDuplicates ?? [];
-  return all.filter((pair) => dismissedSet.value.has(pairKey(pair))).length;
-});
-
-const adjustedScore = computed(() => {
-  if (!data.value) return 0;
-  // Cap duplicate penalty relief at the 25-point max duplicate penalty.
-  const originalDupPenalty = Math.min(25, data.value.counts.potentialDuplicates * 3);
-  const nextDupPenalty = Math.min(25, activeDuplicateCount.value * 3);
-  return Math.min(100, data.value.score + Math.max(0, originalDupPenalty - nextDupPenalty));
-});
-
-const adjustedTotalIssues = computed(() => {
-  if (!data.value) return 0;
-  return Math.max(0, data.value.totalIssues - hiddenDuplicateCount.value);
-});
+const hiddenDuplicateCount = computed(() => dismissedDuplicates.value.length);
 
 const scoreColor = computed(() => {
-  const s = adjustedScore.value;
+  const s = data.value?.score ?? 0;
   if (s >= 85) return 'text-emerald-500 border-emerald-500/40 bg-emerald-500/10';
   if (s >= 65) return 'text-amber-500 border-amber-500/40 bg-amber-500/10';
   return 'text-rose-500 border-rose-500/40 bg-rose-500/10';
@@ -175,24 +219,34 @@ const scoreColor = computed(() => {
 const summaryCards = computed(() => {
   if (!data.value) return [];
   const c = data.value.counts;
-  const activeDuplicates = activeDuplicateCount.value;
   return [
     { key: 'uncategorized' as const, count: c.uncategorized, label: t('analytics.dataQuality.sections.uncategorized'), icon: AlertTriangleIcon },
     { key: 'noPayee' as const, count: c.noPayee, label: t('analytics.dataQuality.sections.noPayee'), icon: StoreIcon },
     { key: 'products' as const, count: c.incompleteProducts, label: t('analytics.dataQuality.sections.products'), icon: PackageIcon },
     { key: 'transfers' as const, count: c.unlinkedPortfolioTransfers, label: t('analytics.dataQuality.sections.transfers'), icon: WalletIcon },
-    { key: 'duplicates' as const, count: activeDuplicates, label: t('analytics.dataQuality.sections.duplicates'), icon: CopyIcon },
+    { key: 'duplicates' as const, count: c.potentialDuplicates, label: t('analytics.dataQuality.sections.duplicates'), icon: CopyIcon },
     { key: 'noReceipt' as const, count: c.largeNoReceipt, label: t('analytics.dataQuality.sections.noReceipt'), icon: ReceiptTextIcon },
   ];
 });
 
-const controlClass =
-  'border-input bg-background text-foreground h-8 rounded-md border px-2 text-xs dark:[color-scheme:dark] focus:ring-primary focus:ring-1 focus:outline-none';
-const numberInputClass =
-  'border-input bg-background text-foreground h-8 w-28 rounded-md border px-2 text-xs tabular-nums dark:[color-scheme:dark] focus:ring-primary focus:ring-1 focus:outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none';
-
 const refreshAudit = async () => {
   await queryClient.invalidateQueries({ queryKey: ['stats', 'data-quality'] });
+};
+
+const invalidateAfterTxFix = async () => {
+  await Promise.all([
+    queryClient.invalidateQueries({ queryKey: [VUE_QUERY_GLOBAL_PREFIXES.transactionChange] }),
+    refreshAudit(),
+  ]);
+};
+
+const invalidateAfterProductFix = async () => {
+  await Promise.all([
+    queryClient.invalidateQueries({ queryKey: ['receipt-products'] }),
+    queryClient.invalidateQueries({ queryKey: ['receipt-analytics'] }),
+    queryClient.invalidateQueries({ queryKey: [VUE_QUERY_GLOBAL_PREFIXES.transactionChange] }),
+    refreshAudit(),
+  ]);
 };
 
 const openTransactionEditor = async (txId: string) => {
@@ -204,7 +258,12 @@ const openTransactionEditor = async (txId: string) => {
       addErrorNotification(t('analytics.dataQuality.loadTxFailed'));
       return;
     }
-    handleRecordClick([fullTx, undefined]);
+    let oppositeTx: TransactionModel | undefined;
+    if (fullTx.transferId) {
+      const legs = await loadTransactionsByTransferId(fullTx.transferId);
+      oppositeTx = legs.find((leg) => leg.id !== fullTx.id);
+    }
+    handleRecordClick([fullTx, oppositeTx]);
   } catch {
     addErrorNotification(t('analytics.dataQuality.loadTxFailed'));
   } finally {
@@ -214,7 +273,7 @@ const openTransactionEditor = async (txId: string) => {
 
 const handleDialogClose = async () => {
   closeDialog();
-  await refreshAudit();
+  await invalidateAfterTxFix();
 };
 
 const assignPayee = async (txId: string, payeeId: string | null) => {
@@ -226,7 +285,7 @@ const assignPayee = async (txId: string, payeeId: string | null) => {
       payeeId: payeeId as RecordId,
       payeeLocked: true,
     });
-    await refreshAudit();
+    await invalidateAfterTxFix();
     addSuccessNotification(t('analytics.dataQuality.payeeUpdated'));
   } catch {
     addErrorNotification(t('analytics.dataQuality.updateFailed'));
@@ -235,23 +294,9 @@ const assignPayee = async (txId: string, payeeId: string | null) => {
   }
 };
 
-const persistDataQuality = async (patch: {
-  dismissedDuplicateKeys?: string[];
-  excludedReceiptCategoryIds?: string[];
-  strictDuplicateMatch?: boolean;
-}) => {
-  await patchUserSettingsAsync({
-    dataQuality: {
-      dismissedDuplicateKeys: patch.dismissedDuplicateKeys ?? dismissedDuplicateKeys.value,
-      excludedReceiptCategoryIds: patch.excludedReceiptCategoryIds ?? excludedReceiptCategoryIds.value,
-      strictDuplicateMatch: patch.strictDuplicateMatch ?? strictDuplicateMatch.value,
-    },
-  });
-};
-
 const toggleStrictDuplicateMatch = async () => {
   try {
-    await persistDataQuality({ strictDuplicateMatch: !strictDuplicateMatch.value });
+    await persistDataQuality((current) => ({ strictDuplicateMatch: !current.strictDuplicateMatch }));
     await refreshAudit();
   } catch {
     addErrorNotification(t('analytics.dataQuality.updateFailed'));
@@ -259,11 +304,13 @@ const toggleStrictDuplicateMatch = async () => {
 };
 
 const toggleExcludedReceiptCategory = async (categoryId: string) => {
-  const current = new Set(excludedReceiptCategoryIds.value);
-  if (current.has(categoryId)) current.delete(categoryId);
-  else current.add(categoryId);
   try {
-    await persistDataQuality({ excludedReceiptCategoryIds: [...current] });
+    await persistDataQuality((current) => {
+      const next = new Set(current.excludedReceiptCategoryIds);
+      if (next.has(categoryId)) next.delete(categoryId);
+      else next.add(categoryId);
+      return { excludedReceiptCategoryIds: [...next] };
+    });
     await refreshAudit();
   } catch {
     addErrorNotification(t('analytics.dataQuality.updateFailed'));
@@ -272,23 +319,24 @@ const toggleExcludedReceiptCategory = async (categoryId: string) => {
 
 const dismissDuplicatePair = async (pair: DataQualityDuplicatePair) => {
   const key = pairKey(pair);
-  if (!dismissedSet.value.has(key)) {
-    const next = [...dismissedDuplicateKeys.value, key];
-    try {
-      await persistDataQuality({ dismissedDuplicateKeys: next });
-      legacyLocalDismissed.value = next;
-    } catch {
-      addErrorNotification(t('analytics.dataQuality.updateFailed'));
-    }
+  try {
+    await persistDataQuality((current) => {
+      if (current.dismissedDuplicateKeys.includes(key)) return {};
+      return { dismissedDuplicateKeys: [...current.dismissedDuplicateKeys, key] };
+    });
+    await refreshAudit();
+  } catch {
+    addErrorNotification(t('analytics.dataQuality.updateFailed'));
   }
 };
 
 const restoreDuplicatePair = async (pair: DataQualityDuplicatePair) => {
   const key = pairKey(pair);
-  const next = dismissedDuplicateKeys.value.filter((k) => k !== key);
   try {
-    await persistDataQuality({ dismissedDuplicateKeys: next });
-    legacyLocalDismissed.value = next;
+    await persistDataQuality((current) => ({
+      dismissedDuplicateKeys: current.dismissedDuplicateKeys.filter((k) => k !== key),
+    }));
+    await refreshAudit();
   } catch {
     addErrorNotification(t('analytics.dataQuality.updateFailed'));
   }
@@ -296,34 +344,34 @@ const restoreDuplicatePair = async (pair: DataQualityDuplicatePair) => {
 
 const resetDismissedDuplicates = async () => {
   try {
-    await persistDataQuality({ dismissedDuplicateKeys: [] });
-    legacyLocalDismissed.value = [];
+    await persistDataQuality(() => ({ dismissedDuplicateKeys: [] }));
     showDismissedDuplicates.value = false;
+    await refreshAudit();
   } catch {
     addErrorNotification(t('analytics.dataQuality.updateFailed'));
   }
 };
 
 const dismissAllVisibleDuplicates = async () => {
-  const next = new Set(dismissedDuplicateKeys.value);
-  for (const pair of data.value?.potentialDuplicates ?? []) {
-    next.add(pairKey(pair));
-  }
-  const arr = [...next];
+  const visibleKeys = (data.value?.potentialDuplicates ?? []).map(pairKey);
   try {
-    await persistDataQuality({ dismissedDuplicateKeys: arr });
-    legacyLocalDismissed.value = arr;
+    await persistDataQuality((current) => ({
+      dismissedDuplicateKeys: [...new Set([...current.dismissedDuplicateKeys, ...visibleKeys])],
+    }));
+    await refreshAudit();
   } catch {
     addErrorNotification(t('analytics.dataQuality.updateFailed'));
   }
 };
 
-const handleDeleteDuplicateTx = async (txId: string) => {
-  if (!window.confirm(t('analytics.dataQuality.confirmDelete'))) return;
+const confirmDeleteTx = async () => {
+  const txId = confirmDeleteTxId.value;
+  if (!txId) return;
+  confirmDeleteTxId.value = null;
   savingTxId.value = txId;
   try {
     await deleteTransaction(txId);
-    await refreshAudit();
+    await invalidateAfterTxFix();
     addSuccessNotification(t('analytics.dataQuality.txDeleted'));
   } catch {
     addErrorNotification(t('analytics.dataQuality.updateFailed'));
@@ -340,7 +388,7 @@ const setProductCategory = async (product: DataQualityProductItem, category: { i
       productId: product.id,
       categoryId: category.id,
     });
-    await refreshAudit();
+    await invalidateAfterProductFix();
     addSuccessNotification(t('analytics.dataQuality.productUpdated'));
   } catch {
     addErrorNotification(t('analytics.dataQuality.productUpdateFailed'));
@@ -349,16 +397,15 @@ const setProductCategory = async (product: DataQualityProductItem, category: { i
   }
 };
 
-const setProductUnit = async (product: DataQualityProductItem, event: Event) => {
-  const value = (event.target as HTMLSelectElement).value as BaseProductUnit | '';
-  if (!value) return;
+const setProductUnit = async (product: DataQualityProductItem, value: unknown) => {
+  if (typeof value !== 'string' || !value) return;
   savingProductId.value = product.id;
   try {
     await updateProduct({
       productId: product.id,
-      defaultUnit: value,
+      defaultUnit: value as BaseProductUnit,
     });
-    await refreshAudit();
+    await invalidateAfterProductFix();
     addSuccessNotification(t('analytics.dataQuality.productUpdated'));
   } catch {
     addErrorNotification(t('analytics.dataQuality.productUpdateFailed'));
@@ -367,9 +414,8 @@ const setProductUnit = async (product: DataQualityProductItem, event: Event) => 
   }
 };
 
-const addTagToProduct = async (product: DataQualityProductItem, event: Event) => {
-  const tagId = (event.target as HTMLSelectElement).value;
-  if (!tagId) return;
+const addTagToProduct = async (product: DataQualityProductItem, tagId: unknown) => {
+  if (typeof tagId !== 'string' || !tagId) return;
   savingProductId.value = product.id;
   try {
     const nextTagIds = [...new Set([...product.tagIds, tagId])];
@@ -377,7 +423,7 @@ const addTagToProduct = async (product: DataQualityProductItem, event: Event) =>
       productId: product.id,
       tagIds: nextTagIds,
     });
-    await refreshAudit();
+    await invalidateAfterProductFix();
     addSuccessNotification(t('analytics.dataQuality.productUpdated'));
   } catch {
     addErrorNotification(t('analytics.dataQuality.productUpdateFailed'));
@@ -397,7 +443,7 @@ const addTagToProduct = async (product: DataQualityProductItem, event: Event) =>
             v-if="data"
             :class="cn('flex size-16 shrink-0 flex-col items-center justify-center rounded-2xl border', scoreColor)"
           >
-            <span class="text-2xl font-extrabold tabular-nums leading-none">{{ adjustedScore }}</span>
+            <span class="text-2xl font-extrabold tabular-nums leading-none">{{ data.score }}</span>
             <span class="text-[10px] font-medium opacity-80">/ 100</span>
           </div>
           <div>
@@ -406,7 +452,7 @@ const addTagToProduct = async (product: DataQualityProductItem, event: Event) =>
               <span>{{ t('analytics.dataQuality.scoreTitle') }}</span>
             </div>
             <p v-if="data" class="text-muted-foreground text-xs">
-              {{ t('analytics.dataQuality.scoreSubtitle', { count: adjustedTotalIssues }) }}
+              {{ t('analytics.dataQuality.scoreSubtitle', { count: data.totalIssues }) }}
             </p>
           </div>
         </div>
@@ -414,12 +460,12 @@ const addTagToProduct = async (product: DataQualityProductItem, event: Event) =>
         <div class="flex flex-wrap items-center gap-2">
           <label class="text-muted-foreground flex items-center gap-2 text-xs">
             <span>{{ t('analytics.dataQuality.receiptThresholdLabel') }}:</span>
-            <input
-              v-model.number="receiptThreshold"
+            <InputField
+              v-model="receiptThresholdInput"
               type="number"
-              min="0"
-              step="5000"
-              :class="numberInputClass"
+              size="xs"
+              only-positive
+              class="w-28"
             />
           </label>
           <Button size="sm" variant="outline" :disabled="isFetching" @click="refetch()">
@@ -427,7 +473,7 @@ const addTagToProduct = async (product: DataQualityProductItem, event: Event) =>
             {{ t('analytics.dataQuality.refresh') }}
           </Button>
           <Button
-            v-if="hiddenDuplicateCount > 0"
+            v-if="hiddenDuplicateCount > 0 || dismissedDuplicateKeys.length > 0"
             size="sm"
             variant="outline"
             @click="resetDismissedDuplicates"
@@ -530,27 +576,35 @@ const addTagToProduct = async (product: DataQualityProductItem, event: Event) =>
                 />
               </div>
 
-              <select
+              <Select
                 v-if="product.missing.includes('unit')"
+                :model-value="''"
                 :disabled="savingProductId === product.id"
-                :class="controlClass"
-                @change="(e) => setProductUnit(product, e)"
+                @update:model-value="(val) => setProductUnit(product, val)"
               >
-                <option value="">{{ t('analytics.dataQuality.pickUnit') }}</option>
-                <option value="pcs">{{ t('analytics.receiptItems.units.pcs') }}</option>
-                <option value="kg">{{ t('analytics.receiptItems.units.kg') }}</option>
-                <option value="l">{{ t('analytics.receiptItems.units.l') }}</option>
-              </select>
+                <SelectTrigger class="h-8 w-32 text-xs">
+                  <SelectValue :placeholder="t('analytics.dataQuality.pickUnit')" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="pcs">{{ t('analytics.receiptItems.units.pcs') }}</SelectItem>
+                  <SelectItem value="kg">{{ t('analytics.receiptItems.units.kg') }}</SelectItem>
+                  <SelectItem value="l">{{ t('analytics.receiptItems.units.l') }}</SelectItem>
+                </SelectContent>
+              </Select>
 
-              <select
+              <Select
                 v-if="product.missing.includes('tag') && tags.length > 0"
+                :model-value="''"
                 :disabled="savingProductId === product.id"
-                :class="controlClass"
-                @change="(e) => addTagToProduct(product, e)"
+                @update:model-value="(val) => addTagToProduct(product, val)"
               >
-                <option value="">{{ t('analytics.dataQuality.pickTag') }}</option>
-                <option v-for="tag in tags" :key="tag.id" :value="tag.id">{{ tag.name }}</option>
-              </select>
+                <SelectTrigger class="h-8 w-36 text-xs">
+                  <SelectValue :placeholder="t('analytics.dataQuality.pickTag')" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem v-for="tag in tags" :key="tag.id" :value="tag.id">{{ tag.name }}</SelectItem>
+                </SelectContent>
+              </Select>
             </div>
           </div>
         </div>
@@ -614,7 +668,7 @@ const addTagToProduct = async (product: DataQualityProductItem, event: Event) =>
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 class="text-sm font-semibold">
-              {{ t('analytics.dataQuality.sections.duplicates') }} ({{ activeDuplicateCount }})
+              {{ t('analytics.dataQuality.sections.duplicates') }} ({{ data.counts.potentialDuplicates }})
             </h3>
             <p class="text-muted-foreground text-xs">
               {{ t('analytics.dataQuality.hints.duplicates') }}
@@ -733,7 +787,7 @@ const addTagToProduct = async (product: DataQualityProductItem, event: Event) =>
                     class="h-7 w-7 p-0 text-rose-500 hover:text-rose-500"
                     :disabled="savingTxId === tx.id"
                     :title="t('analytics.dataQuality.deleteTx')"
-                    @click="handleDeleteDuplicateTx(tx.id)"
+                    @click="confirmDeleteTxId = tx.id"
                   >
                     <Trash2Icon class="size-3.5" />
                   </Button>
@@ -891,12 +945,23 @@ const addTagToProduct = async (product: DataQualityProductItem, event: Event) =>
       </Card>
 
       <!-- All clean state -->
-      <Card v-if="adjustedTotalIssues === 0 && data.counts.largeNoReceipt === 0" class="flex flex-col items-center gap-2 p-8 text-center">
+      <Card v-if="data.totalIssues === 0 && data.counts.largeNoReceipt === 0" class="flex flex-col items-center gap-2 p-8 text-center">
         <CheckCircle2Icon class="size-10 text-emerald-500" />
         <p class="text-base font-semibold">{{ t('analytics.dataQuality.allCleanTitle') }}</p>
         <p class="text-muted-foreground text-sm">{{ t('analytics.dataQuality.allCleanDescription') }}</p>
       </Card>
     </template>
+
+    <ResponsiveAlertDialog
+      :open="Boolean(confirmDeleteTxId)"
+      confirm-variant="destructive"
+      :confirm-disabled="Boolean(savingTxId)"
+      @update:open="(val) => { if (!val) confirmDeleteTxId = null; }"
+      @confirm="confirmDeleteTx"
+    >
+      <template #title>{{ t('analytics.dataQuality.deleteTx') }}</template>
+      <template #description>{{ t('analytics.dataQuality.confirmDelete') }}</template>
+    </ResponsiveAlertDialog>
 
     <!-- Real transaction detail/edit modal -->
     <TransactionDetailsModal v-model:open="isDialogVisible" :mobile="isMobile">

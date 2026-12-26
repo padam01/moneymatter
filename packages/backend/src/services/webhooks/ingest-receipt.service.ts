@@ -3,7 +3,7 @@ import { Unauthorized, ValidationError } from '@js/errors';
 import { logger } from '@js/utils/logger';
 import PendingEmailReceipts from '@models/pending-email-receipts.model';
 import TransactionWebhooks from '@models/transaction-webhooks.model';
-import Transactions from '@models/transactions.model';
+import { findOneTransaction } from '@models/transactions-query';
 import { detectMimeType, sanitizeFilename } from '@services/attachments/attachments.service';
 import { deleteObject, putObject } from '@services/attachments/storage';
 import crypto from 'node:crypto';
@@ -154,8 +154,11 @@ export const ingestWebhookReceipt = async ({
     });
   }
 
-  const existingLegacyTx = await Transactions.findOne({
-    where: { userId: webhook.userId, externalReference },
+  const existingLegacyTx = await findOneTransaction({
+    planned: 'include',
+    access: { creator: webhook.userId },
+    balanceAdjustments: 'include',
+    where: { externalReference },
     attributes: ['id'],
   });
   if (existingLegacyTx) {

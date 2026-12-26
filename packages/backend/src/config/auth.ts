@@ -193,11 +193,10 @@ export const auth = betterAuth({
     // Cost 12 follows OWASP 2026 guidance.
     password: {
       hash: async (password: string) => {
-        const salt = bcrypt.genSaltSync(12);
-        return bcrypt.hashSync(password, salt);
+        return bcrypt.hash(password, 12);
       },
       verify: async ({ password, hash }: { password: string; hash: string }) => {
-        return bcrypt.compareSync(password, hash);
+        return bcrypt.compare(password, hash);
       },
     },
     revokeSessionsOnPasswordReset: true,

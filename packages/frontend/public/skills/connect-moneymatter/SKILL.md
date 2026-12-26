@@ -62,6 +62,7 @@ user didn't grant its toolset; ask them to reconnect the app and tick it.
 | `loans-vehicles`   | `toolset:loans-vehicles`   | Loans and vehicles                                                                                       |
 | `currencies`       | `toolset:currencies`       | User currencies and exchange rates                                                                       |
 | `imports`          | `toolset:imports`          | Import batches (list, undo), bank connections (status, unlink an account), sharing (read only)           |
+| `receipt-items`    | `toolset:receipt-items`    | Receipt line items, product groups, aliases, brands, price analytics, category presets, split/tag sync   |
 
 The server card gives each tool's toolset in its `toolset` field.
 

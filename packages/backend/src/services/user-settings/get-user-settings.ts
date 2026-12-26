@@ -23,7 +23,7 @@ export const getStoredUserSettings = ({ userId }: { userId: number }): Promise<R
 
 export const getUserSettings = async ({ userId }: { userId: number }): Promise<RedactedSettingsSchema> => {
   const stored = await getStoredUserSettings({ userId });
-  const defaults = getDefaultValue(ZodSettingsSchema);
+  const defaults = redactKeyMaterial({ settings: getDefaultValue(ZodSettingsSchema) });
 
   if (!stored) {
     return defaults;

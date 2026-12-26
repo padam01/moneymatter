@@ -1,5 +1,7 @@
 import {
+  ACCOUNT_CATEGORIES,
   ACCOUNT_STATUSES,
+  type RecordId,
   TRANSACTION_TYPES,
   WIDGET_SUMMARY_FIELDS,
   type WidgetBudgetLine,
@@ -14,13 +16,15 @@ import { Unauthorized } from '@js/errors';
 import Accounts from '@models/accounts.model';
 import BudgetPlans from '@models/budget-plans.model';
 import TransactionWebhooks from '@models/transaction-webhooks.model';
-import Transactions from '@models/transactions.model';
+import { findTransactions } from '@models/transactions-query';
 import { getBaseCurrency } from '@models/users-currencies.model';
 import { redisClient } from '@root/redis-client';
 import { getPeriodView } from '@services/budget-plans/get-period-view';
 import { listPeriods } from '@services/budget-plans/list-periods';
 import { getPortfolioSummaries } from '@services/investments/portfolios/get-portfolio-summaries.service';
+import { getAccessibleAccountIdsForUser } from '@services/sharing/auth/get-accessible-account-ids.service';
 import { statsTransactions } from '@services/stats/stats-transactions';
+import { getUserSettings } from '@services/user-settings/get-user-settings';
 import crypto from 'node:crypto';
 import { Op } from 'sequelize';
 
@@ -82,11 +86,16 @@ const roundAmount = (value: number, decimals: number): number => {
   return Math.round(value * factor) / factor;
 };
 
-const formatValue = (value: number, kind: 'currency' | 'percent' | 'count', currency: string): string => {
+const formatValue = (
+  value: number,
+  kind: 'currency' | 'percent' | 'count',
+  currency: string,
+  decimals: number,
+  locale: string,
+): string => {
   if (kind === 'percent') return `${value.toFixed(1)}%`;
   if (kind === 'count') return `${Math.round(value)}`;
-  const decimals = currency === 'HUF' || currency === 'JPY' ? 0 : 2;
-  const num = new Intl.NumberFormat('hu-HU', {
+  const num = new Intl.NumberFormat(locale, {
     minimumFractionDigits: decimals,
     maximumFractionDigits: decimals,
   }).format(value);
@@ -130,12 +139,14 @@ const loadCurrentBudgetSnapshot = async ({
   todayStr,
   decimals,
   currency,
+  locale,
 }: {
   userId: number;
   timezone: string;
   todayStr: string;
   decimals: number;
   currency: string;
+  locale: string;
 }): Promise<WidgetBudgetSnapshot | null> => {
   const plan = await BudgetPlans.findOne({
     where: { userId },
@@ -153,8 +164,8 @@ const loadCurrentBudgetSnapshot = async ({
 
   const view = await getPeriodView({
     userId,
-    planId: plan.id,
-    periodId: currentPeriod.id,
+    planId: plan.id as RecordId,
+    periodId: currentPeriod.id as RecordId,
     timezone,
   });
 
@@ -190,9 +201,9 @@ const loadCurrentBudgetSnapshot = async ({
         available: lineAvailable,
         usagePct: lineUsagePct,
         overspent,
-        formattedSpent: formatValue(lineSpent, 'currency', currency),
-        formattedLimit: formatValue(lineLimit, 'currency', currency),
-        formattedAvailable: formatValue(lineAvailable, 'currency', currency),
+        formattedSpent: formatValue(lineSpent, 'currency', currency, decimals, locale),
+        formattedLimit: formatValue(lineLimit, 'currency', currency, decimals, locale),
+        formattedAvailable: formatValue(lineAvailable, 'currency', currency, decimals, locale),
       };
     })
     .sort((a, b) => {
@@ -213,11 +224,11 @@ const loadCurrentBudgetSnapshot = async ({
     readyToAssign,
     overspentCount,
     overspentTotal: rOverspentTotal,
-    formattedAssigned: formatValue(assigned, 'currency', currency),
-    formattedSpent: formatValue(spent, 'currency', currency),
-    formattedRemaining: formatValue(remaining, 'currency', currency),
-    formattedReadyToAssign: formatValue(readyToAssign, 'currency', currency),
-    formattedOverspentTotal: formatValue(rOverspentTotal, 'currency', currency),
+    formattedAssigned: formatValue(assigned, 'currency', currency, decimals, locale),
+    formattedSpent: formatValue(spent, 'currency', currency, decimals, locale),
+    formattedRemaining: formatValue(remaining, 'currency', currency, decimals, locale),
+    formattedReadyToAssign: formatValue(readyToAssign, 'currency', currency, decimals, locale),
+    formattedOverspentTotal: formatValue(rOverspentTotal, 'currency', currency, decimals, locale),
     lines,
   };
 };
@@ -268,13 +279,16 @@ export const getWidgetSummaryByToken = async ({
   const todayStr = toZonedDateString({ date: new Date(), timezone });
   const monthStartStr = `${todayStr.slice(0, 7)}-01`;
 
-  const [{ decimals }, baseCurrency, activeAccounts, monthStats, portfolioSummaries, plannedRows] =
+  const accessibleAccountIds = await getAccessibleAccountIdsForUser({ userId });
+
+  const [{ decimals, code: basePrecisionCode }, baseCurrency, userSettings, activeAccounts, monthStats, portfolioSummaries, plannedRows] =
     await Promise.all([
       getReportBaseCurrencyPrecision({ userId }),
       getBaseCurrency({ userId }),
+      getUserSettings({ userId }),
       Accounts.findAll({
-        where: { userId, status: ACCOUNT_STATUSES.active },
-        attributes: ['refCurrentBalance', 'excludeFromStats'],
+        where: { id: { [Op.in]: accessibleAccountIds }, status: ACCOUNT_STATUSES.active },
+        attributes: ['refCurrentBalance', 'excludeFromStats', 'accountCategory'],
       }),
       statsTransactions({
         access: { accessibleTo: userId },
@@ -292,16 +306,25 @@ export const getWidgetSummaryByToken = async ({
       }),
       needsPortfolio ? getPortfolioSummaries({ userId }).catch(() => []) : Promise.resolve([]),
       needsPlanned
-        ? Transactions.findAll({
-            where: { userId, isPlanned: true },
+        ? findTransactions({
+            planned: 'only',
+            access: 'unscoped-internal',
+            balanceAdjustments: 'exclude',
+            transfers: 'exclude',
+            completeness: 'all',
+            where: {
+              accountId: { [Op.in]: accessibleAccountIds },
+            },
+            include: [{ model: Accounts, where: { excludeFromStats: false }, attributes: [] }],
             attributes: ['refAmount', 'transactionType'],
           })
         : Promise.resolve([]),
     ]);
 
-  const currency = baseCurrency?.currencyCode ?? 'HUF';
+  const locale = userSettings.locale || 'en';
+  const currency = basePrecisionCode ?? baseCurrency?.currencyCode ?? 'HUF';
   const budget = needsBudget
-    ? await loadCurrentBudgetSnapshot({ userId, timezone, todayStr, decimals, currency }).catch(() => null)
+    ? await loadCurrentBudgetSnapshot({ userId, timezone, todayStr, decimals, currency, locale }).catch(() => null)
     : null;
 
   let todayIncome = 0;
@@ -322,9 +345,15 @@ export const getWidgetSummaryByToken = async ({
     }
   }
 
+  const NON_LIQUID_CATEGORIES = new Set<string>([
+    ACCOUNT_CATEGORIES.loan,
+    ACCOUNT_CATEGORIES.vehicle,
+    ACCOUNT_CATEGORIES.asset,
+  ]);
+
   let liquidBalance = 0;
   for (const acc of activeAccounts) {
-    if (!acc.excludeFromStats) {
+    if (!acc.excludeFromStats && !NON_LIQUID_CATEGORIES.has(acc.accountCategory)) {
       liquidBalance += acc.refCurrentBalance.toNumber();
     }
   }
@@ -379,7 +408,7 @@ export const getWidgetSummaryByToken = async ({
       key: field,
       label: meta.label,
       value,
-      formatted: formatValue(value, meta.kind, currency),
+      formatted: formatValue(value, meta.kind, currency, decimals, locale),
       kind: meta.kind,
     });
   }

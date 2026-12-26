@@ -479,7 +479,9 @@ export const getDataQuality = async ({
   const params: Record<string, string | number | boolean> = {};
   if (receiptThreshold !== undefined) params.receiptThreshold = receiptThreshold;
   if (strictDuplicates !== undefined) params.strictDuplicates = String(strictDuplicates);
-  if (excludedCategoryIds !== undefined) params.excludedCategoryIds = excludedCategoryIds.join(',');
+  if (excludedCategoryIds !== undefined) {
+    params.excludedCategoryIds = excludedCategoryIds.length > 0 ? excludedCategoryIds.join(',') : '__none__';
+  }
   return api.get('/stats/data-quality', Object.keys(params).length ? params : undefined);
 };
 

@@ -18,7 +18,7 @@ export const storagePrefix = ({ userId }: { userId: number }) => `${userId}/`;
 /** Blob path for an attachment row; the orphan sweep matches stored keys against this shape. */
 export const storageKey = ({ userId, id }: { userId: number; id: string }) => `${storagePrefix({ userId })}${id}`;
 
-export const STORAGE_KEY_PATTERN = /^\d+\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const STORAGE_KEY_PATTERN = /^(?:email-inbox\/)?\d+\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** S3-compatible storage (Cloudflare R2) is used whenever a bucket is configured; disk otherwise. */
 const bucket = (): string | undefined => process.env.ATTACHMENTS_S3_BUCKET || undefined;
@@ -138,22 +138,26 @@ export const listObjects = async ({ prefix }: { prefix?: string } = {}): Promise
     return objects;
   }
 
-  // Every key has exactly two path levels, so a two-level walk covers the whole root.
+  // Walk local attachment directories recursively so both 2-segment (<userId>/<id>)
+  // and 3-segment (email-inbox/<userId>/<id>) keys are discovered.
   const root = localRoot();
-  const userDirs = await fsp.readdir(root, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
-    if (error.code === 'ENOENT') return [];
-    throw error;
-  });
-  for (const userDir of userDirs) {
-    if (!userDir.isDirectory()) continue;
-    const files = await fsp.readdir(path.join(root, userDir.name), { withFileTypes: true });
-    for (const file of files) {
-      if (!file.isFile()) continue;
-      const stat = await fsp.stat(path.join(root, userDir.name, file.name));
-      const key = `${userDir.name}/${file.name}`;
-      if (prefix && !key.startsWith(prefix)) continue;
-      objects.push({ key, lastModified: stat.mtime, size: stat.size });
+  const walk = async (dir: string, relPrefix: string): Promise<void> => {
+    const entries = await fsp.readdir(dir, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return [];
+      throw error;
+    });
+    for (const entry of entries) {
+      const fullPath = path.join(dir, entry.name);
+      const key = relPrefix ? `${relPrefix}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        await walk(fullPath, key);
+      } else if (entry.isFile()) {
+        if (prefix && !key.startsWith(prefix)) continue;
+        const stat = await fsp.stat(fullPath);
+        objects.push({ key, lastModified: stat.mtime, size: stat.size });
+      }
     }
-  }
+  };
+  await walk(root, '');
   return objects;
 };

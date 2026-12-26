@@ -5,10 +5,12 @@ import {
   listCoolingOffItems,
   resolveCoolingOffItem,
 } from '@/api/cooling-off';
+import ResponsiveAlertDialog from '@/components/common/responsive-alert-dialog.vue';
 import InputField from '@/components/fields/input-field.vue';
 import { Button } from '@/components/lib/ui/button';
 import { Callout } from '@/components/lib/ui/callout';
 import { Card } from '@/components/lib/ui/card';
+import { useExchangeRates } from '@/composable/data-queries/currencies';
 import { notifyMutationError } from '@/composable/data-queries/use-invalidating-mutation';
 import { useFormatCurrency } from '@/composable/formatters';
 import { useWorkHours } from '@/composable/use-work-hours';
@@ -31,6 +33,7 @@ const { t } = useI18n();
 const router = useRouter();
 const { formatBaseCurrency, formatAmountByCurrencyCode } = useFormatCurrency();
 const { formatWorkHours } = useWorkHours();
+const { convert: convertCurrency } = useExchangeRates();
 const queryClient = useQueryClient();
 
 const name = ref('');
@@ -38,6 +41,7 @@ const amount = ref<number | string>('');
 const waitHours = ref(48);
 const note = ref('');
 const nowMs = ref(Date.now());
+const confirmDeleteId = ref<string | null>(null);
 
 let ticker: ReturnType<typeof setInterval> | null = null;
 onMounted(() => {
@@ -79,25 +83,47 @@ const deleteMutation = useMutation({
   onError: (error) => notifyMutationError({ error, fallbackKey: 'errors.api.unexpectedError' }),
 });
 
-const openInSimulator = (item: { name: string; amount: number }) => {
+const openInSimulator = (item: { name: string; amount: number; currencyCode: string }) => {
+  const baseCurrency = data.value?.currencyCode;
+  let simAmount = item.amount;
+  if (baseCurrency && item.currencyCode !== baseCurrency) {
+    const converted = convertCurrency({
+      amount: item.amount,
+      from: item.currencyCode,
+      to: baseCurrency,
+    });
+    if (converted !== null) simAmount = converted;
+  }
   router.push({
     name: ROUTES_NAMES.analyticsSimulator,
     query: {
       name: item.name,
-      amount: String(item.amount),
+      amount: String(simAmount),
     },
   });
 };
 
-const handleAdd = () => {
+const isFormValid = computed(() => {
   const numAmount = Number(amount.value);
-  if (!name.value.trim() || !Number.isFinite(numAmount) || numAmount <= 0) return;
+  return name.value.trim().length > 0 && Number.isFinite(numAmount) && numAmount > 0;
+});
+
+const handleAdd = () => {
+  if (!isFormValid.value) return;
+  const numAmount = Number(amount.value);
   createMutation.mutate({
     name: name.value.trim(),
     amount: numAmount,
     waitHours: waitHours.value,
     note: note.value.trim() || null,
   });
+};
+
+const confirmDelete = () => {
+  if (!confirmDeleteId.value) return;
+  const id = confirmDeleteId.value;
+  confirmDeleteId.value = null;
+  deleteMutation.mutate({ id });
 };
 
 const waitingItems = computed(() =>
@@ -213,7 +239,7 @@ const formatCountdown = (unlockAt: string): { unlocked: boolean; label: string }
             <Button
               class="w-full"
               size="sm"
-              :disabled="createMutation.isPending.value"
+              :disabled="!isFormValid || createMutation.isPending.value"
               @click="handleAdd"
             >
               <HourglassIcon class="mr-1.5 size-3.5" />
@@ -296,7 +322,7 @@ const formatCountdown = (unlockAt: string): { unlocked: boolean; label: string }
                 variant="ghost"
                 class="ml-auto"
                 :disabled="deleteMutation.isPending.value"
-                @click="deleteMutation.mutate({ id: item.id })"
+                @click="confirmDeleteId = item.id"
               >
                 <Trash2Icon class="size-3.5" />
               </Button>
@@ -333,7 +359,7 @@ const formatCountdown = (unlockAt: string): { unlocked: boolean; label: string }
                 size="icon-sm"
                 variant="ghost"
                 :disabled="deleteMutation.isPending.value"
-                @click="deleteMutation.mutate({ id: item.id })"
+                @click="confirmDeleteId = item.id"
               >
                 <Trash2Icon class="size-3.5" />
               </Button>
@@ -342,5 +368,16 @@ const formatCountdown = (unlockAt: string): { unlocked: boolean; label: string }
         </div>
       </Card>
     </template>
+
+    <ResponsiveAlertDialog
+      :open="Boolean(confirmDeleteId)"
+      confirm-variant="destructive"
+      :confirm-disabled="deleteMutation.isPending.value"
+      @update:open="(val) => { if (!val) confirmDeleteId = null; }"
+      @confirm="confirmDelete"
+    >
+      <template #title>{{ $t('analytics.coolingOff.confirmDeleteTitle') }}</template>
+      <template #description>{{ $t('analytics.coolingOff.confirmDeleteDescription') }}</template>
+    </ResponsiveAlertDialog>
   </div>
 </template>

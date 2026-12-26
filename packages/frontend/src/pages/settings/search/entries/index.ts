@@ -12,6 +12,7 @@ import { LANGUAGE_ENTRIES } from './language';
 import { NOTIFICATION_ENTRIES } from './notifications';
 import { PAYEES_ENTRIES } from './payees';
 import { PLAN_BILLING_ENTRIES } from './plan-billing';
+import { PRODUCT_GROUPS_ENTRIES } from './product-groups';
 import { SECURITY_ENTRIES } from './security';
 import { SHARING_ENTRIES } from './sharing';
 import { TAB_ENTRIES } from './tabs';
@@ -30,6 +31,7 @@ export const SETTINGS_SEARCH_ENTRIES: SettingsSearchEntry[] = [
   ...CATEGORIES_ENTRIES,
   ...TAGS_ENTRIES,
   ...PAYEES_ENTRIES,
+  ...PRODUCT_GROUPS_ENTRIES,
   ...CURRENCIES_ENTRIES,
   ...CUSTOM_INVESTMENTS_ENTRIES,
   ...BANK_SYNC_ENTRIES,

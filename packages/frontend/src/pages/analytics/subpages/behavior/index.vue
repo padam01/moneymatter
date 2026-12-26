@@ -44,12 +44,12 @@ const { data, isPending, isError, refetch } = useQuery({
 
 const maxPaydayTotal = computed(() => {
   if (!data.value?.paydayCurve.length) return 1;
-  return Math.max(1, ...data.value.paydayCurve.map((p) => p.avgTotal));
+  return Math.max(1e-9, ...data.value.paydayCurve.map((p) => p.avgTotal));
 });
 
 const maxCellWant = computed(() => {
   if (!data.value?.heatmap.length) return 1;
-  return Math.max(1, ...data.value.heatmap.map((c) => c.wantAmount));
+  return Math.max(1e-9, ...data.value.heatmap.map((c) => c.wantAmount));
 });
 
 const cellMap = computed(() => {
@@ -111,9 +111,9 @@ const filterLabel = computed(() => {
   if (!f) return t('analytics.behavior.drilldown.defaultHint');
   if (f.kind === 'payday') return `D+${f.dayOffset}`;
   if (f.kind === 'cell') {
-    return `${t(`analytics.behavior.days.${f.dayOfWeek}`)} ${t(`analytics.behavior.slots.${f.slot}`)} (Want)`;
+    return `${t(`analytics.behavior.days.${f.dayOfWeek}`)} ${t(`analytics.behavior.slots.${f.slot}`)} (${t('analytics.behavior.paydayLegend.want')})`;
   }
-  return `${f.payee} (Want)`;
+  return `${f.payee} (${t('analytics.behavior.paydayLegend.want')})`;
 });
 
 const filteredTransactions = computed(() => {
@@ -270,9 +270,9 @@ const filteredTransactions = computed(() => {
         >
           <div class="font-semibold">D+{{ hoveredBar.dayOffset }} ({{ hoveredBar.txCount }} tx)</div>
           <div class="text-muted-foreground mt-0.5 space-y-0.5">
-            <div>Total avg: <span class="text-foreground font-medium">{{ formatBaseCurrency(hoveredBar.avgTotal) }}</span></div>
-            <div>Want: <span class="font-medium text-rose-400">{{ formatBaseCurrency(hoveredBar.avgWant) }}</span></div>
-            <div>Need: <span class="font-medium text-emerald-400">{{ formatBaseCurrency(hoveredBar.avgNeed) }}</span></div>
+            <div>{{ t('analytics.behavior.totalAvg') }}: <span class="text-foreground font-medium">{{ formatBaseCurrency(hoveredBar.avgTotal) }}</span></div>
+            <div>{{ t('analytics.behavior.paydayLegend.want') }}: <span class="font-medium text-rose-400">{{ formatBaseCurrency(hoveredBar.avgWant) }}</span></div>
+            <div>{{ t('analytics.behavior.paydayLegend.need') }}: <span class="font-medium text-emerald-400">{{ formatBaseCurrency(hoveredBar.avgNeed) }}</span></div>
           </div>
         </div>
 
@@ -303,17 +303,17 @@ const filteredTransactions = computed(() => {
               <div
                 v-if="pt.avgOther > 0"
                 class="w-full bg-slate-400/80"
-                :style="{ height: `${(pt.avgOther / Math.max(1, pt.avgTotal)) * 100}%` }"
+                :style="{ height: `${(pt.avgOther / Math.max(1e-9, pt.avgTotal)) * 100}%` }"
               />
               <div
                 v-if="pt.avgWant > 0"
                 class="w-full bg-rose-500/85"
-                :style="{ height: `${(pt.avgWant / Math.max(1, pt.avgTotal)) * 100}%` }"
+                :style="{ height: `${(pt.avgWant / Math.max(1e-9, pt.avgTotal)) * 100}%` }"
               />
               <div
                 v-if="pt.avgNeed > 0"
                 class="w-full bg-emerald-500/85"
-                :style="{ height: `${(pt.avgNeed / Math.max(1, pt.avgTotal)) * 100}%` }"
+                :style="{ height: `${(pt.avgNeed / Math.max(1e-9, pt.avgTotal)) * 100}%` }"
               />
             </div>
             <div class="text-muted-foreground mt-1 text-center text-[9px]">
@@ -360,7 +360,11 @@ const filteredTransactions = computed(() => {
                   }"
                   @click="toggleCell(d, slot)"
                 >
-                  <span v-if="(cellMap.get(`${d}:${slot}`)?.wantAmount ?? 0) > 0" class="font-semibold text-white">
+                  <span
+                    v-if="(cellMap.get(`${d}:${slot}`)?.wantAmount ?? 0) > 0"
+                    class="font-semibold"
+                    :class="cellOpacity(cellMap.get(`${d}:${slot}`)?.wantAmount ?? 0) >= 0.5 ? 'text-white' : 'text-foreground'"
+                  >
                     {{ formatCellAmount(cellMap.get(`${d}:${slot}`)?.wantAmount ?? 0) }}
                   </span>
                 </button>
@@ -448,7 +452,7 @@ const filteredTransactions = computed(() => {
                         : 'bg-muted text-muted-foreground'
                   "
                 >
-                  {{ tx.kind }}
+                  {{ t(`analytics.behavior.paydayLegend.${tx.kind}`) }}
                 </span>
                 <span v-if="tx.dayOffset !== null" class="text-muted-foreground text-[10px]">
                   D+{{ tx.dayOffset }}

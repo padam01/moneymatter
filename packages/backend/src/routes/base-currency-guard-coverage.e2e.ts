@@ -148,6 +148,9 @@ const GUARD_EXEMPT_ROUTES = new Set<string>([
   // AI suggestion call — reads nothing monetary, writes nothing.
   'POST /api/v1/import/ai-map-categories',
 
+  // Read-only what-if simulator computation; writes nothing.
+  'POST /api/v1/stats/simulator',
+
   // Admin-only investment price maintenance — these write GLOBAL SecurityPricing
   // reference data, not any user's ref amounts, so a per-user base-currency
   // migration has no bearing on them.

@@ -25,6 +25,7 @@ import { getUserDefaultCategory } from '@models/users.model';
 import { FRONTEND_BASE_URL } from '@root/config';
 import { getLinkDayStart, getSeamStart } from '@services/accounts/seam';
 import { BaseBankDataProvider, ProviderAccount, ProviderMetadata } from '@services/bank-data-providers';
+import { calculateRefAmount } from '@services/calculate-ref-amount.service';
 import { createTransaction } from '@services/transactions';
 import { syncLegsOfMains } from '@services/transactions/payment-legs';
 import { accountHasPlannedRows } from '@services/transactions/planned-matching';
@@ -1239,36 +1240,73 @@ export class EnableBankingProvider extends BaseBankDataProvider {
     account: Accounts;
     timezone: string;
   }): Promise<number> {
-    const candidates = await Transactions.findAll({
+    const candidates = await findTransactions({
+      planned: 'exclude',
+      access: 'unscoped-internal',
+      balanceAdjustments: 'exclude',
+      completeness: 'all',
       where: {
         accountId: account.id,
         [Op.and]: [
           Sequelize.literal(`"externalData"->>'entryReference' IS NOT NULL`),
           Sequelize.literal(`"externalData"->>'inferredTransactionDateTime' IS NULL`),
+          Sequelize.literal(`"externalData"->>'otpEntryReferenceChecked' IS NULL`),
         ],
       },
     });
 
     let updatedCount = 0;
     for (const transaction of candidates) {
-      const externalData = transaction.externalData as Record<string, unknown> | null;
+      const externalData = (transaction.externalData as Record<string, unknown> | null) ?? {};
+      const markChecked = () =>
+        transaction.update({
+          externalData: {
+            ...externalData,
+            otpEntryReferenceChecked: true,
+          },
+        });
+
       const rawTransaction = getRawTransaction({ externalData });
-      if (!rawTransaction) continue;
+      if (!rawTransaction) {
+        await markChecked();
+        continue;
+      }
 
       const inferredDate = getOtpEntryReferenceTime({
-        entryReference: String(externalData?.entryReference ?? ''),
+        entryReference: String(externalData.entryReference ?? ''),
         timezone,
       });
-      if (!inferredDate) continue;
+      if (!inferredDate) {
+        await markChecked();
+        continue;
+      }
 
       const providerDate = rawTransaction.transaction_date;
-      if (providerDate && toZonedDateString({ date: inferredDate, timezone }) !== providerDate) continue;
+      if (providerDate && toZonedDateString({ date: inferredDate, timezone }) !== providerDate) {
+        await markChecked();
+        continue;
+      }
+
+      const oldUtcDate = transaction.time ? new Date(transaction.time).toISOString().slice(0, 10) : null;
+      const newUtcDate = inferredDate.toISOString().slice(0, 10);
+      let nextRefAmount = transaction.refAmount;
+      if (oldUtcDate !== newUtcDate) {
+        nextRefAmount = await calculateRefAmount({
+          amount: transaction.amount,
+          userId: account.userId,
+          definitionOwnerUserId: account.userId,
+          baseCode: transaction.currencyCode,
+          date: inferredDate,
+        });
+      }
 
       await transaction.update({
         time: inferredDate,
+        refAmount: nextRefAmount,
         externalData: {
           ...externalData,
           inferredTransactionDateTime: inferredDate.toISOString(),
+          otpEntryReferenceChecked: true,
         },
       });
       await syncLegsOfMains({ mainIds: [transaction.id] });

@@ -10,6 +10,7 @@ import {
 } from '@/api/receipt-items';
 import type { FormattedCategory } from '@/common/types';
 import CategoryCircle from '@/components/common/category-circle.vue';
+import ResponsiveAlertDialog from '@/components/common/responsive-alert-dialog.vue';
 import CategorySelectField from '@/components/fields/category-select-field.vue';
 import { Button } from '@/components/lib/ui/button';
 import { Checkbox } from '@/components/lib/ui/checkbox';
@@ -90,7 +91,8 @@ const needsQuickPack = (
     const hasAliasPack = aliases.some(
       (a) => a.rawName.trim().toLowerCase() === rawLower && (a.defaultPackageSize ?? 0) > 0,
     );
-    if (hasAliasPack || /\b(?:1\s*(?:kg|l|liter)|1000\s*(?:g|ml))\b/i.test(item.rawName)) {
+    const normalizedRawName = item.rawName.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    if (hasAliasPack || /\b(?:1\s*(?:kg|l|liter)|1000\s*(?:g|ml))\b/i.test(normalizedRawName)) {
       return false;
     }
   }
@@ -123,13 +125,30 @@ const editingCategory = ref<Record<string, string | null>>({});
 const editingExcludePrice = ref<Record<string, boolean>>({});
 const editingTags = ref<Record<string, string[]>>({});
 const activeCategoryProductId = ref<string | null>(null);
-const activeCategoryFieldRef = ref<InstanceType<typeof CategorySelectField> | null>(null);
+const activeCategoryFieldRefs = new Map<string, InstanceType<typeof CategorySelectField>>();
+const setActiveCategoryFieldRef = (productId: string, el: unknown) => {
+  if (el) {
+    activeCategoryFieldRefs.set(productId, el as InstanceType<typeof CategorySelectField>);
+  } else {
+    activeCategoryFieldRefs.delete(productId);
+  }
+};
 const activeTagsProductId = ref<string | null>(null);
+const pendingDelete = ref<{ type: 'product' | 'alias'; id: string; label: string } | null>(null);
 const isSavingAll = ref(false);
 const isMerging = ref(false);
 const expandedProductId = ref<string | null>(null);
 
-// Inline item reassignment state
+const confirmPendingDelete = async () => {
+  const target = pendingDelete.value;
+  if (!target) return;
+  pendingDelete.value = null;
+  if (target.type === 'product') {
+    await handleDeleteProduct({ productId: target.id });
+  } else {
+    await handleDeleteAlias({ aliasId: target.id });
+  }
+};
 const editingItemId = ref<string | null>(null);
 const editingItemProductId = ref<string>(NONE_SENTINEL);
 const editingItemNewProductName = ref<string>('');
@@ -261,7 +280,7 @@ const dirtyProducts = computed(() => (allProducts.value ?? []).filter((product) 
 const activateCategoryPicker = async ({ productId }: { productId: string }) => {
   activeCategoryProductId.value = productId;
   await nextTick();
-  activeCategoryFieldRef.value?.open();
+  activeCategoryFieldRefs.get(productId)?.open();
 };
 
 const setEditingCategory = ({ productId, category }: { productId: string; category: FormattedCategory | null }) => {
@@ -290,30 +309,25 @@ const handleSaveAllChanges = async () => {
 
   isSavingAll.value = true;
   let savedCount = 0;
-  const BATCH_SIZE = 5;
 
   try {
-    for (let i = 0; i < toSave.length; i += BATCH_SIZE) {
-      const batch = toSave.slice(i, i + BATCH_SIZE);
-      await Promise.all(
-        batch.map(async (product) => {
-          const trimmedName = (editingName.value[product.id] ?? product.name).trim() || product.name;
-          await updateProduct({
-            productId: product.id,
-            name: trimmedName,
-            defaultUnit: getEffectiveUnit({ product }),
-            categoryId: getEffectiveCategoryId({ product }),
-            excludeFromPriceAnalytics: getEffectiveExcludePrice({ product }),
-            tagIds: getEffectiveTags({ product }),
-          });
-          delete editingName.value[product.id];
-          delete editingUnit.value[product.id];
-          delete editingCategory.value[product.id];
-          delete editingExcludePrice.value[product.id];
-          delete editingTags.value[product.id];
-          savedCount += 1;
-        }),
-      );
+    // Save sequentially so concurrent product renames cannot collide.
+    for (const product of toSave) {
+      const trimmedName = (editingName.value[product.id] ?? product.name).trim() || product.name;
+      await updateProduct({
+        productId: product.id,
+        name: trimmedName,
+        defaultUnit: getEffectiveUnit({ product }),
+        categoryId: getEffectiveCategoryId({ product }),
+        excludeFromPriceAnalytics: getEffectiveExcludePrice({ product }),
+        tagIds: getEffectiveTags({ product }),
+      });
+      delete editingName.value[product.id];
+      delete editingUnit.value[product.id];
+      delete editingCategory.value[product.id];
+      delete editingExcludePrice.value[product.id];
+      delete editingTags.value[product.id];
+      savedCount += 1;
     }
     await invalidateAll();
     addSuccessNotification(t('analytics.receiptItems.notifications.productsUpdated', { count: savedCount }));
@@ -581,7 +595,7 @@ const handleMerge = async () => {
           <div class="w-52 shrink-0">
             <CategorySelectField
               v-if="activeCategoryProductId === product.id"
-              ref="activeCategoryFieldRef"
+              :ref="(el) => setActiveCategoryFieldRef(product.id, el)"
               size="sm"
               popover-class-name="min-w-72"
               :model-value="getEffectiveCategory({ product })"
@@ -590,35 +604,40 @@ const handleMerge = async () => {
               :placeholder="$t('analytics.receiptItems.products.categoryNone')"
               @update:model-value="setEditingCategory({ productId: product.id, category: $event })"
             />
-            <button
+            <div
               v-else
-              type="button"
-              class="border-input bg-input-background focus-visible:ring-ring/25 flex h-9 w-full cursor-pointer items-center gap-2 rounded-md border px-3 text-left text-sm focus-visible:ring-[3px] focus-visible:outline-hidden"
-              @click="activateCategoryPicker({ productId: product.id })"
+              class="border-input bg-input-background focus-within:ring-ring/25 flex h-9 w-full items-center rounded-md border focus-within:ring-[3px]"
             >
-              <template v-if="getEffectiveCategory({ product })">
-                <CategoryCircle
-                  :category="getEffectiveCategory({ product })!"
-                  :categories-map="categoriesStore.categoriesMap"
-                  class="shrink-0"
-                />
-                <span class="min-w-0 flex-1 truncate">
-                  {{ getEffectiveCategory({ product })!.name }}
+              <button
+                type="button"
+                class="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 px-3 text-left text-sm focus:outline-hidden"
+                @click="activateCategoryPicker({ productId: product.id })"
+              >
+                <template v-if="getEffectiveCategory({ product })">
+                  <CategoryCircle
+                    :category="getEffectiveCategory({ product })!"
+                    :categories-map="categoriesStore.categoriesMap"
+                    class="shrink-0"
+                  />
+                  <span class="min-w-0 flex-1 truncate">
+                    {{ getEffectiveCategory({ product })!.name }}
+                  </span>
+                </template>
+                <span v-else class="text-muted-foreground min-w-0 flex-1 truncate">
+                  {{ $t('analytics.receiptItems.products.categoryNone') }}
                 </span>
-                <span
-                  role="button"
-                  tabindex="-1"
-                  class="text-muted-foreground hover:text-foreground shrink-0 cursor-pointer"
-                  @click.stop="clearEditingCategory({ productId: product.id })"
-                >
-                  <XIcon class="size-4" />
-                </span>
-              </template>
-              <span v-else class="text-muted-foreground min-w-0 flex-1 truncate">
-                {{ $t('analytics.receiptItems.products.categoryNone') }}
-              </span>
-              <ChevronDownIcon class="text-popover-foreground size-5 shrink-0 opacity-70" />
-            </button>
+                <ChevronDownIcon class="text-popover-foreground size-5 shrink-0 opacity-70" />
+              </button>
+              <button
+                v-if="getEffectiveCategory({ product })"
+                type="button"
+                class="text-muted-foreground hover:text-foreground shrink-0 cursor-pointer pr-2.5"
+                :aria-label="$t('common.actions.clear')"
+                @click="clearEditingCategory({ productId: product.id })"
+              >
+                <XIcon class="size-4" />
+              </button>
+            </div>
           </div>
           <div class="w-40 shrink-0">
             <ReceiptMultiSelect
@@ -631,45 +650,50 @@ const handleMerge = async () => {
               :options="tagOptions"
               @update:model-value="editingTags[product.id] = $event"
             />
-            <button
+            <div
               v-else
-              type="button"
-              class="border-input bg-input-background focus-visible:ring-ring/25 flex h-9 w-full cursor-pointer items-center gap-2 overflow-hidden rounded-md border px-3 text-left text-sm focus-visible:ring-[3px] focus-visible:outline-hidden"
-              @click="activeTagsProductId = product.id"
+              class="border-input bg-input-background focus-within:ring-ring/25 flex h-9 w-full items-center overflow-hidden rounded-md border focus-within:ring-[3px]"
             >
-              <template v-if="getEffectiveTags({ product }).length">
-                <span class="flex shrink-0 items-center -space-x-1">
-                  <span
-                    v-for="tagId in getEffectiveTags({ product }).slice(0, 3)"
-                    :key="tagId"
-                    class="border-background size-2.5 rounded-full border"
-                    :style="{ backgroundColor: tagsStore.tagsMap[tagId]?.color ?? '#94a3b8' }"
-                  />
+              <button
+                type="button"
+                class="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 px-3 text-left text-sm focus:outline-hidden"
+                @click="activeTagsProductId = product.id"
+              >
+                <template v-if="getEffectiveTags({ product }).length">
+                  <span class="flex shrink-0 items-center -space-x-1">
+                    <span
+                      v-for="tagId in getEffectiveTags({ product }).slice(0, 3)"
+                      :key="tagId"
+                      class="border-background size-2.5 rounded-full border"
+                      :style="{ backgroundColor: tagsStore.tagsMap[tagId]?.color ?? '#94a3b8' }"
+                    />
+                  </span>
+                  <span class="min-w-0 flex-1 truncate">
+                    {{
+                      getEffectiveTags({ product }).length === 1
+                        ? (tagsStore.tagsMap[getEffectiveTags({ product })[0]!]?.name ??
+                          $t('analytics.receiptItems.filters.selectedMany', { count: 1 }))
+                        : $t('analytics.receiptItems.filters.selectedMany', {
+                            count: getEffectiveTags({ product }).length,
+                          })
+                    }}
+                  </span>
+                </template>
+                <span v-else class="text-muted-foreground min-w-0 flex-1 truncate">
+                  {{ $t('analytics.receiptItems.products.tagsNone') }}
                 </span>
-                <span class="min-w-0 flex-1 truncate">
-                  {{
-                    getEffectiveTags({ product }).length === 1
-                      ? (tagsStore.tagsMap[getEffectiveTags({ product })[0]!]?.name ??
-                        $t('analytics.receiptItems.filters.selectedMany', { count: 1 }))
-                      : $t('analytics.receiptItems.filters.selectedMany', {
-                          count: getEffectiveTags({ product }).length,
-                        })
-                  }}
-                </span>
-                <span
-                  role="button"
-                  tabindex="-1"
-                  class="text-muted-foreground hover:text-foreground shrink-0 cursor-pointer"
-                  @click.stop="clearEditingTags({ productId: product.id })"
-                >
-                  <XIcon class="size-3.5" />
-                </span>
-              </template>
-              <span v-else class="text-muted-foreground min-w-0 flex-1 truncate">
-                {{ $t('analytics.receiptItems.products.tagsNone') }}
-              </span>
-              <ChevronDownIcon class="text-muted-foreground size-4 shrink-0 opacity-60" />
-            </button>
+                <ChevronDownIcon class="text-muted-foreground size-4 shrink-0 opacity-60" />
+              </button>
+              <button
+                v-if="getEffectiveTags({ product }).length"
+                type="button"
+                class="text-muted-foreground hover:text-foreground shrink-0 cursor-pointer pr-2.5"
+                :aria-label="$t('common.actions.clear')"
+                @click="clearEditingTags({ productId: product.id })"
+              >
+                <XIcon class="size-3.5" />
+              </button>
+            </div>
           </div>
           <label
             class="text-muted-foreground hover:text-foreground flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border border-transparent px-2 text-xs select-none"
@@ -698,7 +722,7 @@ const handleMerge = async () => {
             size="icon-sm"
             class="text-muted-foreground hover:text-destructive shrink-0"
             :title="$t('analytics.receiptItems.products.deleteEmpty')"
-            @click="handleDeleteProduct({ productId: product.id })"
+            @click="pendingDelete = { type: 'product', id: product.id, label: product.name }"
           >
             <Trash2Icon class="size-4" />
           </Button>
@@ -732,7 +756,7 @@ const handleMerge = async () => {
                     type="button"
                     class="hover:text-destructive inline-flex cursor-pointer items-center rounded-full p-0.5 transition-colors"
                     :title="$t('analytics.receiptItems.products.deleteAlias')"
-                    @click.stop="handleDeleteAlias({ aliasId: alias.id })"
+                    @click.stop="pendingDelete = { type: 'alias', id: alias.id, label: alias.rawName }"
                   >
                     <XIcon class="size-3" />
                   </button>
@@ -863,5 +887,24 @@ const handleMerge = async () => {
     </p>
 
     <OpenTransactionModal ref="openTransactionModalRef" />
+
+    <ResponsiveAlertDialog
+      :open="pendingDelete !== null"
+      confirm-variant="destructive"
+      :confirm-label="$t('common.actions.delete')"
+      @update:open="if (!$event) pendingDelete = null;"
+      @confirm="confirmPendingDelete"
+    >
+      <template #title>
+        {{
+          pendingDelete?.type === 'product'
+            ? $t('analytics.receiptItems.products.deleteEmpty')
+            : $t('analytics.receiptItems.products.deleteAlias')
+        }}
+      </template>
+      <template #description>
+        {{ pendingDelete?.label }}
+      </template>
+    </ResponsiveAlertDialog>
   </div>
 </template>

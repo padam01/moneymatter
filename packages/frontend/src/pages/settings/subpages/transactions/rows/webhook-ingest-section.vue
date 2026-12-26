@@ -7,12 +7,13 @@ import {
   rotateTransactionWebhookToken,
   updateTransactionWebhook,
 } from '@/api/transaction-webhooks';
+import ResponsiveAlertDialog from '@/components/common/responsive-alert-dialog.vue';
 import InputField from '@/components/fields/input-field.vue';
 import { Button } from '@/components/lib/ui/button';
 import { Switch } from '@/components/lib/ui/switch';
 import { useNotificationCenter } from '@/components/notification-center';
 import { getApiErrorMessage } from '@/js/errors';
-import { WIDGET_SUMMARY_FIELDS, type TransactionWebhookInfo } from '@bt/shared/types';
+import { ACCOUNT_CATEGORIES, ACCOUNT_STATUSES, WIDGET_SUMMARY_FIELDS, type TransactionWebhookInfo } from '@bt/shared/types';
 import { CheckIcon, CopyIcon, PlusIcon, RefreshCwIcon, SmartphoneIcon, Trash2Icon } from '@lucide/vue';
 import { useQuery, useQueryClient } from '@tanstack/vue-query';
 import { computed, ref } from 'vue';
@@ -67,7 +68,17 @@ const { data: accountsData } = useQuery({
 });
 
 const webhooks = computed(() => webhooksData.value ?? []);
-const accounts = computed(() => accountsData.value ?? []);
+const accounts = computed(() =>
+  (accountsData.value ?? []).filter(
+    (acc) =>
+      acc.status === ACCOUNT_STATUSES.active &&
+      (!acc.share || acc.share.isOwner === true) &&
+      acc.accountCategory !== ACCOUNT_CATEGORIES.loan &&
+      acc.accountCategory !== ACCOUNT_CATEGORIES.vehicle &&
+      acc.accountCategory !== ACCOUNT_CATEGORIES.asset,
+  ),
+);
+const pendingWebhookAction = ref<{ type: 'rotate' | 'delete'; webhook: TransactionWebhookInfo } | null>(null);
 
 const origin = computed(() => (typeof window !== 'undefined' ? window.location.origin : 'https://your-moneymatter-host'));
 
@@ -221,10 +232,26 @@ const handleRotate = async (webhook: TransactionWebhookInfo) => {
 const handleDelete = async (webhook: TransactionWebhookInfo) => {
   try {
     await deleteTransactionWebhook({ id: webhook.id });
+    if (revealedName.value === webhook.name) {
+      revealedUrl.value = null;
+      revealedSummaryUrl.value = null;
+      revealedName.value = null;
+    }
     await queryClient.invalidateQueries({ queryKey: ['transaction-webhooks'] });
     addSuccessNotification(t('settings.general.webhookIngest.deleted'));
   } catch (err) {
     addErrorNotification(errorText(err));
+  }
+};
+
+const confirmPendingWebhookAction = async () => {
+  const pending = pendingWebhookAction.value;
+  if (!pending) return;
+  pendingWebhookAction.value = null;
+  if (pending.type === 'rotate') {
+    await handleRotate(pending.webhook);
+  } else {
+    await handleDelete(pending.webhook);
   }
 };
 
@@ -352,7 +379,7 @@ const formatTimestamp = (iso: string | null): string => {
               size="sm"
               variant="outline"
               :title="t('settings.general.webhookIngest.rotateToken')"
-              @click="handleRotate(wh)"
+              @click="pendingWebhookAction = { type: 'rotate', webhook: wh }"
             >
               <RefreshCwIcon class="size-3.5" />
             </Button>
@@ -361,7 +388,7 @@ const formatTimestamp = (iso: string | null): string => {
               variant="outline"
               class="text-rose-500 hover:text-rose-500"
               :title="t('settings.general.webhookIngest.delete')"
-              @click="handleDelete(wh)"
+              @click="pendingWebhookAction = { type: 'delete', webhook: wh }"
             >
               <Trash2Icon class="size-3.5" />
             </Button>
@@ -502,5 +529,28 @@ const formatTimestamp = (iso: string | null): string => {
         </div>
       </div>
     </div>
+
+    <ResponsiveAlertDialog
+      :open="pendingWebhookAction !== null"
+      :confirm-variant="pendingWebhookAction?.type === 'delete' ? 'destructive' : 'default'"
+      :confirm-label="
+        pendingWebhookAction?.type === 'delete'
+          ? t('settings.general.webhookIngest.delete')
+          : t('settings.general.webhookIngest.rotateToken')
+      "
+      @update:open="if (!$event) pendingWebhookAction = null;"
+      @confirm="confirmPendingWebhookAction"
+    >
+      <template #title>
+        {{
+          pendingWebhookAction?.type === 'delete'
+            ? t('settings.general.webhookIngest.delete')
+            : t('settings.general.webhookIngest.rotateToken')
+        }}
+      </template>
+      <template #description>
+        {{ pendingWebhookAction?.webhook.name }}
+      </template>
+    </ResponsiveAlertDialog>
   </div>
 </template>

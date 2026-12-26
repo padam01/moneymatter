@@ -1,9 +1,9 @@
 <script lang="ts" setup>
-import { loadTransactionById } from '@/api/transactions';
+import { loadTransactionById, loadTransactionsByTransferId } from '@/api/transactions';
 import { useNotificationCenter } from '@/components/notification-center';
 import TransactionDetailsModal from '@/components/transactions-list/transaction-details-modal.vue';
 import { CUSTOM_BREAKPOINTS, useWindowBreakpoints } from '@/composable/window-breakpoints';
-import { type TransactionModel } from '@bt/shared/types';
+import { isTwoLegTransfer, type TransactionModel } from '@bt/shared/types';
 import { useQueryClient } from '@tanstack/vue-query';
 import { defineAsyncComponent, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
@@ -19,6 +19,7 @@ const isMobile = useWindowBreakpoints(CUSTOM_BREAKPOINTS.uiMobile);
 
 const isOpen = ref(false);
 const activeTransaction = ref<TransactionModel | undefined>(undefined);
+const activeOppositeTransaction = ref<TransactionModel | undefined>(undefined);
 const isLoading = ref(false);
 
 const invalidateReceiptQueries = async () => {
@@ -29,6 +30,8 @@ const invalidateReceiptQueries = async () => {
     queryClient.invalidateQueries({ queryKey: ['receipt-brand-items'] }),
     queryClient.invalidateQueries({ queryKey: ['receipt-analytics'] }),
     queryClient.invalidateQueries({ queryKey: ['receipt-unprocessed-attachments'] }),
+    queryClient.invalidateQueries({ queryKey: ['email-receipt-inbox'] }),
+    queryClient.invalidateQueries({ queryKey: ['stats', 'data-quality'] }),
   ]);
 };
 
@@ -41,7 +44,13 @@ const openTransaction = async ({ transactionId }: { transactionId: string }) => 
       addErrorNotification(t('analytics.receiptItems.notifications.transactionLoadFailed'));
       return;
     }
+    let oppositeTx: TransactionModel | undefined;
+    if (isTwoLegTransfer(tx.transferNature) && tx.transferId) {
+      const legs = await loadTransactionsByTransferId(tx.transferId);
+      oppositeTx = legs?.find((leg) => leg.id !== tx.id);
+    }
     activeTransaction.value = tx;
+    activeOppositeTransaction.value = oppositeTx;
     isOpen.value = true;
   } catch (error) {
     addErrorNotification(
@@ -56,6 +65,7 @@ const handleUpdateOpen = (next: boolean) => {
   isOpen.value = next;
   if (!next) {
     activeTransaction.value = undefined;
+    activeOppositeTransaction.value = undefined;
     void invalidateReceiptQueries();
   }
 };
@@ -68,6 +78,7 @@ defineExpose({ openTransaction });
     <ManageTransactionDialogContent
       v-if="activeTransaction"
       :transaction="activeTransaction"
+      :opposite-transaction="activeOppositeTransaction"
       @close-modal="handleUpdateOpen(false)"
     />
   </TransactionDetailsModal>

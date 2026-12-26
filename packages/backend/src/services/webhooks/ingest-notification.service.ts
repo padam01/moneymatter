@@ -1,4 +1,5 @@
 import {
+  ACCOUNT_CATEGORIES,
   ACCOUNT_STATUSES,
   ACCOUNT_TYPES,
   type CreateTransactionWebhookPayload,
@@ -11,16 +12,21 @@ import {
   type UpdateTransactionWebhookPayload,
   type WebhookIngestResult,
 } from '@bt/shared/types';
+import { getCurrencyDecimals } from '@common/lib/currency-precision';
 import { Money } from '@common/types/money';
-import { BadRequestError, NotFoundError, Unauthorized } from '@js/errors';
+import { BadRequestError, ConflictError, NotFoundError, Unauthorized } from '@js/errors';
 import Accounts from '@models/accounts.model';
 import Payees from '@models/payees.model';
 import TransactionWebhooks from '@models/transaction-webhooks.model';
-import Transactions from '@models/transactions.model';
+import { findOneTransaction } from '@models/transactions-query';
+import type Transactions from '@models/transactions.model';
 import { calculateRefAmount } from '@services/calculate-ref-amount.service';
+import { isBaseCurrencyChangeLocked } from '@services/currencies/base-currency-lock';
+import { normalizePayeeName } from '@services/payees/normalize-name';
 import { createTransaction } from '@services/transactions/create-transaction';
 import crypto from 'node:crypto';
 import { Op, UniqueConstraintError } from 'sequelize';
+import { z } from 'zod';
 
 export const hashToken = (token: string): string => crypto.createHash('sha256').update(token).digest('hex');
 
@@ -317,9 +323,9 @@ export const extractFromText = (
   // Try extracting merchant after common Hungarian/English prepositions
   let merchant: string | null = null;
   const merchantPatterns = [
-    /(?:itt|nál|nél|helyszín|kereskedő)\s*[:\-]?\s*([A-Za-zÀ-ÿ0-9 .,'&/\-]{2,60})/i,
-    /\b(?:at|to|from)\s+([A-Za-zÀ-ÿ0-9 .,'&/\-]{2,60})/i,
-    /kártyás vásárlás\s*[:\-]\s*([A-Za-zÀ-ÿ0-9 .,'&/\-]{2,60})/i,
+    /(?:itt|nál|nél|helyszín|kereskedő)\s*[:-]?\s*([A-Za-zÀ-ÿ0-9 .,'&/-]{2,60})/i,
+    /\b(?:at|to|from)\s+([A-Za-zÀ-ÿ0-9 .,'&/-]{2,60})/i,
+    /kártyás vásárlás\s*[:-]\s*([A-Za-zÀ-ÿ0-9 .,'&/-]{2,60})/i,
   ];
   for (const regex of merchantPatterns) {
     const match = normalizedText.match(regex);
@@ -362,12 +368,22 @@ export const ingestWebhookTransaction = async ({
     throw new Unauthorized({ message: 'Webhook is disabled' });
   }
 
+  if (await isBaseCurrencyChangeLocked({ userId: webhook.userId })) {
+    throw new ConflictError({ message: 'Base currency change is currently in progress.' });
+  }
+
   const input: RawIngestInput =
     typeof rawBody === 'string'
       ? { text: rawBody }
       : typeof rawBody === 'object' && rawBody !== null
         ? (rawBody as RawIngestInput)
         : {};
+
+  if (input.accountId !== undefined && input.accountId !== null && input.accountId !== '') {
+    if (!z.string().uuid().safeParse(input.accountId).success) {
+      throw new BadRequestError({ message: 'Invalid accountId UUID' });
+    }
+  }
 
   const combinedText = [input.title, input.body, input.text].filter(Boolean).join(' — ').trim();
   const parsedFromText = combinedText
@@ -414,7 +430,13 @@ export const ingestWebhookTransaction = async ({
         where: { id: accountIdCandidate, userId: webhook.userId, status: ACCOUNT_STATUSES.active },
       })
     : await Accounts.findOne({
-        where: { userId: webhook.userId, status: ACCOUNT_STATUSES.active },
+        where: {
+          userId: webhook.userId,
+          status: ACCOUNT_STATUSES.active,
+          accountCategory: {
+            [Op.notIn]: [ACCOUNT_CATEGORIES.loan, ACCOUNT_CATEGORIES.vehicle, ACCOUNT_CATEGORIES.asset],
+          },
+        },
         order: [['id', 'ASC']],
       });
 
@@ -443,36 +465,53 @@ export const ingestWebhookTransaction = async ({
   const normalizedCurrencyCode = currencyCode.toUpperCase();
   const isCrossCurrency = normalizedCurrencyCode !== account.currencyCode.toUpperCase();
 
-  let accountAmount = absAmount;
+  const accountDecimals = await getCurrencyDecimals({ userId: webhook.userId, code: account.currencyCode });
+  let accountAmount = Money.fromDecimal(absAmount).round(accountDecimals).toNumber();
   if (isCrossCurrency) {
-    const converted = await calculateRefAmount({
-      amount: Money.fromDecimal(absAmount),
-      userId: webhook.userId,
-      definitionOwnerUserId: webhook.userId,
-      baseCode: normalizedCurrencyCode,
-      quoteCode: account.currencyCode.toUpperCase(),
-      date: txTime,
-    });
-    accountAmount = converted.toNumber();
+    try {
+      const converted = await calculateRefAmount({
+        amount: Money.fromDecimal(absAmount),
+        userId: webhook.userId,
+        definitionOwnerUserId: webhook.userId,
+        baseCode: normalizedCurrencyCode,
+        quoteCode: account.currencyCode.toUpperCase(),
+        date: txTime,
+      });
+      accountAmount = converted.round(accountDecimals).toNumber();
+    } catch (error) {
+      webhook.lastTriggeredAt = new Date();
+      webhook.lastStatus = 'fx_error';
+      webhook.lastPayloadSummary = `${absAmount} ${normalizedCurrencyCode} -> ${account.currencyCode}`.slice(0, 480);
+      await webhook.save();
+      throw error;
+    }
   }
 
   // Deduplication: check externalReference or identical amount/type/account within ±30 min
   const windowStart = new Date(txTime.getTime() - 30 * 60_000);
   const windowEnd = new Date(txTime.getTime() + 30 * 60_000);
+  const dedupeTolerance = accountDecimals === 0 ? 1 : 10 ** -accountDecimals;
 
   const findDuplicateTransaction = async () =>
     input.externalReference
-      ? Transactions.findOne({
-          where: { userId: webhook.userId, externalReference: input.externalReference },
+      ? findOneTransaction({
+          planned: 'include',
+          access: { creator: webhook.userId },
+          balanceAdjustments: 'include',
+          where: { externalReference: input.externalReference },
           attributes: ['id', 'isPlanned'],
         })
-      : Transactions.findOne({
+      : findOneTransaction({
+          planned: 'include',
+          access: { creator: webhook.userId },
+          balanceAdjustments: 'include',
           where: {
-            userId: webhook.userId,
             accountId: account.id,
             transactionType,
             time: { [Op.gte]: windowStart, [Op.lte]: windowEnd },
-            amount: { [Op.between]: [Math.max(0, accountAmount - 0.01), accountAmount + 0.01] },
+            amount: {
+              [Op.between]: [Math.max(0, accountAmount - dedupeTolerance), accountAmount + dedupeTolerance],
+            },
           },
           order: [['time', 'DESC']],
           attributes: ['id', 'amount', 'isPlanned'],
@@ -510,11 +549,12 @@ export const ingestWebhookTransaction = async ({
   // Case-insensitive payee match
   let matchedPayeeId: RecordId | undefined;
   let matchedCategoryId: RecordId | undefined;
-  if (merchant) {
+  const normalizedMerchant = merchant ? normalizePayeeName({ raw: merchant }) : '';
+  if (normalizedMerchant) {
     const existingPayee = await Payees.findOne({
       where: {
         userId: webhook.userId,
-        normalizedName: merchant.toLowerCase(),
+        normalizedName: normalizedMerchant,
       },
       attributes: ['id', 'defaultCategoryId'],
     });

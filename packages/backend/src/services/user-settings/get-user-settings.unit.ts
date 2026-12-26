@@ -73,7 +73,7 @@ describe('getUserSettings caching', () => {
     await namespace.runPromise(async () => {
       namespace.set('transaction', { finished: undefined, afterCommit: jest.fn() });
       const result = await getStoredUserSettings({ userId: 10 });
-      expect(result).toEqual({ locale: 'uk' });
+      expect(result).toEqual({ locale: 'uk', hasGoogleMapsApiKey: false });
     });
 
     expect(getMock).not.toHaveBeenCalled();

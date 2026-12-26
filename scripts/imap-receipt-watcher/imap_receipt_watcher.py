@@ -24,6 +24,8 @@ import os
 import re
 import ssl
 import sys
+import tempfile
+import time
 import unicodedata
 import urllib.error
 import urllib.parse
@@ -74,6 +76,16 @@ class ImapAccount:
     starttls: bool
 
 
+IMAP_MONTHS = (
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+)
+
+
+def format_imap_date(d: dt.date) -> str:
+    return f"{d.day:02d}-{IMAP_MONTHS[d.month - 1]}-{d.year}"
+
+
 def load_dotenv(path: Path) -> None:
     if not path.is_file():
         return
@@ -83,7 +95,9 @@ def load_dotenv(path: Path) -> None:
             continue
         key, value = line.split("=", 1)
         key = key.strip()
-        value = value.strip().strip('"').strip("'")
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in ('"', "'"):
+            value = value[1:-1]
         os.environ.setdefault(key, value)
 
 
@@ -194,9 +208,25 @@ def save_seen(state_file: Path, seen: dict[str, None]) -> None:
         for old_key in list(seen.keys())[:-4000]:
             seen.pop(old_key, None)
     trimmed = list(seen.keys())[-4000:]
-    tmp = state_file.with_suffix(".tmp")
-    tmp.write_text(json.dumps(trimmed, indent=2), encoding="utf-8")
-    tmp.replace(state_file)
+    tmp_path: Optional[Path] = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=state_file.parent,
+            prefix=f".{state_file.stem}.",
+            suffix=".tmp",
+            delete=False,
+        ) as tmp_file:
+            tmp_path = Path(tmp_file.name)
+            tmp_file.write(json.dumps(trimmed, indent=2))
+            tmp_file.flush()
+            os.fsync(tmp_file.fileno())
+        os.replace(tmp_path, state_file)
+    except Exception:
+        if tmp_path is not None and tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
+        raise
 
 
 def detect_mime_from_bytes(payload: bytes) -> Optional[str]:
@@ -301,10 +331,20 @@ def upload_attachment(
         "X-Email-Date": urllib.parse.quote(iso_date, safe=""),
     }
 
-    req = urllib.request.Request(url, data=payload, headers=headers, method="POST")
     ctx = ssl._create_unverified_context() if insecure_tls else ssl.create_default_context()
-    with urllib.request.urlopen(req, timeout=60, context=ctx) as resp:
-        return resp.status, resp.read().decode("utf-8", errors="replace")
+    max_retries = 3
+    for attempt in range(max_retries + 1):
+        req = urllib.request.Request(url, data=payload, headers=headers, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=60, context=ctx) as resp:
+                return resp.status, resp.read().decode("utf-8", errors="replace")
+        except urllib.error.HTTPError as exc:
+            if exc.code == 429 and attempt < max_retries:
+                retry_after_raw = exc.headers.get("Retry-After") if exc.headers else None
+                delay = float(retry_after_raw) if retry_after_raw and retry_after_raw.isdigit() else float(2 ** attempt)
+                time.sleep(min(delay, 30.0))
+                continue
+            raise
 
 
 def open_imap_connection(account: ImapAccount, insecure_tls: bool) -> imaplib.IMAP4:
@@ -354,7 +394,12 @@ def scan_account(
 
     with open_imap_connection(account, insecure_tls) as client:
         client.login(account.user, account.password)
-        status, _ = client.select(account.folder, readonly=not mark_seen)
+        folder_arg = (
+            account.folder
+            if (len(account.folder) >= 2 and account.folder.startswith('"') and account.folder.endswith('"'))
+            else f'"{account.folder}"'
+        )
+        status, _ = client.select(folder_arg, readonly=not mark_seen)
         if status != "OK":
             print(f"[account={account.label}] [error] Failed to open folder {account.folder}", file=sys.stderr)
             return 0, 0, 1
@@ -405,9 +450,7 @@ def scan_account(
                         continue
                     disp = (part.get("Content-Disposition") or "").strip().lower()
                     content_id = (part.get("Content-ID") or "").strip()
-                    # Skip inline email assets (logos, tracking pixels, signatures, SimplePay autoImage-*).
-                    if disp.startswith("inline") or (content_id and not disp.startswith("attachment")):
-                        continue
+                    is_inline = disp.startswith("inline") or (bool(content_id) and not disp.startswith("attachment"))
 
                     raw_filename = decode_mime_header(part.get_filename())
                     if raw_filename and raw_filename.lower().startswith("autoimage-"):
@@ -424,6 +467,10 @@ def scan_account(
                     if not detected_mime:
                         if raw_filename:
                             print(f"[account={account.label}] [skip] Unsupported magic bytes: {raw_filename}")
+                        continue
+
+                    # Allow inline application/pdf attachments; skip inline non-PDF assets (logos, tracking pixels, signatures).
+                    if is_inline and detected_mime != "application/pdf":
                         continue
 
                     effective_filename = raw_filename or f"receipt{ext_by_mime[detected_mime]}"
@@ -536,7 +583,7 @@ def main() -> int:
 
     endpoint_url = f"{mm_base_url}/api/v1/webhooks/receipt/{webhook_token}"
     seen = load_seen(state_file)
-    since_date = (dt.date.today() - dt.timedelta(days=lookback_days)).strftime("%d-%b-%Y")
+    since_date = format_imap_date(dt.date.today() - dt.timedelta(days=lookback_days))
 
     total_uploaded = 0
     total_skipped = 0

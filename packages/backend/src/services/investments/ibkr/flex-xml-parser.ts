@@ -1,3 +1,4 @@
+import { Big } from 'big.js';
 import { createHash } from 'node:crypto';
 
 export interface IbkrFlexTrade {
@@ -10,6 +11,7 @@ export interface IbkrFlexTrade {
   assetCategory: string;
   listingExchange: string | null;
   currency: string;
+  multiplier: string | null;
   buySell: 'BUY' | 'SELL';
   quantity: string;
   tradePrice: string;
@@ -174,14 +176,14 @@ export function parseIbkrFlexStatementXml(xml: string): ParsedIbkrFlexStatement 
   const firstStatement = statements[0];
 
   const rawTrades = extractElements(xml, 'Trade');
-  const hasExecutions = rawTrades.some((t) => t.levelOfDetail?.toUpperCase() === 'EXECUTION');
 
   const trades: IbkrFlexTrade[] = [];
   for (let i = 0; i < rawTrades.length; i++) {
     const attrs = rawTrades[i]!;
     const levelOfDetail = attrs.levelOfDetail || null;
-    if (isSummaryLevel(levelOfDetail)) continue;
-    if (hasExecutions && levelOfDetail?.toUpperCase() === 'ORDER') continue;
+    const upperLevel = levelOfDetail?.toUpperCase() ?? null;
+    // Only accept EXECUTION or omitted levelOfDetail; exclude ORDER, CLOSED_LOT, WASH_SALE, and summaries.
+    if (upperLevel !== null && upperLevel !== 'EXECUTION') continue;
 
     const buySellRaw = (attrs.buySell || '').toUpperCase();
     const buySell: 'BUY' | 'SELL' | null =
@@ -224,6 +226,19 @@ export function parseIbkrFlexStatementXml(xml: string): ParsedIbkrFlexStatement 
     const rawAssetCategory = (attrs.assetCategory || attrs.assetClass || '').toUpperCase();
     const looksLikeFxPair = /^[A-Z]{3}\.[A-Z]{3}$/.test(symbol) && !attrs.isin && !attrs.cusip;
     const assetCategory = rawAssetCategory || (looksLikeFxPair ? 'CASH' : 'STK');
+    const multiplier = attrs.multiplier || null;
+
+    let tradePrice = attrs.tradePrice || '0';
+    if ((assetCategory === 'OPT' || assetCategory === 'FOP') && multiplier) {
+      try {
+        const mult = new Big(multiplier);
+        if (mult.gt(0)) {
+          tradePrice = new Big(tradePrice).times(mult).toFixed();
+        }
+      } catch {
+        // Keep unscaled tradePrice if multiplier is not a valid decimal.
+      }
+    }
 
     trades.push({
       externalKey: `trade:${uniqueId}`,
@@ -235,9 +250,10 @@ export function parseIbkrFlexStatementXml(xml: string): ParsedIbkrFlexStatement 
       assetCategory,
       listingExchange: attrs.listingExchange || null,
       currency: (attrs.currency || 'USD').toUpperCase(),
+      multiplier,
       buySell,
       quantity: attrs.quantity || '0',
-      tradePrice: attrs.tradePrice || '0',
+      tradePrice,
       proceeds: attrs.proceeds || '0',
       commission: attrs.ibCommission || '0',
       commissionCurrency: attrs.ibCommissionCurrency ? attrs.ibCommissionCurrency.toUpperCase() : null,

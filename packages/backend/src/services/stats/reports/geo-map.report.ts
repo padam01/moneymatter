@@ -6,27 +6,34 @@ import {
   type GeoPinPoint,
   type GeoPresetCity,
   type GeoTxReviewRow,
+  RESOURCE_TYPES,
+  SHARE_PERMISSIONS,
   TRANSACTION_TYPES,
 } from '@bt/shared/types';
 import { toZonedDateString } from '@common/utils/date';
 import { NotFoundError } from '@js/errors';
+import Accounts from '@models/accounts.model';
 import Payees from '@models/payees.model';
-import Transactions from '@models/transactions.model';
+import ResourceShares from '@models/resource-shares.model';
+import { updateTransactions } from '@models/transactions-query';
 import { getBaseCurrency } from '@models/users-currencies.model';
+import { canUserAccessResource } from '@services/sharing/auth/can-user-access-resource.service';
 import { statsTransactions } from '@services/stats/stats-transactions';
+import { getWritableTransactionById } from '@services/transactions/get-by-id';
 import { subMonths } from 'date-fns';
-import { Op } from 'sequelize';
+import { Op, Sequelize } from 'sequelize';
 
 interface CityRule extends GeoPresetCity {
   keywords: string[];
 }
 
 export const CITY_RULES: CityRule[] = [
-  { name: 'Szombathely', latitude: 47.2307, longitude: 16.6218, keywords: ['szombathely', 'savaria', 'varasd', 'szimt', 'gyor var'] },
+  { name: 'Szombathely', latitude: 47.2307, longitude: 16.6218, keywords: ['szombathely', 'savaria', 'szimt'] },
+  { name: 'Varaždin', latitude: 46.3044, longitude: 16.3378, keywords: ['varasd', 'varazdin', 'varaždin'] },
   { name: 'Vasvár', latitude: 47.0493, longitude: 16.7985, keywords: ['vasvar', 'vasvár', 'hegyhat', 'hegyhát'] },
   { name: 'Pácsony', latitude: 47.0189, longitude: 16.8622, keywords: ['pacsony', 'pácsony'] },
-  { name: 'Sopron', latitude: 47.6817, longitude: 16.5845, keywords: ['sopron', 'lackner', 'erhardt', 'kormanyablak'] },
-  { name: 'Győr', latitude: 47.6875, longitude: 17.6504, keywords: ['gyor', 'győr'] },
+  { name: 'Sopron', latitude: 47.6817, longitude: 16.5845, keywords: ['sopron', 'lackner', 'erhardt'] },
+  { name: 'Győr', latitude: 47.6875, longitude: 17.6504, keywords: ['gyor', 'győr', 'gyor var'] },
   { name: 'Zalaegerszeg', latitude: 46.8417, longitude: 16.8416, keywords: ['zalaegerszeg'] },
   { name: 'Kaposvár', latitude: 46.3594, longitude: 17.7968, keywords: ['kaposvar', 'kaposvár'] },
   { name: 'Budapest', latitude: 47.4979, longitude: 19.0402, keywords: ['budapest', 'budapestgo', 'elte', 'keleti', 'deli pu', 'nyugati'] },
@@ -408,13 +415,21 @@ export const updateGeoTransactionLocationService = async ({
   latitude: number | null;
   longitude: number | null;
 }) => {
-  const tx = await Transactions.findOne({ where: { id: txId, userId, deletedAt: null } });
-  if (!tx) throw new NotFoundError({ message: 'Transaction not found' });
+  const { tx } = await getWritableTransactionById({ id: txId, userId });
 
   const location =
     latitude !== null && longitude !== null ? { latitude, longitude } : null;
   await tx.update({ location });
   return { txId: tx.id, location };
+};
+
+const sameLocationCondition = (lat: number, lng: number) => {
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+    throw new Error('Invalid coordinates');
+  }
+  return Sequelize.literal(
+    `("location"->>'latitude') IS NOT NULL AND ("location"->>'longitude') IS NOT NULL AND ABS(("location"->>'latitude')::double precision - ${Number(lat)}) < 0.00005 AND ABS(("location"->>'longitude')::double precision - ${Number(lng)}) < 0.00005`,
+  );
 };
 
 export const updateGeoPayeeLocationService = async ({
@@ -430,8 +445,48 @@ export const updateGeoPayeeLocationService = async ({
   longitude: number | null;
   isOnline?: boolean;
 }) => {
-  const payee = await Payees.findOne({ where: { id: payeeId, userId } });
+  const payee = await Payees.findOne({ where: { id: payeeId } });
   if (!payee) throw new NotFoundError({ message: 'Payee not found' });
+
+  const ownerAccounts = await Accounts.findAll({
+    where: { userId: payee.userId },
+    attributes: ['id'],
+    raw: true,
+  });
+  let writableAccountIds: string[] = [];
+  if (payee.userId === userId) {
+    writableAccountIds = ownerAccounts.map((a) => a.id);
+  } else {
+    const shareWrite = await ResourceShares.findOne({
+      where: {
+        ownerUserId: payee.userId,
+        sharedWithUserId: userId,
+        resourceType: { [Op.in]: [RESOURCE_TYPES.account, RESOURCE_TYPES.household] },
+        permission: SHARE_PERMISSIONS.write,
+        acceptedAt: { [Op.not]: null },
+      },
+      attributes: ['id'],
+      raw: true,
+    });
+    if (!shareWrite) {
+      throw new NotFoundError({ message: 'Payee not found' });
+    }
+    const checks = await Promise.all(
+      ownerAccounts.map(async (a) => {
+        const access = await canUserAccessResource({
+          userId,
+          resourceType: RESOURCE_TYPES.account,
+          resourceId: a.id,
+          requiredPermission: SHARE_PERMISSIONS.write,
+        });
+        return access.granted ? a.id : null;
+      }),
+    );
+    writableAccountIds = checks.filter((id): id is NonNullable<typeof id> => id !== null);
+    if (writableAccountIds.length === 0) {
+      throw new NotFoundError({ message: 'Payee not found' });
+    }
+  }
 
   const prevLoc = payee.defaultLocation ?? null;
 
@@ -439,35 +494,32 @@ export const updateGeoPayeeLocationService = async ({
     ? {
         [Op.or]: [
           { location: { [Op.is]: null } },
-          {
-            location: {
-              latitude: prevLoc.latitude,
-              longitude: prevLoc.longitude,
-            },
-          },
+          sameLocationCondition(prevLoc.latitude, prevLoc.longitude),
         ],
       }
     : { location: { [Op.is]: null } };
 
+  const txScopeWhere = {
+    accountId: { [Op.in]: writableAccountIds },
+    payeeId: payee.id,
+    deletedAt: null,
+  };
+
   return Payees.sequelize!.transaction(async (transaction) => {
     if (isOnline) {
       await payee.update({ isOnline: true, defaultLocation: null }, { transaction });
-      if (prevLoc) {
-        await Transactions.update(
-          { location: null },
-          {
-            where: {
-              userId,
-              payeeId: payee.id,
-              deletedAt: null,
-              location: {
-                latitude: prevLoc.latitude,
-                longitude: prevLoc.longitude,
-              },
-            },
-            transaction,
+      if (prevLoc && writableAccountIds.length > 0) {
+        await updateTransactions({
+          planned: 'include',
+          access: 'unscoped-internal',
+          balanceAdjustments: 'include',
+          values: { location: null },
+          where: {
+            ...txScopeWhere,
+            [Op.and]: [sameLocationCondition(prevLoc.latitude, prevLoc.longitude)],
           },
-        );
+          transaction,
+        });
       }
       return { payeeId: payee.id, isOnline: true, defaultLocation: null };
     }
@@ -476,35 +528,30 @@ export const updateGeoPayeeLocationService = async ({
       latitude !== null && longitude !== null ? { latitude, longitude } : null;
     await payee.update({ isOnline: false, defaultLocation }, { transaction });
 
-    if (defaultLocation) {
-      await Transactions.update(
-        { location: defaultLocation },
-        {
-          where: {
-            userId,
-            payeeId: payee.id,
-            deletedAt: null,
-            ...sameAsPrevWhere,
-          },
-          transaction,
+    if (defaultLocation && writableAccountIds.length > 0) {
+      await updateTransactions({
+        planned: 'include',
+        access: 'unscoped-internal',
+        balanceAdjustments: 'include',
+        values: { location: defaultLocation },
+        where: {
+          ...txScopeWhere,
+          ...sameAsPrevWhere,
         },
-      );
-    } else if (prevLoc) {
-      await Transactions.update(
-        { location: null },
-        {
-          where: {
-            userId,
-            payeeId: payee.id,
-            deletedAt: null,
-            location: {
-              latitude: prevLoc.latitude,
-              longitude: prevLoc.longitude,
-            },
-          },
-          transaction,
+        transaction,
+      });
+    } else if (prevLoc && writableAccountIds.length > 0) {
+      await updateTransactions({
+        planned: 'include',
+        access: 'unscoped-internal',
+        balanceAdjustments: 'include',
+        values: { location: null },
+        where: {
+          ...txScopeWhere,
+          [Op.and]: [sameLocationCondition(prevLoc.latitude, prevLoc.longitude)],
         },
-      );
+        transaction,
+      });
     }
 
     return { payeeId: payee.id, isOnline: false, defaultLocation };

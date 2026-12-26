@@ -278,7 +278,8 @@
         "save": "Save",
         "clear": "Clear",
         "savedNotification": "Google Maps API key saved",
-        "clearedNotification": "Google Maps API key removed"
+        "clearedNotification": "Google Maps API key removed",
+        "configured": "API key configured"
       }
     },
     "transactions": {

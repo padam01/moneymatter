@@ -105,6 +105,10 @@ const props = defineProps<{
   disabled?: boolean;
 }>();
 
+const emit = defineEmits<{
+  synced: [];
+}>();
+
 interface EditableItem {
   key: string;
   rawName: string;
@@ -263,22 +267,21 @@ const deriveSavedPackage = (item: {
   unit: string | null;
   productId: string | null;
   normalizedQuantity: number | null;
+  normalizedUnit?: string | null;
   quantity: number;
 }): { size: number; unit: string } | null => {
   const savedProdUnit = item.productId ? productById.value.get(item.productId)?.defaultUnit : null;
+  const effectiveUnit = item.normalizedUnit ?? savedProdUnit;
+  const isMassOrVol = effectiveUnit === 'kg' || effectiveUnit === 'l';
   const hasNormalizedMassVol =
     Boolean(item.normalizedQuantity && item.normalizedQuantity > 0) &&
     isCountUnit(item.unit ?? '') &&
-    Boolean(savedProdUnit && savedProdUnit !== 'pcs');
+    isMassOrVol &&
+    (item.normalizedUnit != null || item.normalizedQuantity !== item.quantity);
   if (!hasNormalizedMassVol || item.quantity <= 0) return null;
   return {
-    size: Number(
-      (
-        (item.normalizedQuantity! / item.quantity) *
-        (savedProdUnit === 'kg' ? 1000 : savedProdUnit === 'l' ? 1000 : 1)
-      ).toFixed(2),
-    ),
-    unit: savedProdUnit === 'kg' ? 'g' : savedProdUnit === 'l' ? 'ml' : 'g',
+    size: Number(((item.normalizedQuantity! / item.quantity) * 1000).toFixed(2)),
+    unit: effectiveUnit === 'l' ? 'ml' : 'g',
   };
 };
 
@@ -305,11 +308,22 @@ watch(
   { immediate: true },
 );
 
-watch(isDialogOpen, (open) => {
-  if (!open) return;
+const hasLoadedSavedIntoDraft = ref(false);
+
+watch([isDialogOpen, savedItems], ([open, items]) => {
+  if (!open) {
+    hasLoadedSavedIntoDraft.value = false;
+    return;
+  }
+  if (hasLoadedSavedIntoDraft.value) return;
   mismatchWarning.value = null;
   syncTransaction.value = userSettings.value?.receiptItems?.autoSyncTransactionCategories ?? false;
-  draftItems.value = (savedItems.value ?? []).map((item) => {
+  if (items === undefined) {
+    draftItems.value = [];
+    return;
+  }
+  hasLoadedSavedIntoDraft.value = true;
+  draftItems.value = items.map((item) => {
     const parsedFromName = isCountUnit(item.unit ?? '') ? parsePackageFromName(item.rawName) : null;
     const savedPkg = deriveSavedPackage(item);
     return {
@@ -381,10 +395,12 @@ const removeRow = ({ index }: { index: number }) => {
 
 const handleExtract = async () => {
   if (!selectedAttachmentId.value) return;
+  const txIdAtStart = props.transactionId;
   isExtracting.value = true;
   mismatchWarning.value = null;
   try {
     const result = await extractAttachmentReceiptItems({ attachmentId: selectedAttachmentId.value });
+    if (props.transactionId !== txIdAtStart || !isDialogOpen.value) return;
     draftItems.value = result.items.map((item, idx) => {
       const parsedFromName = isCountUnit(item.unit ?? '') ? parsePackageFromName(item.rawName) : null;
       const aiOrAliasSize = item.packageSize && item.packageSize > 0 ? item.packageSize : null;
@@ -429,8 +445,18 @@ const handleExtract = async () => {
 };
 
 const handleSave = async () => {
-  const payload: SaveReceiptItemInput[] = draftItems.value
-    .filter((item) => item.rawName.trim().length > 0)
+  const nonEmptyItems = draftItems.value.filter((item) => item.rawName.trim().length > 0);
+  const hasInvalidValues = nonEmptyItems.some((item) => {
+    const qty = Number(item.quantity);
+    const total = Number(item.totalPrice);
+    return !Number.isFinite(qty) || qty <= 0 || !Number.isFinite(total) || total < 0;
+  });
+  if (hasInvalidValues) {
+    addErrorNotification(t('dialogs.manageTransaction.form.receiptItems.notifications.saveFailed'));
+    return;
+  }
+
+  const payload: SaveReceiptItemInput[] = nonEmptyItems
     .map((item, index) => {
       const resolvedProductId = item.productId && item.productId !== NEW_GROUP_SENTINEL ? item.productId : null;
       const resolvedDefaultUnit =
@@ -498,6 +524,9 @@ const handleSave = async () => {
         ? [queryClient.invalidateQueries({ queryKey: [VUE_QUERY_GLOBAL_PREFIXES.transactionChange] })]
         : []),
     ]);
+    if (syncTransaction.value) {
+      emit('synced');
+    }
     addSuccessNotification(t('dialogs.manageTransaction.form.receiptItems.notifications.saved'));
     isDialogOpen.value = false;
   } catch (error) {

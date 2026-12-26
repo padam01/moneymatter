@@ -7,6 +7,7 @@ import {
   renameBrand,
   updateReceiptItem,
 } from '@/api/receipt-items';
+import ResponsiveAlertDialog from '@/components/common/responsive-alert-dialog.vue';
 import { Button } from '@/components/lib/ui/button';
 import { Checkbox } from '@/components/lib/ui/checkbox';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/lib/ui/select';
@@ -45,6 +46,7 @@ const mergeTargetKey = ref<string>('');
 const editingName = ref<Record<string, string>>({});
 const isMerging = ref(false);
 const expandedBrandKey = ref<string | null>(null);
+const pendingRename = ref<{ normalizedBrand: string; nextName: string; existingBrand: string } | null>(null);
 
 const editingItemId = ref<string | null>(null);
 const editingItemProductId = ref<string>(NONE_SENTINEL);
@@ -108,15 +110,10 @@ const toggleMergeSelection = ({ normalizedBrand }: { normalizedBrand: string }) 
   }
 };
 
-const handleRenameBrand = async ({ normalizedBrand }: { normalizedBrand: string }) => {
-  const existing = (brands.value ?? []).find((b) => b.normalizedBrand === normalizedBrand);
-  if (!existing) return;
-
-  const nextName = (editingName.value[normalizedBrand] ?? existing.brand).trim();
-  if (!nextName) return;
-
+const executeRenameBrand = async ({ normalizedBrand, nextName }: { normalizedBrand: string; nextName: string }) => {
   try {
     const res = await renameBrand({ fromNormalizedBrand: normalizedBrand, newName: nextName });
+    delete editingName.value[normalizedBrand];
     if (expandedBrandKey.value === normalizedBrand) {
       expandedBrandKey.value = res.normalizedBrand;
     }
@@ -127,6 +124,34 @@ const handleRenameBrand = async ({ normalizedBrand }: { normalizedBrand: string 
       error instanceof Error ? error.message : t('analytics.receiptItems.brands.notifications.updateFailed'),
     );
   }
+};
+
+const handleRenameBrand = async ({ normalizedBrand }: { normalizedBrand: string }) => {
+  const existing = (brands.value ?? []).find((b) => b.normalizedBrand === normalizedBrand);
+  if (!existing) return;
+
+  const nextName = (editingName.value[normalizedBrand] ?? existing.brand).trim();
+  if (!nextName) return;
+
+  const normalizedNext = nextName.toLowerCase();
+  const collision = (brands.value ?? []).find(
+    (b) =>
+      b.normalizedBrand !== normalizedBrand &&
+      (b.normalizedBrand === normalizedNext || b.brand.trim().toLowerCase() === normalizedNext),
+  );
+  if (collision) {
+    pendingRename.value = { normalizedBrand, nextName, existingBrand: collision.brand };
+    return;
+  }
+
+  await executeRenameBrand({ normalizedBrand, nextName });
+};
+
+const confirmPendingRename = async () => {
+  const target = pendingRename.value;
+  if (!target) return;
+  pendingRename.value = null;
+  await executeRenameBrand({ normalizedBrand: target.normalizedBrand, nextName: target.nextName });
 };
 
 const startEditItem = ({ item }: { item: ProductDetailItem }) => {
@@ -367,5 +392,19 @@ const handleMerge = async () => {
     </p>
 
     <OpenTransactionModal ref="openTransactionModalRef" />
+
+    <ResponsiveAlertDialog
+      :open="pendingRename !== null"
+      :confirm-label="$t('common.actions.confirm')"
+      @update:open="if (!$event) pendingRename = null;"
+      @confirm="confirmPendingRename"
+    >
+      <template #title>
+        {{ $t('analytics.receiptItems.brands.mergeButton', { count: 2 }) }}
+      </template>
+      <template #description>
+        {{ pendingRename?.existingBrand }} → {{ pendingRename?.nextName }}
+      </template>
+    </ResponsiveAlertDialog>
   </div>
 </template>

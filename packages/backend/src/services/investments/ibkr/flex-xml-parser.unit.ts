@@ -143,4 +143,36 @@ describe('IBKR Flex XML parser', () => {
       { currency: 'USD', endingCash: '961.09' },
     ]);
   });
+
+  it('excludes CLOSED_LOT and WASH_SALE trades and scales OPT/FOP tradePrice by multiplier', () => {
+    const xml = `
+      <FlexQueryResponse queryName="Activity" type="AF">
+        <FlexStatements count="1">
+          <FlexStatement accountId="U1234567" fromDate="20260101" toDate="20261220">
+            <Trades>
+              <Trade tradeID="3001" symbol="AAPL 261218C00200000" assetCategory="OPT" currency="USD" multiplier="100" buySell="BUY" quantity="2" tradePrice="3.5" proceeds="-700" ibCommission="-1.3" ibCommissionCurrency="USD" dateTime="20261210;101500" levelOfDetail="EXECUTION" />
+              <Trade tradeID="3002" symbol="ESZ6 C5000" assetCategory="FOP" currency="USD" multiplier="50" buySell="SELL" quantity="-1" tradePrice="12.25" proceeds="612.5" ibCommission="-2.1" ibCommissionCurrency="USD" dateTime="20261211;110000" />
+              <Trade tradeID="3003" symbol="AAPL" assetCategory="STK" currency="USD" buySell="SELL" quantity="-10" tradePrice="190" dateTime="20261212;120000" levelOfDetail="CLOSED_LOT" />
+              <Trade tradeID="3004" symbol="AAPL" assetCategory="STK" currency="USD" buySell="BUY" quantity="10" tradePrice="185" dateTime="20261213;120000" levelOfDetail="WASH_SALE" />
+            </Trades>
+          </FlexStatement>
+        </FlexStatements>
+      </FlexQueryResponse>
+    `;
+
+    const parsed = parseIbkrFlexStatementXml(xml);
+    expect(parsed.trades).toHaveLength(2);
+    expect(parsed.trades[0]).toMatchObject({
+      externalKey: 'trade:3001',
+      assetCategory: 'OPT',
+      multiplier: '100',
+      tradePrice: '350',
+    });
+    expect(parsed.trades[1]).toMatchObject({
+      externalKey: 'trade:3002',
+      assetCategory: 'FOP',
+      multiplier: '50',
+      tradePrice: '612.5',
+    });
+  });
 });

@@ -43,6 +43,16 @@
       "split": "Розподіл",
       "deletedBadge": "Видалено"
     },
+    "units": {
+      "pcs": "шт",
+      "kg": "кг",
+      "l": "л"
+    },
+    "workHours": {
+      "minuteShort": "хв",
+      "hourShort": "год",
+      "dayShort": "д"
+    },
     "components": {
       "statusIndicator": {
         "autoMatched": "Автоматично зіставлено",

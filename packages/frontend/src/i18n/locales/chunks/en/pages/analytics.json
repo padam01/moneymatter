@@ -55,6 +55,10 @@
       "citiesTitle": "Spending by city",
       "zoomHintClusters": "Zoom in (or click a city) to see exact purchase pins",
       "zoomHintPins": "Detailed view · Showing exact purchase locations",
+      "tooltip": {
+        "more": "+{count} more…",
+        "txCount": "{count} tx"
+      },
       "review": {
         "searchPlaceholder": "Search payees or notes...",
         "customCoords": "Coords",
@@ -73,7 +77,8 @@
           "clickMapHint": "Or click anywhere on the map to place the pin",
           "presetLabel": "Quick city preset",
           "savedLocationsLabel": "Already used locations for {name}",
-          "cancel": "Cancel"
+          "cancel": "Cancel",
+          "invalidCoords": "Coordinates must be valid numbers (lat -90..90, lng -180..180)."
         },
         "filters": {
           "all": "All",
@@ -127,6 +132,7 @@
         "timestampsHint": "{count} of {total} expenses have exact time"
       },
       "paydayTitle": "Payday Effect (avg daily spend by day since payday)",
+      "totalAvg": "Total avg",
       "paydayLegend": {
         "need": "Need",
         "want": "Want",
@@ -192,7 +198,9 @@
         "skip": "Skip & Save",
         "buy": "Buy anyway",
         "checkImpact": "Check simulator impact"
-      }
+      },
+      "confirmDeleteTitle": "Delete cooling-off item?",
+      "confirmDeleteDescription": "This will permanently remove the item from your cooling-off list."
     },
     "lifeGraph": {
       "subtitle": "Interactive knowledge graph connecting your receipts, stores, and transactions into real-world life projects",
@@ -231,13 +239,14 @@
         "breachOk": "Within buffer in {pct}% of runs",
         "worstMonth": "Tightest month (p10)",
         "safeExtraSpend": "Safe extra monthly spend",
-        "safeExtraHint": "Keeps buffer breach risk <= 5%"
+        "safeExtraHint": "Keeps buffer breach risk <= 5%",
+        "perMonth": "{amount}/mo"
       },
       "presets": {
         "title": "Quick scenarios",
         "reset": "Reset",
-        "bigCash": "2.5M purchase (cash)",
-        "bigLoan": "2.5M purchase (36m loan)",
+        "bigCash": "Large purchase (cash)",
+        "bigLoan": "Large purchase (36m loan)",
         "incomePause": "3-month income pause",
         "cutWants": "Cut Want spend by 30%"
       },
@@ -261,13 +270,20 @@
         "name": "Name",
         "monthOffset": "In month",
         "startMonth": "Start month",
+        "endMonth": "End month",
         "duration": "Months",
         "amount": "Amount",
         "principal": "Total price",
         "downPayment": "Down payment",
         "rate": "APR %",
         "term": "Term (mo)",
-        "dropPct": "Drop %"
+        "dropPct": "Drop %",
+        "defaultName": "Event",
+        "defaultOneTime": "One-time item",
+        "defaultLoan": "Loan purchase",
+        "defaultRecurring": "Monthly change",
+        "defaultPause": "Income pause",
+        "defaultCoolingOff": "Cooling-off item"
       },
       "calibration": {
         "title": "Calibrated from your last {months} months",

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { geocodeGeoMap, getGeoMap, updateGeoPayeeLocation, updateGeoTransactionLocation } from '@/api/stats';
+import { VUE_QUERY_GLOBAL_PREFIXES } from '@/common/const';
 import InputField from '@/components/fields/input-field.vue';
 import { Button } from '@/components/lib/ui/button';
 import { Callout } from '@/components/lib/ui/callout';
@@ -12,7 +13,10 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/lib/ui/select';
+import { useNotificationCenter } from '@/components/notification-center';
+import { notifyMutationError } from '@/composable/data-queries/use-invalidating-mutation';
 import { useFormatCurrency } from '@/composable/formatters';
+import { areAmountsHidden } from '@/js/helpers/formatters';
 import type {
   GeoCityCluster,
   GeoLocationSource,
@@ -41,7 +45,8 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 
 const { formatBaseCurrency } = useFormatCurrency();
-useI18n();
+const { t } = useI18n();
+const { addErrorNotification } = useNotificationCenter();
 const queryClient = useQueryClient();
 
 const PAGE_SIZE = 25;
@@ -98,23 +103,25 @@ const { data, isPending, isError, refetch } = useQuery({
 
 const invalidateGeo = () => {
   queryClient.invalidateQueries({ queryKey: ['stats', 'geo-map'] });
-  queryClient.invalidateQueries({ queryKey: ['transactions'] });
+  queryClient.invalidateQueries({ queryKey: [VUE_QUERY_GLOBAL_PREFIXES.transactionChange] });
 };
 
 const updatePayeeMutation = useMutation({
   mutationFn: updateGeoPayeeLocation,
   onSuccess: () => {
     invalidateGeo();
-    editTarget.value = null;
+    closeModal();
   },
+  onError: (error) => notifyMutationError({ error, fallbackKey: 'errors.api.unexpectedError' }),
 });
 
 const updateTxMutation = useMutation({
   mutationFn: updateGeoTransactionLocation,
   onSuccess: () => {
     invalidateGeo();
-    editTarget.value = null;
+    closeModal();
   },
+  onError: (error) => notifyMutationError({ error, fallbackKey: 'errors.api.unexpectedError' }),
 });
 
 const escapeHtml = (str: string): string =>
@@ -190,10 +197,14 @@ const renderMainMarkers = () => {
         .slice(0, 4)
         .map((it) => `${escapeHtml(it.date)}: ${escapeHtml(formatBaseCurrency(it.amount))}`)
         .join('<br/>');
-      const moreLine = g.items.length > 4 ? `<br/>+${g.items.length - 4} more…` : '';
+      const moreLine =
+        g.items.length > 4
+          ? `<br/>${escapeHtml(t('analytics.geoMap.tooltip.more', { count: g.items.length - 4 }))}`
+          : '';
+      const txCountLabel = escapeHtml(t('analytics.geoMap.tooltip.txCount', { count: g.items.length }));
 
       marker.bindTooltip(
-        `<strong>${escapeHtml(g.payeeName)}</strong> (${g.items.length} tx)<br/><strong>${escapeHtml(formatBaseCurrency(g.totalAmount))}</strong><br/>${recentLines}${moreLine}`,
+        `<strong>${escapeHtml(g.payeeName)}</strong> (${txCountLabel})<br/><strong>${escapeHtml(formatBaseCurrency(g.totalAmount))}</strong><br/>${recentLines}${moreLine}`,
         { direction: 'top' },
       );
       mainLayer.addLayer(marker);
@@ -216,7 +227,8 @@ const renderMainMarkers = () => {
       fillOpacity: 0.55,
       weight: 2,
     });
-    marker.bindTooltip(`${escapeHtml(c.city)}: ${escapeHtml(formatBaseCurrency(c.totalAmount))} (${c.txCount} tx)`, {
+    const clusterTxLabel = escapeHtml(t('analytics.geoMap.tooltip.txCount', { count: c.txCount }));
+    marker.bindTooltip(`${escapeHtml(c.city)}: ${escapeHtml(formatBaseCurrency(c.totalAmount))} (${clusterTxLabel})`, {
       direction: 'top',
     });
     marker.on('click', () => {
@@ -266,6 +278,26 @@ watch([data, activeTab], () => {
   }
   initOrUpdateMainMap();
 }, { immediate: true });
+
+watch(areAmountsHidden, () => {
+  renderMainMarkers();
+});
+
+watch(period, () => {
+  selectedCluster.value = null;
+});
+
+watch(data, (nextData) => {
+  if (!selectedCluster.value) return;
+  selectedCluster.value =
+    nextData?.clusters.find((c) => c.key === selectedCluster.value?.key) ?? null;
+});
+
+watch([activeTab, period], () => {
+  autoLocateCancelled.value = true;
+  autoLocateProposals.value = [];
+  autoLocateStatus.value = null;
+});
 
 watch(isMapFullscreen, async () => {
   await nextTick();
@@ -342,6 +374,10 @@ const activeTotalCount = computed(() =>
 );
 
 const totalPages = computed(() => Math.max(1, Math.ceil(activeTotalCount.value / PAGE_SIZE)));
+
+watch(totalPages, (tp) => {
+  if (page.value > tp) page.value = tp;
+});
 
 const pagedPayees = computed(() => {
   const start = (page.value - 1) * PAGE_SIZE;
@@ -454,22 +490,27 @@ const onModalPresetChange = (name: unknown) => {
   if (preset) syncModalPin(preset.latitude, preset.longitude, true);
 };
 
+let geoSearchSeq = 0;
+
 const searchOpenStreetMap = async (queryOverride?: unknown) => {
   const q = (typeof queryOverride === 'string' ? queryOverride : geoSearchQuery.value).trim();
   if (!q) return;
+  const seq = ++geoSearchSeq;
   geoSearching.value = true;
   geoSearchEmpty.value = false;
   try {
     const res = await geocodeGeoMap({ q });
+    if (seq !== geoSearchSeq) return;
     geoResults.value = res.results;
     geoProvider.value = res.provider;
     geoGoogleError.value = res.googleError;
     geoSearchEmpty.value = res.results.length === 0;
   } catch {
+    if (seq !== geoSearchSeq) return;
     geoResults.value = [];
     geoSearchEmpty.value = true;
   } finally {
-    geoSearching.value = false;
+    if (seq === geoSearchSeq) geoSearching.value = false;
   }
 };
 
@@ -530,7 +571,7 @@ const autoLocateCandidates = computed(() => {
     return filteredPayees.value.filter((p) => p.source === 'auto_city' || p.source === 'unmapped');
   }
   if (activeTab.value === 'transactions') {
-    return filteredTransactions.value.filter((t) => t.source === 'auto_city' || t.source === 'unmapped');
+    return filteredTransactions.value.filter((tx) => tx.source === 'auto_city' || tx.source === 'unmapped');
   }
   return [];
 });
@@ -559,10 +600,7 @@ const runBatchAutoLocate = async () => {
     for (const q of queries) {
       if (autoLocateCancelled.value) break;
       try {
-        const res = await geocodeGeoMap({
-          q,
-          countrycodes: 'hu,at,sk,cz,si,hr,de,ro',
-        });
+        const res = await geocodeGeoMap({ q });
         if (res.googleError) geoGoogleError.value = res.googleError;
         for (const r of res.results) {
           const lat = Number(r.lat);
@@ -606,33 +644,42 @@ const runBatchAutoLocate = async () => {
 };
 
 const saveProposal = async (proposal: AutoLocateProposal, invalidate = true) => {
-  if (proposal.target.kind === 'payee') {
-    await updateGeoPayeeLocation({
-      payeeId: proposal.target.row.payeeId,
-      latitude: proposal.lat,
-      longitude: proposal.lng,
-      isOnline: false,
-    });
-  } else {
-    await updateGeoTransactionLocation({
-      txId: proposal.target.row.txId,
-      latitude: proposal.lat,
-      longitude: proposal.lng,
-    });
+  try {
+    if (proposal.target.kind === 'payee') {
+      await updateGeoPayeeLocation({
+        payeeId: proposal.target.row.payeeId,
+        latitude: proposal.lat,
+        longitude: proposal.lng,
+        isOnline: false,
+      });
+    } else {
+      await updateGeoTransactionLocation({
+        txId: proposal.target.row.txId,
+        latitude: proposal.lat,
+        longitude: proposal.lng,
+      });
+    }
+    autoLocateProposals.value = autoLocateProposals.value.filter((p) => p.id !== proposal.id);
+    if (invalidate) invalidateGeo();
+  } catch (error) {
+    notifyMutationError({ error, fallbackKey: 'errors.api.unexpectedError' });
+    throw error;
   }
-  autoLocateProposals.value = autoLocateProposals.value.filter((p) => p.id !== proposal.id);
-  if (invalidate) invalidateGeo();
 };
 
 const saveAllProposals = async () => {
   if (!autoLocateProposals.value.length || autoLocateSavingAll.value) return;
   autoLocateSavingAll.value = true;
+  let anySaved = false;
   try {
     for (const p of [...autoLocateProposals.value]) {
       await saveProposal(p, false);
+      anySaved = true;
     }
-    invalidateGeo();
+  } catch {
+    // Error notification already shown by saveProposal
   } finally {
+    if (anySaved) invalidateGeo();
     autoLocateSavingAll.value = false;
   }
 };
@@ -661,9 +708,15 @@ const pickGeoResult = (item: { display_name: string; lat: string; lon: string })
 
 const saveModal = () => {
   if (!editTarget.value) return;
-  const lat = Number(modalLat.value);
-  const lng = Number(modalLng.value);
-  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+  const latStr = String(modalLat.value).trim();
+  const lngStr = String(modalLng.value).trim();
+  if (!latStr || !lngStr) return;
+  const lat = Number(latStr);
+  const lng = Number(lngStr);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+    addErrorNotification(t('analytics.geoMap.review.modal.invalidCoords'));
+    return;
+  }
 
   if (editTarget.value.kind === 'payee') {
     updatePayeeMutation.mutate({
@@ -1420,7 +1473,7 @@ const pickKnownLocation = (loc: KnownPayeeLocation) => {
               </Button>
               <Button
                 size="sm"
-                :disabled="!modalLat || !modalLng || updatePayeeMutation.isPending.value || updateTxMutation.isPending.value"
+                :disabled="!String(modalLat).trim() || !String(modalLng).trim() || updatePayeeMutation.isPending.value || updateTxMutation.isPending.value"
                 @click="saveModal"
               >
                 <CheckIcon class="mr-1 size-3.5" />

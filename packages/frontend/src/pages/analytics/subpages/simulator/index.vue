@@ -6,18 +6,19 @@ import { Callout } from '@/components/lib/ui/callout';
 import { Card } from '@/components/lib/ui/card';
 import { Slider } from '@/components/lib/ui/slider';
 import { useFormatCurrency } from '@/composable/formatters';
+import { maskAmountText } from '@/js/helpers/formatters';
 import type { SimulatorEvent, SimulatorRequest } from '@bt/shared/types';
 import { keepPreviousData, useQuery } from '@tanstack/vue-query';
 import { refDebounced } from '@vueuse/core';
 import { Loader2Icon, PlusIcon, RotateCcwIcon, Trash2Icon, TriangleAlertIcon } from '@lucide/vue';
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useRoute } from 'vue-router';
 
 import SimulatorFanChart from './simulator-fan-chart.vue';
 
 const { formatBaseCurrency } = useFormatCurrency();
-useI18n();
+const { t } = useI18n();
 const route = useRoute();
 
 const metric = ref<'cash' | 'netWorth'>('cash');
@@ -28,20 +29,28 @@ const annualReturnPct = ref(7);
 const annualVolatilityPct = ref(12);
 const wantAdjustmentPct = ref(0);
 const incomeAdjustmentPct = ref(0);
-const queryAmount = Number(route.query.amount);
-const initialEvents: SimulatorEvent[] =
-  Number.isFinite(queryAmount) && queryAmount > 0
-    ? [
-        {
-          id: `ev-cool-${Date.now()}`,
-          name: String(route.query.name || 'Cooling-off item'),
-          kind: 'one_time',
-          monthOffset: 0,
-          amount: -Math.abs(queryAmount),
-        },
-      ]
-    : [];
-const events = ref<SimulatorEvent[]>(initialEvents);
+const events = ref<SimulatorEvent[]>([]);
+
+let lastQuerySig = '';
+watch(
+  () => [route.query.amount, route.query.name] as const,
+  ([rawAmount, rawName]) => {
+    const qAmount = Number(rawAmount);
+    if (!Number.isFinite(qAmount) || qAmount <= 0) return;
+    const sig = `${qAmount}|${String(rawName ?? '')}`;
+    if (sig === lastQuerySig) return;
+    lastQuerySig = sig;
+    const ev: SimulatorEvent = {
+      id: `ev-cool-${Date.now()}`,
+      name: String(rawName || t('analytics.simulator.events.defaultCoolingOff')).slice(0, 120),
+      kind: 'one_time',
+      monthOffset: 0,
+      amount: -Math.abs(qAmount),
+    };
+    events.value = [...events.value.filter((e) => !e.id.startsWith('ev-cool-')), ev];
+  },
+  { immediate: true },
+);
 
 const clampNumber = (val: string | number | null | undefined, min: number, max: number, fallback: number, integer = false): number => {
   if (val === null || val === undefined || val === '') return fallback;
@@ -63,7 +72,7 @@ const payload = computed<SimulatorRequest>(() => ({
   wantAdjustmentPct: clampNumber(wantAdjustmentPct.value, -100, 200, 0),
   incomeAdjustmentPct: clampNumber(incomeAdjustmentPct.value, -100, 200, 0),
   events: events.value.slice(0, MAX_EVENTS).map((e) => {
-    const name = e.name.trim().slice(0, 120) || 'Event';
+    const name = e.name.trim().slice(0, 120) || t('analytics.simulator.events.defaultName');
     if (e.kind === 'one_time') {
       return {
         ...e,
@@ -82,12 +91,13 @@ const payload = computed<SimulatorRequest>(() => ({
       };
     }
     if (e.kind === 'loan') {
+      const principal = clampNumber(e.principal, 0, 1_000_000_000, 0);
       return {
         ...e,
         name,
         startMonth: clampNumber(e.startMonth, 1, 60, 1, true),
-        principal: clampNumber(e.principal, 0, 1_000_000_000, 0),
-        downPayment: clampNumber(e.downPayment, 0, 1_000_000_000, 0),
+        principal,
+        downPayment: clampNumber(e.downPayment, 0, principal, 0),
         annualRatePct: clampNumber(e.annualRatePct, 0, 100, 0),
         termMonths: clampNumber(e.termMonths, 1, 360, 1, true),
       };
@@ -119,7 +129,19 @@ const { data, isPending, isFetching, isError, refetch } = useQuery({
 
 const nextId = () => `ev-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 
-const addOneTimeEvent = (amount = -500000, monthOffset = 3, name = 'One-time item') => {
+const scaledAmount = (incomeMultiplier: number, fallback: number): number => {
+  const income = data.value?.calibration.avgMonthlyIncome ?? 0;
+  if (income <= 0) return fallback;
+  const raw = income * incomeMultiplier;
+  const magnitude = Math.pow(10, Math.max(0, Math.floor(Math.log10(raw)) - 1));
+  return Math.round(raw / magnitude) * magnitude;
+};
+
+const addOneTimeEvent = (
+  amount = -scaledAmount(1, 500),
+  monthOffset = 3,
+  name = t('analytics.simulator.events.defaultOneTime'),
+) => {
   if (events.value.length >= MAX_EVENTS) return;
   events.value = [
     ...events.value,
@@ -127,17 +149,21 @@ const addOneTimeEvent = (amount = -500000, monthOffset = 3, name = 'One-time ite
   ];
 };
 
-const addLoanEvent = (principal = 2500000, downPayment = 500000) => {
+const addLoanEvent = (
+  principal = scaledAmount(6, 3000),
+  downPayment = scaledAmount(1.2, 600),
+  name = t('analytics.simulator.events.defaultLoan'),
+) => {
   if (events.value.length >= MAX_EVENTS) return;
   events.value = [
     ...events.value,
     {
       id: nextId(),
-      name: 'Loan purchase',
+      name: name.slice(0, 120),
       kind: 'loan',
       startMonth: 2,
       principal,
-      downPayment,
+      downPayment: Math.min(downPayment, principal),
       annualRatePct: 9.5,
       termMonths: 36,
     },
@@ -150,11 +176,11 @@ const addRecurringEvent = () => {
     ...events.value,
     {
       id: nextId(),
-      name: 'Monthly change',
+      name: t('analytics.simulator.events.defaultRecurring'),
       kind: 'recurring',
       startMonth: 1,
       endMonth: null,
-      monthlyAmount: -25000,
+      monthlyAmount: -scaledAmount(0.05, 25),
     },
   ];
 };
@@ -165,7 +191,7 @@ const addIncomePauseEvent = () => {
     ...events.value,
     {
       id: nextId(),
-      name: 'Income pause',
+      name: t('analytics.simulator.events.defaultPause'),
       kind: 'income_pause',
       startMonth: 3,
       durationMonths: 3,
@@ -192,9 +218,9 @@ const resetAll = () => {
 const applyPreset = (preset: 'bigCash' | 'bigLoan' | 'incomePause' | 'cutWants') => {
   resetAll();
   if (preset === 'bigCash') {
-    addOneTimeEvent(-2500000, 3, '2.5M purchase (cash)');
+    addOneTimeEvent(-scaledAmount(6, 3000), 3, t('analytics.simulator.presets.bigCash'));
   } else if (preset === 'bigLoan') {
-    addLoanEvent(2500000, 500000);
+    addLoanEvent(scaledAmount(6, 3000), scaledAmount(1.2, 600), t('analytics.simulator.presets.bigLoan'));
   } else if (preset === 'incomePause') {
     addIncomePauseEvent();
   } else if (preset === 'cutWants') {
@@ -250,7 +276,7 @@ const endingDelta = computed(() => {
             class="mt-0.5 text-xs font-medium"
             :class="endingDelta >= 0 ? 'text-app-income-color' : 'text-app-expense-color'"
           >
-            {{ endingDelta >= 0 ? '+' : '' }}{{ formatBaseCurrency(endingDelta) }}
+            {{ maskAmountText({ text: `${endingDelta >= 0 ? '+' : ''}${formatBaseCurrency(endingDelta)}` }) }}
             {{ $t('analytics.simulator.kpi.vsBaseline') }}
           </div>
         </Card>
@@ -297,7 +323,7 @@ const endingDelta = computed(() => {
             {{ $t('analytics.simulator.kpi.safeExtraSpend') }}
           </div>
           <div class="text-app-income-color mt-1 text-xl font-bold">
-            {{ formatBaseCurrency(data.summary.safeExtraMonthlySpend) }}/mo
+            {{ $t('analytics.simulator.kpi.perMonth', { amount: formatBaseCurrency(data.summary.safeExtraMonthlySpend) }) }}
           </div>
           <div class="text-muted-foreground mt-0.5 text-xs">
             {{ $t('analytics.simulator.kpi.safeExtraHint') }}
@@ -453,6 +479,14 @@ const endingDelta = computed(() => {
                 :label="$t('analytics.simulator.controls.returnPct')"
                 @update:model-value="annualReturnPct = clampNumber($event, -50, 100, 7)"
               />
+              <InputField
+                :model-value="annualVolatilityPct"
+                type="number"
+                size="sm"
+                only-positive
+                :label="$t('analytics.simulator.controls.volatility')"
+                @update:model-value="annualVolatilityPct = clampNumber($event, 0, 100, 12)"
+              />
             </div>
           </Card>
 
@@ -520,7 +554,7 @@ const endingDelta = computed(() => {
                   />
                 </div>
 
-                <div v-else-if="ev.kind === 'recurring'" class="grid grid-cols-2 gap-2">
+                <div v-else-if="ev.kind === 'recurring'" class="grid grid-cols-3 gap-2">
                   <InputField
                     :model-value="ev.startMonth"
                     type="number"
@@ -528,6 +562,19 @@ const endingDelta = computed(() => {
                     only-positive
                     :label="$t('analytics.simulator.events.startMonth')"
                     @update:model-value="ev.startMonth = clampNumber($event, 1, 60, 1, true)"
+                  />
+                  <InputField
+                    :model-value="ev.endMonth ?? ''"
+                    type="number"
+                    size="sm"
+                    only-positive
+                    :label="$t('analytics.simulator.events.endMonth')"
+                    @update:model-value="
+                      ev.endMonth =
+                        $event === '' || $event === null || $event === undefined
+                          ? null
+                          : clampNumber($event, 1, 60, 1, true)
+                    "
                   />
                   <InputField
                     :model-value="ev.monthlyAmount"
@@ -540,12 +587,23 @@ const endingDelta = computed(() => {
 
                 <div v-else-if="ev.kind === 'loan'" class="grid grid-cols-2 gap-2">
                   <InputField
+                    :model-value="ev.startMonth"
+                    type="number"
+                    size="sm"
+                    only-positive
+                    :label="$t('analytics.simulator.events.startMonth')"
+                    @update:model-value="ev.startMonth = clampNumber($event, 1, 60, 1, true)"
+                  />
+                  <InputField
                     :model-value="ev.principal"
                     type="number"
                     size="sm"
                     only-positive
                     :label="$t('analytics.simulator.events.principal')"
-                    @update:model-value="ev.principal = clampNumber($event, 0, 1_000_000_000, 0)"
+                    @update:model-value="
+                      ev.principal = clampNumber($event, 0, 1_000_000_000, 0);
+                      if (ev.downPayment > ev.principal) ev.downPayment = ev.principal;
+                    "
                   />
                   <InputField
                     :model-value="ev.downPayment"
@@ -553,7 +611,7 @@ const endingDelta = computed(() => {
                     size="sm"
                     only-positive
                     :label="$t('analytics.simulator.events.downPayment')"
-                    @update:model-value="ev.downPayment = clampNumber($event, 0, 1_000_000_000, 0)"
+                    @update:model-value="ev.downPayment = clampNumber($event, 0, ev.principal, 0)"
                   />
                   <InputField
                     :model-value="ev.annualRatePct"

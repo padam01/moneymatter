@@ -37,6 +37,7 @@ export const MONEY_COLUMNS: readonly MoneyColumnSpec[] = [
   { table: 'BudgetLineGoals', column: 'stopAtBalance' },
   { table: 'BudgetLineGoals', column: 'fundingCap' },
   { table: 'BudgetPlans', column: 'expectedIncome' },
+  { table: 'CoolingOffItems', column: 'amount' },
   { table: 'GoalAccounts', column: 'fixedAmount' },
   { table: 'Goals', column: 'targetAmount' },
   { table: 'Goals', column: 'plannedMonthly' },

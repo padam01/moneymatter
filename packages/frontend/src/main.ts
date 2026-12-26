@@ -1,15 +1,14 @@
 import '@/styles/global.css';
 
+import { config } from '@/common/config';
 import { installChunkReloadHandler } from '@/common/utils/chunk-reload-handler';
 import { identifyCurrentTheme } from '@/common/utils/color-theme';
 import { patchMetaViewportMaxScaleForiOS } from '@/common/utils/meta-viewport-max-scale';
 import { getDateFnsLocale } from '@/composable/use-date-locale';
 import { i18n, initializeLocale, loadChunks } from '@/i18n';
 import { I18nT } from '@/i18n/i18n-t';
-import { initPostHog, trackPageviews } from '@/lib/posthog';
 import { queryClient } from '@/lib/query-client';
 import { stashResetPasswordToken } from '@/lib/reset-password-token';
-import { initSentry } from '@/lib/sentry';
 import { router } from '@/routes';
 import { store } from '@/stores/setup';
 import type { SupportedLocale } from '@bt/shared/i18n/locales';
@@ -53,12 +52,6 @@ initI18n()
     const app = createApp(App);
     const head = createHead();
 
-    // Initialize Sentry before mounting (must be early to catch errors)
-    initSentry({ app, router });
-
-    initPostHog();
-    trackPageviews({ router });
-
     app.use(router);
     app.use(store);
     app.use(head);
@@ -68,4 +61,25 @@ initI18n()
     app.use(VueQueryPlugin, { queryClient });
 
     app.mount('#app');
+
+    if (import.meta.env.PROD && config.sentryDsn) {
+      void import('@/lib/sentry')
+        .then(({ initSentry }) => {
+          initSentry({ app, router });
+        })
+        .catch((err) => {
+          console.warn('Sentry initialization failed:', err);
+        });
+    }
+
+    if (import.meta.env.PROD && config.posthogKey) {
+      void import('@/lib/posthog')
+        .then(({ initPostHog, trackPageviews }) => {
+          initPostHog();
+          trackPageviews({ router });
+        })
+        .catch((err) => {
+          console.warn('PostHog initialization failed:', err);
+        });
+    }
   });

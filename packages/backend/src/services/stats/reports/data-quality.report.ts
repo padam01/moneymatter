@@ -5,9 +5,9 @@ import {
   type DataQualityTransferItem,
   type DataQualityTxItem,
   type ProductMissingField,
-  TRANSACTION_TRANSFER_NATURE,
   TRANSACTION_TYPES,
 } from '@bt/shared/types';
+import { getCurrencyDecimals } from '@common/lib/currency-precision';
 import { toZonedDateString } from '@common/utils/date';
 import Accounts from '@models/accounts.model';
 import Categories from '@models/categories.model';
@@ -17,7 +17,7 @@ import ProductTags from '@models/product-tags.model';
 import Products from '@models/products.model';
 import ReceiptItems from '@models/receipt-items.model';
 import TransactionSplits from '@models/transaction-splits.model';
-import Transactions from '@models/transactions.model';
+import { findTransactions } from '@models/transactions-query';
 import { getBaseCurrency } from '@models/users-currencies.model';
 import { getUserSettings } from '@services/user-settings/get-user-settings';
 import { Op } from 'sequelize';
@@ -29,6 +29,14 @@ interface GetDataQualityParams {
   excludedCategoryIds?: string[];
   timezone?: string;
 }
+
+const UNCATEGORIZED_NAMES = new Set([
+  'uncategorized',
+  'kategorizálatlan',
+  'без категорії',
+  'некатегоризовані',
+  'некатегоризоване',
+]);
 
 const normalizeNote = (raw: string | null | undefined): string =>
   (raw ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
@@ -90,19 +98,21 @@ export const getDataQualityReport = async ({
   const userSettings = await getUserSettings({ userId });
   const effectiveStrictDuplicates =
     strictDuplicates !== undefined ? strictDuplicates : (userSettings.dataQuality?.strictDuplicateMatch ?? true);
-  const excludedCategorySet = new Set<string>(
-    excludedCategoryIds ?? userSettings.dataQuality?.excludedReceiptCategoryIds ?? [],
-  );
+  const initialExcludedCategoryIds =
+    excludedCategoryIds ?? userSettings.dataQuality?.excludedReceiptCategoryIds ?? [];
+  const dismissedDuplicateSet = new Set<string>(userSettings.dataQuality?.dismissedDuplicateKeys ?? []);
 
-  const [baseCurrency, allNonTransferTxs, receiptTxIdsRaw, splitTxIdsRaw, products, portfolios, categories, accounts] =
+  const [baseCurrency, allNonTransferTxs, receiptItemsByTxAndProduct, splitRows, products, portfolios, categories, accounts] =
     await Promise.all([
       getBaseCurrency({ userId }),
-      Transactions.findAll({
+      findTransactions({
+        planned: 'exclude',
+        access: { creator: userId },
+        balanceAdjustments: 'exclude',
+        transfers: 'exclude',
+        completeness: 'all',
         where: {
-          userId,
-          transferNature: TRANSACTION_TRANSFER_NATURE.not_transfer,
           transactionType: { [Op.in]: [TRANSACTION_TYPES.expense, TRANSACTION_TYPES.income] },
-          isPlanned: false,
         },
         attributes: [
           'id',
@@ -121,16 +131,14 @@ export const getDataQualityReport = async ({
       }) as unknown as Promise<RawDataQualityTx[]>,
       ReceiptItems.findAll({
         where: { userId },
-        attributes: ['transactionId'],
-        group: ['transactionId'],
+        attributes: ['transactionId', 'productId'],
         raw: true,
-      }),
+      }) as unknown as Promise<Array<{ transactionId: string; productId: string | null }>>,
       TransactionSplits.findAll({
         where: { userId },
-        attributes: ['transactionId'],
-        group: ['transactionId'],
+        attributes: ['transactionId', 'categoryId', 'refAmount'],
         raw: true,
-      }),
+      }) as unknown as Promise<Array<{ transactionId: string; categoryId: string; refAmount: string | number }>>,
       Products.findAll({
         where: { userId },
         attributes: ['id', 'name', 'defaultUnit', 'categoryId'],
@@ -144,9 +152,9 @@ export const getDataQualityReport = async ({
       }),
       Categories.findAll({
         where: { userId },
-        attributes: ['id', 'name'],
+        attributes: ['id', 'name', 'parentId', 'key'],
         raw: true,
-      }),
+      }) as unknown as Promise<Array<{ id: string; name: string; parentId: string | null; key: string | null }>>,
       Accounts.findAll({
         where: { userId },
         attributes: ['id', 'name'],
@@ -165,10 +173,44 @@ export const getDataQualityReport = async ({
       : [];
 
   const categoryNameMap = new Map<string, string>(categories.map((c) => [c.id, c.name]));
+  const categoryMetaMap = new Map(categories.map((c) => [c.id, c]));
+  const childrenByParentId = new Map<string, string[]>();
+  for (const c of categories) {
+    if (c.parentId) {
+      const list = childrenByParentId.get(c.parentId) ?? [];
+      list.push(c.id);
+      childrenByParentId.set(c.parentId, list);
+    }
+  }
+  const excludedCategorySet = new Set<string>(initialExcludedCategoryIds);
+  const queue = [...excludedCategorySet];
+  while (queue.length > 0) {
+    const curr = queue.pop()!;
+    for (const childId of childrenByParentId.get(curr) ?? []) {
+      if (!excludedCategorySet.has(childId)) {
+        excludedCategorySet.add(childId);
+        queue.push(childId);
+      }
+    }
+  }
+
   const accountNameMap = new Map<string, string>(accounts.map((a) => [a.id, a.name]));
   const currencyCode = baseCurrency?.currencyCode ?? 'HUF';
-  const txWithReceiptSet = new Set<string>(receiptTxIdsRaw.map((r) => String(r.transactionId)));
-  const splitTxIdSet = new Set<string>(splitTxIdsRaw.map((s) => String(s.transactionId)));
+  const txWithReceiptSet = new Set<string>();
+  const productIdsWithItems = new Set<string>();
+  for (const r of receiptItemsByTxAndProduct) {
+    txWithReceiptSet.add(String(r.transactionId));
+    if (r.productId) productIdsWithItems.add(String(r.productId));
+  }
+
+  const splitsByTxId = new Map<string, Array<{ categoryId: string; refAmount: number }>>();
+  for (const s of splitRows) {
+    const txId = String(s.transactionId);
+    const list = splitsByTxId.get(txId) ?? [];
+    list.push({ categoryId: String(s.categoryId), refAmount: Math.abs(Number(s.refAmount)) });
+    splitsByTxId.set(txId, list);
+  }
+  const splitTxIdSet = new Set<string>(splitsByTxId.keys());
 
   const tagIdsByProduct = new Map<string, string[]>();
   for (const pt of productTags) {
@@ -179,37 +221,75 @@ export const getDataQualityReport = async ({
   }
 
   // 1. Uncategorized transactions (exclude split transactions whose categories live on TransactionSplits)
-  const uncategorizedAll = allNonTransferTxs.filter(
-    (tx) =>
-      !splitTxIdSet.has(tx.id) &&
-      (!tx.categoryId || (categoryNameMap.get(tx.categoryId) ?? '').toLowerCase().includes('uncategorized')),
-  );
+  const uncategorizedAll = allNonTransferTxs.filter((tx) => {
+    if (splitTxIdSet.has(tx.id)) return false;
+    if (!tx.categoryId) return true;
+    const cat = categoryMetaMap.get(tx.categoryId);
+    if (!cat) return true;
+    if (cat.key === 'uncategorized') return true;
+    const lowerName = cat.name.trim().toLowerCase();
+    return UNCATEGORIZED_NAMES.has(lowerName) || lowerName.includes('uncategorized');
+  });
 
   // 2. Expenses without payee
   const noPayeeAll = allNonTransferTxs
     .filter((tx) => tx.transactionType === TRANSACTION_TYPES.expense && !tx.payeeId)
     .sort((a, b) => Math.abs(Number(b.refAmount)) - Math.abs(Number(a.refAmount)));
 
-  // 3. Large expenses without receipt line items (skip excluded categories)
+  // 3. Large expenses without receipt line items (skip excluded categories & their subcategories, respecting splits)
   const largeNoReceiptAll = allNonTransferTxs
-    .filter(
-      (tx) =>
-        tx.transactionType === TRANSACTION_TYPES.expense &&
-        Math.abs(Number(tx.refAmount)) >= receiptThreshold &&
-        !txWithReceiptSet.has(tx.id) &&
-        !(tx.categoryId && excludedCategorySet.has(tx.categoryId)),
-    )
+    .filter((tx) => {
+      if (tx.transactionType !== TRANSACTION_TYPES.expense) return false;
+      if (txWithReceiptSet.has(tx.id)) return false;
+      const totalAbs = Math.abs(Number(tx.refAmount));
+      if (totalAbs < receiptThreshold) return false;
+
+      const splits = splitsByTxId.get(tx.id);
+      if (splits && splits.length > 0) {
+        let excludedSum = 0;
+        let splitSum = 0;
+        for (const sp of splits) {
+          splitSum += sp.refAmount;
+          if (excludedCategorySet.has(sp.categoryId)) {
+            excludedSum += sp.refAmount;
+          }
+        }
+        const remainder = Math.max(0, totalAbs - splitSum);
+        const excludedRemainder = tx.categoryId && excludedCategorySet.has(tx.categoryId) ? remainder : 0;
+        const effectiveAmount = totalAbs - excludedSum - excludedRemainder;
+        return effectiveAmount >= receiptThreshold;
+      }
+
+      if (tx.categoryId && excludedCategorySet.has(tx.categoryId)) return false;
+      return true;
+    })
     .sort((a, b) => Math.abs(Number(b.refAmount)) - Math.abs(Number(a.refAmount)));
 
-  // 4. Potential duplicates: same accountId, transactionType, and amount within ±2 days.
+  // 4. Potential duplicates: same accountId, transactionType, currencyCode, and amount within ±2 days.
   // In strict mode (default), also require matching payee, similar note, or both blank.
+  const distinctCurrencies = Array.from(new Set(allNonTransferTxs.map((tx) => tx.currencyCode)));
+  const decimalsByCurrency = new Map<string, number>();
+  if (distinctCurrencies.length > 0) {
+    const entries = await Promise.all(
+      distinctCurrencies.map(async (code) => {
+        const dec = await getCurrencyDecimals({ userId, code }).catch(() => 2);
+        return [code, dec] as const;
+      }),
+    );
+    for (const [code, dec] of entries) {
+      decimalsByCurrency.set(code, dec);
+    }
+  }
+
   const duplicatePairs: DataQualityDuplicatePair[] = [];
+  const dismissedDuplicates: DataQualityDuplicatePair[] = [];
   const usedPairKeys = new Set<string>();
   const byBucket = new Map<string, RawDataQualityTx[]>();
 
   for (const tx of allNonTransferTxs) {
-    const roundedAmt = Math.abs(Number(tx.amount)).toFixed(2);
-    const key = `${tx.accountId}|${tx.transactionType}|${roundedAmt}`;
+    const decimals = decimalsByCurrency.get(tx.currencyCode) ?? 2;
+    const roundedAmt = Math.abs(Number(tx.amount)).toFixed(decimals);
+    const key = `${tx.accountId}|${tx.transactionType}|${tx.currencyCode}|${roundedAmt}`;
     const bucket = byBucket.get(key) ?? [];
     bucket.push(tx);
     byBucket.set(key, bucket);
@@ -223,8 +303,8 @@ export const getDataQualityReport = async ({
       for (let j = i + 1; j < sorted.length; j++) {
         const b = sorted[j]!;
         const diffMs = Math.abs(new Date(b.time).getTime() - new Date(a.time).getTime());
+        if (diffMs > 2 * 86_400_000) break;
         const diffDays = Math.round(diffMs / 86_400_000);
-        if (diffDays > 2) break;
         if (effectiveStrictDuplicates) {
           const samePayee = Boolean(a.payeeId && b.payeeId && a.payeeId === b.payeeId);
           const noteA = normalizeNote(a.note);
@@ -233,10 +313,10 @@ export const getDataQualityReport = async ({
           const bothBlank = !a.payeeId && !b.payeeId && !noteA && !noteB;
           if (!samePayee && !sameNote && !bothBlank) continue;
         }
-        const pairKey = `${a.id}|${b.id}`;
-        if (!usedPairKeys.has(pairKey)) {
-          usedPairKeys.add(pairKey);
-          duplicatePairs.push({
+        const canonicalPairKey = a.id < b.id ? `${a.id}|${b.id}` : `${b.id}|${a.id}`;
+        if (!usedPairKeys.has(canonicalPairKey)) {
+          usedPairKeys.add(canonicalPairKey);
+          const pair: DataQualityDuplicatePair = {
             dateDiffDays: diffDays,
             amount: Math.abs(Number(a.amount)),
             currencyCode: a.currencyCode,
@@ -244,15 +324,21 @@ export const getDataQualityReport = async ({
               mapTx(a, timezone, categoryNameMap, accountNameMap),
               mapTx(b, timezone, categoryNameMap, accountNameMap),
             ],
-          });
+          };
+          if (dismissedDuplicateSet.has(canonicalPairKey)) {
+            dismissedDuplicates.push(pair);
+          } else {
+            duplicatePairs.push(pair);
+          }
         }
       }
     }
   }
 
-  // 5. Incomplete products (missing category, defaultUnit, or tags)
+  // 5. Incomplete products (exclude 0-item products; missing category, defaultUnit, or tags)
   const incompleteProducts: DataQualityProductItem[] = [];
   for (const p of products) {
+    if (!productIdsWithItems.has(p.id)) continue;
     const tagIds = tagIdsByProduct.get(p.id) ?? [];
     const missing: ProductMissingField[] = [];
     if (!p.categoryId) missing.push('category');
@@ -353,6 +439,7 @@ export const getDataQualityReport = async ({
       .slice(0, 100)
       .map((tx) => mapTx(tx, timezone, categoryNameMap, accountNameMap)),
     potentialDuplicates: duplicatePairs.slice(0, 300),
+    dismissedDuplicates,
     incompleteProducts,
     unlinkedPortfolioTransfers,
   };

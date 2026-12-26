@@ -1,4 +1,5 @@
 import { ValidationError } from '@js/errors';
+import { findTransactions } from '@models/transactions-query';
 import * as Transactions from '@models/transactions.model';
 import { getAccessibleAccountIdsForUser } from '@services/sharing/auth/get-accessible-account-ids.service';
 import { Op } from 'sequelize';
@@ -41,7 +42,11 @@ export const getTransactionsByTransferIds = withTransaction(
     const accessibleAccountIds = await getAccessibleAccountIdsForUser({ userId });
     if (accessibleAccountIds.length === 0) return [];
 
-    return Transactions.default.findAll({
+    return findTransactions({
+      planned: 'include',
+      access: 'unscoped-internal',
+      balanceAdjustments: 'include',
+      completeness: 'all',
       where: {
         transferId: { [Op.in]: uniqueIds },
         accountId: { [Op.in]: accessibleAccountIds },

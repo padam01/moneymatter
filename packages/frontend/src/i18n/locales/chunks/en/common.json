@@ -43,6 +43,16 @@
       "split": "Split",
       "deletedBadge": "Deleted"
     },
+    "units": {
+      "pcs": "pcs",
+      "kg": "kg",
+      "l": "l"
+    },
+    "workHours": {
+      "minuteShort": "m",
+      "hourShort": "h",
+      "dayShort": "d"
+    },
     "components": {
       "statusIndicator": {
         "autoMatched": "Auto-matched",

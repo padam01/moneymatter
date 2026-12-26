@@ -20,20 +20,22 @@ import {
   type ReceiptUnitWarning,
   type RecordId,
 } from '@bt/shared/types';
+import { getReportBaseCurrencyPrecision } from '@common/lib/currency-precision';
+import { toUtcDateString, toZonedDateString } from '@common/utils/date';
 import Categories from '@models/categories.model';
 import Payees from '@models/payees.model';
 import Products from '@models/products.model';
 import ReceiptItems from '@models/receipt-items.model';
 import Tags from '@models/tags.model';
 import Transactions from '@models/transactions.model';
-import { getBaseCurrency } from '@models/users-currencies.model';
-import { format, startOfMonth, startOfWeek } from 'date-fns';
+import { getUserTimezone } from '@services/user-settings/get-user-timezone';
 import { Op, type WhereOptions } from 'sequelize';
 
 import { normalizeProductText } from './normalize-text';
 import { normalizeReceiptItemQuantity } from './normalize-units';
 
-const roundMoney = ({ value }: { value: number }): number => Number(value.toFixed(2));
+const roundMoney = ({ value, decimals = 2 }: { value: number; decimals?: number }): number =>
+  Number(value.toFixed(decimals));
 const roundQty = ({ value }: { value: number }): number => Number(value.toFixed(4));
 const roundPercent = ({ value }: { value: number }): number => Number(value.toFixed(1));
 
@@ -65,8 +67,10 @@ export interface AnalyticsNormalizedEntry {
  */
 export function computeStoreComparison({
   entries,
+  decimals = 2,
 }: {
   entries: AnalyticsNormalizedEntry[];
+  decimals?: number;
 }): ReceiptStoreComparisonRow[] {
   if (!entries.length) return [];
 
@@ -102,14 +106,16 @@ export function computeStoreComparison({
       const latestDayQty = latestDayEntries.reduce((sum, e) => sum + e.effectiveQuantity, 0);
       const latestUnitPrice = roundMoney({
         value: latestDayQty > 0 ? latestDaySpent / latestDayQty : sorted.at(-1)!.effectiveUnitPrice,
+        decimals,
       });
 
       const rawTotalSpent = storeEntries.reduce((sum, e) => sum + e.baseTotalSpent, 0);
       const rawUnitSpent = storeEntries.reduce((sum, e) => sum + (e.unitBasisSpent ?? e.baseTotalSpent), 0);
       const rawTotalQty = storeEntries.reduce((sum, e) => sum + e.effectiveQuantity, 0);
-      const avgUnitPrice = roundMoney({ value: rawTotalQty > 0 ? rawUnitSpent / rawTotalQty : 0 });
+      const avgUnitPrice = roundMoney({ value: rawTotalQty > 0 ? rawUnitSpent / rawTotalQty : 0, decimals });
       const minUnitPrice = roundMoney({
         value: Math.min(...storeEntries.map((e) => e.effectiveUnitPrice)),
+        decimals,
       });
 
       return {
@@ -117,7 +123,7 @@ export function computeStoreComparison({
         storeName,
         purchaseCount: storeEntries.length,
         totalQuantity: roundQty({ value: rawTotalQty }),
-        totalSpent: roundMoney({ value: rawTotalSpent }),
+        totalSpent: roundMoney({ value: rawTotalSpent, decimals }),
         latestUnitPrice,
         latestDate,
         avgUnitPrice,
@@ -147,9 +153,11 @@ export function computeStoreComparison({
 export function computeCategoryBreakdown({
   entries,
   grandTotalSpent,
+  decimals = 2,
 }: {
   entries: AnalyticsNormalizedEntry[];
   grandTotalSpent: number;
+  decimals?: number;
 }): ReceiptCategoryBreakdownRow[] {
   if (!entries.length) return [];
 
@@ -186,7 +194,7 @@ export function computeCategoryBreakdown({
       categoryId: group.categoryId,
       categoryName: group.categoryName,
       categoryColor: group.categoryColor,
-      totalSpent: roundMoney({ value: group.rawSpent }),
+      totalSpent: roundMoney({ value: group.rawSpent, decimals }),
       itemCount: group.itemCount,
       sharePercent: grandTotalSpent > 0 ? roundPercent({ value: (group.rawSpent / grandTotalSpent) * 100 }) : 0,
     }))
@@ -267,8 +275,10 @@ function partitionEntriesByProductUnit<T extends AnalyticsNormalizedEntry>({
  */
 export function computeStoreBasketComparison({
   entries,
+  decimals = 2,
 }: {
   entries: AnalyticsNormalizedEntry[];
+  decimals?: number;
 }): {
   storeBasketComparison: ReceiptStoreBasketRow[];
   sharedProducts: ReceiptSharedProductComparison[];
@@ -387,8 +397,8 @@ export function computeStoreBasketComparison({
     const stores: ReceiptSharedProductStorePrice[] = storeRowsRaw.map((s, idx) => ({
       payeeId: s.payeeId,
       storeName: s.storeName,
-      avgUnitPrice: roundMoney({ value: s.avgUnitPriceRaw }),
-      latestUnitPrice: roundMoney({ value: s.latestUnitPriceRaw }),
+      avgUnitPrice: roundMoney({ value: s.avgUnitPriceRaw, decimals }),
+      latestUnitPrice: roundMoney({ value: s.latestUnitPriceRaw, decimals }),
       latestDate: s.latestDate,
       purchaseCount: s.purchaseCount,
       isCheapest: idx === 0 || Math.abs(s.avgUnitPriceRaw - cheapestRaw) / cheapestRaw <= 0.001,
@@ -401,10 +411,10 @@ export function computeStoreBasketComparison({
       productName: group.productName,
       unitLabel: targetUnit,
       cheapestStoreName: storeRowsRaw[0]!.storeName,
-      cheapestUnitPrice: roundMoney({ value: cheapestRaw }),
-      highestUnitPrice: roundMoney({ value: highestRaw }),
+      cheapestUnitPrice: roundMoney({ value: cheapestRaw, decimals }),
+      highestUnitPrice: roundMoney({ value: highestRaw, decimals }),
       spreadPercent,
-      totalSpent: roundMoney({ value: productTotalSpent }),
+      totalSpent: roundMoney({ value: productTotalSpent, decimals }),
       stores,
     });
 
@@ -437,7 +447,7 @@ export function computeStoreBasketComparison({
       cheapestWinsCount: stat.cheapestWinsCount,
       avgDiffVsCheapestPercent: roundPercent({ value: (weightedRatio - 1) * 100 }),
       basketIndex,
-      totalSharedSpent: roundMoney({ value: stat.totalSharedSpent }),
+      totalSharedSpent: roundMoney({ value: stat.totalSharedSpent, decimals }),
     };
   });
 
@@ -476,8 +486,10 @@ export function computeStoreBasketComparison({
  */
 export function computePersonalInflation({
   entries,
+  decimals = 2,
 }: {
   entries: AnalyticsNormalizedEntry[];
+  decimals?: number;
 }): ReceiptInflationSummary | null {
   const byProduct = new Map<
     RecordId,
@@ -556,12 +568,12 @@ export function computePersonalInflation({
       productId: group.productId,
       productName: group.productName,
       unitLabel: targetUnit,
-      firstPrice: roundMoney({ value: firstPriceRaw }),
+      firstPrice: roundMoney({ value: firstPriceRaw, decimals }),
       firstDate: firstPeriod[0],
-      latestPrice: roundMoney({ value: latestPriceRaw }),
+      latestPrice: roundMoney({ value: latestPriceRaw, decimals }),
       latestDate: latestPeriod[0],
       changePercent,
-      totalSpent: roundMoney({ value: totalSpentRaw }),
+      totalSpent: roundMoney({ value: totalSpentRaw, decimals }),
       purchaseCount: compatible.length,
     });
 
@@ -658,9 +670,11 @@ export function computePersonalInflation({
 export function computeTagBreakdown({
   entries,
   grandTotalSpent,
+  decimals = 2,
 }: {
   entries: AnalyticsNormalizedEntry[];
   grandTotalSpent: number;
+  decimals?: number;
 }): ReceiptTagBreakdownRow[] {
   if (!entries.length) return [];
 
@@ -716,7 +730,7 @@ export function computeTagBreakdown({
       tagId: group.tagId,
       tagName: group.tagName,
       tagColor: group.tagColor,
-      totalSpent: roundMoney({ value: group.rawSpent }),
+      totalSpent: roundMoney({ value: group.rawSpent, decimals }),
       itemCount: group.itemCount,
       sharePercent: grandTotalSpent > 0 ? roundPercent({ value: (group.rawSpent / grandTotalSpent) * 100 }) : 0,
     }))
@@ -765,14 +779,17 @@ function resolveSeriesKeyAndLabel({
   }
 }
 
-function bucketDate({ date, granularity }: { date: Date; granularity: ReceiptAnalyticsGranularity }): string {
+function bucketDate({ dateStr, granularity }: { dateStr: string; granularity: ReceiptAnalyticsGranularity }): string {
   if (granularity === 'week') {
-    return format(startOfWeek(date, { weekStartsOn: 1 }), 'yyyy-MM-dd');
+    const d = new Date(`${dateStr}T00:00:00Z`);
+    const diff = (d.getUTCDay() + 6) % 7;
+    d.setUTCDate(d.getUTCDate() - diff);
+    return toUtcDateString(d);
   }
   if (granularity === 'month') {
-    return format(startOfMonth(date), 'yyyy-MM-dd');
+    return `${dateStr.slice(0, 7)}-01`;
   }
-  return format(date, 'yyyy-MM-dd');
+  return dateStr;
 }
 
 export async function getReceiptItemsAnalytics({
@@ -817,7 +834,10 @@ export async function getReceiptItemsAnalytics({
     }
   }
 
-  const txWhere: WhereOptions<Transactions> = {};
+  const txWhere: WhereOptions<Transactions> = {
+    isPlanned: false,
+    excludeFromStats: false,
+  };
   if (payeeIds?.length) {
     txWhere.payeeId = { [Op.in]: payeeIds };
   }
@@ -874,8 +894,12 @@ export async function getReceiptItemsAnalytics({
     return true;
   });
 
-  const baseCurrency = await getBaseCurrency({ userId });
-  const currencyCode = filteredRows[0]?.transaction.refCurrencyCode ?? baseCurrency?.currency.code ?? 'USD';
+  const [baseCurrencyPrecision, timezone] = await Promise.all([
+    getReportBaseCurrencyPrecision({ userId }),
+    getUserTimezone({ userId }),
+  ]);
+  const decimals = baseCurrencyPrecision.decimals;
+  const currencyCode = filteredRows[0]?.transaction.refCurrencyCode ?? baseCurrencyPrecision.code ?? 'USD';
 
   const normalizedRows = filteredRows.map((row) => {
     const tx = row.transaction;
@@ -894,6 +918,9 @@ export async function getReceiptItemsAnalytics({
     const productDefaultUnit = isBaseUnit({ unit: row.product?.defaultUnit })
       ? (row.product!.defaultUnit as BaseProductUnit)
       : null;
+    const rowNormalizedUnit = isBaseUnit({ unit: row.normalizedUnit })
+      ? (row.normalizedUnit as BaseProductUnit)
+      : null;
     // Keep count/unlabeled items on `pcs` products as `pcs` so names like "KINDER BUENO 39G"
     // or legacy `unit: NULL` rows aren't silently hijacked to `kg` or excluded as unknown.
     const isCountLikeForPcsProduct =
@@ -905,13 +932,15 @@ export async function getReceiptItemsAnalytics({
           unit: row.unit,
           rawName: row.rawName,
         });
-    // Trust a saved normalizedQuantity on kg/l products before regex-parsing rawName
-    // (prevents e.g. "KINDER MAXI KING 3X35G" with qty=3, saved=0.105kg from becoming 0.315kg).
+    // Trust a saved normalizedQuantity on kg/l products only when normalizedUnit matches productDefaultUnit
+    // (prevents e.g. "KINDER MAXI KING 3X35G" with qty=3, saved=0.105kg from becoming 0.315kg, while
+    // ensuring count-only items without packageSize trigger unitWarnings instead of being treated as kg/l).
     const useStoredPackageQuantity =
       !isCountLikeForPcsProduct &&
       Boolean(row.normalizedQuantity && row.normalizedQuantity > 0) &&
       productDefaultUnit !== null &&
       productDefaultUnit !== 'pcs' &&
+      rowNormalizedUnit === productDefaultUnit &&
       (inferred.normalizedUnit === null || inferred.normalizedUnit === 'pcs' || !row.unit?.trim() || explicit.normalizedUnit === 'pcs');
     const useInferred =
       isCountLikeForPcsProduct ||
@@ -928,7 +957,7 @@ export async function getReceiptItemsAnalytics({
       ? productDefaultUnit
       : useInferred
         ? inferred.normalizedUnit
-        : inferred.normalizedUnit ?? (row.normalizedQuantity ? productDefaultUnit : null);
+        : (inferred.normalizedUnit ?? rowNormalizedUnit);
     const effectiveUnitPrice = effectiveQuantity > 0 ? unitBasisSpent / effectiveQuantity : 0;
     const txDate = tx.time instanceof Date ? tx.time : new Date(tx.time);
 
@@ -936,7 +965,7 @@ export async function getReceiptItemsAnalytics({
       row,
       tx,
       txDate,
-      dateStr: format(txDate, 'yyyy-MM-dd'),
+      dateStr: toZonedDateString({ date: txDate, timezone }),
       payeeId: tx.payeeId ?? null,
       storeName: tx.payee?.name ?? null,
       productId: row.productId ?? null,
@@ -1039,9 +1068,9 @@ export async function getReceiptItemsAnalytics({
     if (granularity === 'purchase') {
       const value =
         metric === 'unitPrice'
-          ? roundMoney({ value: entry.effectiveUnitPrice })
+          ? roundMoney({ value: entry.effectiveUnitPrice, decimals })
           : metric === 'totalSpent'
-            ? roundMoney({ value: entry.baseTotalSpent })
+            ? roundMoney({ value: entry.baseTotalSpent, decimals })
             : roundQty({ value: entry.effectiveQuantity });
 
       seriesEntry.purchasePoints.push({
@@ -1056,7 +1085,7 @@ export async function getReceiptItemsAnalytics({
         unit: entry.row.unit,
       });
     } else {
-      const bucketKey = bucketDate({ date: entry.txDate, granularity });
+      const bucketKey = bucketDate({ dateStr: entry.dateStr, granularity });
       const bucket = seriesEntry.buckets.get(bucketKey) ?? {
         totalSpent: 0,
         unitBasisSpent: 0,
@@ -1081,9 +1110,9 @@ export async function getReceiptItemsAnalytics({
       .map(([date, bucket]) => {
         const value =
           metric === 'unitPrice'
-            ? roundMoney({ value: bucket.totalQuantity > 0 ? bucket.unitBasisSpent / bucket.totalQuantity : 0 })
+            ? roundMoney({ value: bucket.totalQuantity > 0 ? bucket.unitBasisSpent / bucket.totalQuantity : 0, decimals })
             : metric === 'totalSpent'
-              ? roundMoney({ value: bucket.totalSpent })
+              ? roundMoney({ value: bucket.totalSpent, decimals })
               : roundQty({ value: bucket.totalQuantity });
 
         return { date, value, itemCount: bucket.itemCount };
@@ -1093,7 +1122,7 @@ export async function getReceiptItemsAnalytics({
   });
 
   // Summary cards
-  const totalSpent = roundMoney({ value: normalizedRows.reduce((sum, entry) => sum + entry.baseTotalSpent, 0) });
+  const totalSpent = roundMoney({ value: normalizedRows.reduce((sum, entry) => sum + entry.baseTotalSpent, 0), decimals });
   const totalQuantity = roundQty({ value: normalizedRows.reduce((sum, entry) => sum + entry.effectiveQuantity, 0) });
 
   const units = new Set(
@@ -1114,10 +1143,27 @@ export async function getReceiptItemsAnalytics({
 
   const firstEntry = priceStatsRows[0] ?? null;
   const lastEntry = priceStatsRows.at(-1) ?? null;
-  const latestUnitPrice = lastEntry ? roundMoney({ value: lastEntry.effectiveUnitPrice }) : null;
+  let latestUnitPrice: number | null = null;
+  if (lastEntry) {
+    const latestDateStr = priceStatsRows.reduce(
+      (max, entry) => (entry.dateStr > max ? entry.dateStr : max),
+      priceStatsRows[0]!.dateStr,
+    );
+    const latestDayRows = priceStatsRows.filter((entry) => entry.dateStr === latestDateStr);
+    const latestDaySpent = latestDayRows.reduce((sum, entry) => sum + entry.unitBasisSpent, 0);
+    const latestDayQty = latestDayRows.reduce((sum, entry) => sum + entry.effectiveQuantity, 0);
+    latestUnitPrice = roundMoney({
+      value: latestDayQty > 0 ? latestDaySpent / latestDayQty : lastEntry.effectiveUnitPrice,
+      decimals,
+    });
+  }
 
   const priceChangePercent =
-    priceStatsRows.length >= 2 && firstEntry && lastEntry && firstEntry.effectiveUnitPrice > 0
+    productIds?.length === 1 &&
+    priceStatsRows.length >= 2 &&
+    firstEntry &&
+    lastEntry &&
+    firstEntry.effectiveUnitPrice > 0
       ? Number(
           (
             ((lastEntry.effectiveUnitPrice - firstEntry.effectiveUnitPrice) / firstEntry.effectiveUnitPrice) *
@@ -1129,12 +1175,24 @@ export async function getReceiptItemsAnalytics({
   const rawTotalSpent = normalizedRows.reduce((sum, entry) => sum + entry.baseTotalSpent, 0);
   const totalDiscountSaved = roundMoney({
     value: normalizedRows.reduce((sum, entry) => sum + entry.baseDiscountSaved, 0),
+    decimals,
   });
-  const storeComparison = computeStoreComparison({ entries: priceStatsRows });
-  const { storeBasketComparison, sharedProducts } = computeStoreBasketComparison({ entries: priceAnalyticsRows });
-  const categoryBreakdown = computeCategoryBreakdown({ entries: normalizedRows, grandTotalSpent: rawTotalSpent });
-  const tagBreakdown = computeTagBreakdown({ entries: normalizedRows, grandTotalSpent: rawTotalSpent });
-  const inflation = computePersonalInflation({ entries: priceAnalyticsRows });
+  const storeComparison = computeStoreComparison({ entries: priceStatsRows, decimals });
+  const { storeBasketComparison, sharedProducts } = computeStoreBasketComparison({
+    entries: priceAnalyticsRows,
+    decimals,
+  });
+  const categoryBreakdown = computeCategoryBreakdown({
+    entries: normalizedRows,
+    grandTotalSpent: rawTotalSpent,
+    decimals,
+  });
+  const tagBreakdown = computeTagBreakdown({
+    entries: normalizedRows,
+    grandTotalSpent: rawTotalSpent,
+    decimals,
+  });
+  const inflation = computePersonalInflation({ entries: priceAnalyticsRows, decimals });
 
   return {
     metric,
@@ -1151,7 +1209,7 @@ export async function getReceiptItemsAnalytics({
       latestUnitPrice,
       minUnitPrice: minEntry
         ? {
-            value: roundMoney({ value: minEntry.effectiveUnitPrice }),
+            value: roundMoney({ value: minEntry.effectiveUnitPrice, decimals }),
             date: minEntry.dateStr,
             storeName: minEntry.storeName,
             brand: minEntry.row.brand,
@@ -1159,7 +1217,7 @@ export async function getReceiptItemsAnalytics({
         : null,
       maxUnitPrice: maxEntry
         ? {
-            value: roundMoney({ value: maxEntry.effectiveUnitPrice }),
+            value: roundMoney({ value: maxEntry.effectiveUnitPrice, decimals }),
             date: maxEntry.dateStr,
             storeName: maxEntry.storeName,
             brand: maxEntry.row.brand,

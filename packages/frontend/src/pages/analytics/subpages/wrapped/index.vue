@@ -28,7 +28,8 @@ const { t, locale } = useI18n();
 const { formatBaseCurrency } = useFormatCurrency();
 const { formatWorkHours } = useWorkHours();
 
-const year = ref(new Date().getFullYear());
+const currentYear = new Date().getFullYear();
+const year = ref(currentYear);
 const viewMode = ref<'story' | 'grid'>('story');
 const activeSlide = ref(0);
 
@@ -54,7 +55,13 @@ const fullDate = (dateStr: string): string => {
 const slides = computed(() => {
   const list = ['hero', 'rhythm', 'categories', 'payees', 'biggest'];
   if (data.value && data.value.receipts.totalItems > 0) list.push('receipts');
-  if (data.value && (data.value.investments.tradeCount > 0 || data.value.investments.deposits > 0)) {
+  if (
+    data.value &&
+    (data.value.investments.tradeCount > 0 ||
+      data.value.investments.deposits > 0 ||
+      data.value.investments.withdrawals > 0 ||
+      data.value.investments.dividends > 0)
+  ) {
     list.push('investments');
   }
   return list;
@@ -62,7 +69,7 @@ const slides = computed(() => {
 
 const maxMonthlyValue = computed(() => {
   if (!data.value) return 1;
-  return Math.max(1, ...data.value.monthly.flatMap((m) => [m.income, m.expense]));
+  return Math.max(1e-9, ...data.value.monthly.flatMap((m) => [m.income, m.expense]));
 });
 
 const prevYear = () => {
@@ -71,6 +78,7 @@ const prevYear = () => {
 };
 
 const nextYear = () => {
+  if (year.value >= currentYear) return;
   year.value += 1;
   activeSlide.value = 0;
 };
@@ -87,6 +95,16 @@ const currentSlideKey = computed(() => slides.value[activeSlide.value] ?? 'hero'
 
 const onKeyDown = (event: KeyboardEvent) => {
   if (viewMode.value !== 'story') return;
+  const target = event.target as HTMLElement | null;
+  if (
+    target &&
+    (target.tagName === 'INPUT' ||
+      target.tagName === 'TEXTAREA' ||
+      target.tagName === 'SELECT' ||
+      target.isContentEditable)
+  ) {
+    return;
+  }
   if (event.key === 'ArrowRight') nextSlide();
   if (event.key === 'ArrowLeft') prevSlide();
 };
@@ -133,7 +151,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown));
           <ArrowLeftIcon class="size-4" />
         </Button>
         <span class="min-w-20 text-center text-sm font-bold tabular-nums">{{ year }}</span>
-        <Button variant="outline" size="sm" class="h-8 w-8 p-0" @click="nextYear">
+        <Button variant="outline" size="sm" class="h-8 w-8 p-0" :disabled="year >= currentYear" @click="nextYear">
           <ArrowRightIcon class="size-4" />
         </Button>
       </div>
@@ -227,7 +245,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown));
         <p class="text-muted-foreground mt-6 text-sm tabular-nums">
           {{
             t('analytics.wrapped.netSummary', {
-              amount: formatBaseCurrency(Math.abs(data.netSavings)),
+              amount: formatBaseCurrency(data.netSavings),
               avg: formatBaseCurrency(data.averageDailyExpense),
             })
           }}
@@ -273,8 +291,19 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown));
           <div v-if="data.bestSavingMonth" class="bg-background/60 rounded-xl border p-3">
             <div class="text-muted-foreground text-xs">{{ t('analytics.wrapped.bestMonth') }}</div>
             <div class="text-base font-bold">{{ monthName(data.bestSavingMonth.month) }}</div>
-            <div class="text-xs font-semibold text-emerald-500 tabular-nums">
-              {{ maskAmountText({ text: `+${formatBaseCurrency(data.bestSavingMonth.net)}` }) }}
+            <div
+              :class="
+                cn(
+                  'text-xs font-semibold tabular-nums',
+                  data.bestSavingMonth.net >= 0 ? 'text-emerald-500' : 'text-rose-500',
+                )
+              "
+            >
+              {{
+                maskAmountText({
+                  text: `${data.bestSavingMonth.net >= 0 ? '+' : ''}${formatBaseCurrency(data.bestSavingMonth.net)}`,
+                })
+              }}
             </div>
           </div>
           <div v-if="data.highestSpendingMonth" class="bg-background/60 rounded-xl border p-3">
@@ -567,7 +596,15 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown));
         </p>
       </Card>
 
-      <Card v-if="data.investments.tradeCount > 0 || data.investments.deposits > 0" class="p-5">
+      <Card
+        v-if="
+          data.investments.tradeCount > 0 ||
+          data.investments.deposits > 0 ||
+          data.investments.withdrawals > 0 ||
+          data.investments.dividends > 0
+        "
+        class="p-5"
+      >
         <h3 class="mb-2 font-semibold">{{ t('analytics.wrapped.investmentsTitle') }}</h3>
         <div class="space-y-1 text-sm tabular-nums">
           <div>{{ t('analytics.wrapped.netDeposits') }}: {{ formatBaseCurrency(data.investments.netDeposits) }}</div>

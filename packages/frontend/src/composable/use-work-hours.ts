@@ -1,6 +1,7 @@
 import { areAmountsHidden } from '@/js/helpers/formatters';
 import { useLocalStorage } from '@vueuse/core';
 import { computed } from 'vue';
+import { useI18n } from 'vue-i18n';
 
 export interface WorkHoursSettings {
   enabled: boolean;
@@ -29,6 +30,8 @@ const settingsRef = useLocalStorage<WorkHoursSettings>('mm_work_hours_settings_v
 });
 
 export const useWorkHours = () => {
+  const { t } = useI18n();
+
   const effectiveHourlyRate = computed(() => {
     if (settingsRef.value.mode === 'monthly') {
       const hours = Number(settingsRef.value.monthlyHours);
@@ -60,16 +63,16 @@ export const useWorkHours = () => {
     if (hours === null) return null;
 
     if (hours < 1) {
-      return `${Math.max(1, Math.round(hours * 60))}m`;
+      return `${Math.max(1, Math.round(hours * 60))}${t('common.workHours.minuteShort')}`;
     }
 
     const hoursPerDay = Math.max(1, Number(settingsRef.value.hoursPerWorkday) || 8);
     if (options.includeDays && hours >= hoursPerDay) {
       const days = hours / hoursPerDay;
-      return `${hours.toFixed(1)}h (${days.toFixed(1)}d)`;
+      return `${hours.toFixed(1)}${t('common.workHours.hourShort')} (${days.toFixed(1)}${t('common.workHours.dayShort')})`;
     }
 
-    return `${hours >= 100 ? Math.round(hours) : hours.toFixed(1)}h`;
+    return `${hours >= 100 ? Math.round(hours) : hours.toFixed(1)}${t('common.workHours.hourShort')}`;
   };
 
   return {

@@ -128,16 +128,17 @@ const renderChart = () => {
             if (!existing) {
               byDate.set(pt.date, { ...pt });
             } else {
+              const sum = existing.value + pt.value;
               byDate.set(pt.date, {
                 date: pt.date,
-                value: Number((existing.value + pt.value).toFixed(2)),
+                value: props.metric === 'quantity' ? Number(sum.toFixed(4)) : Number(sum.toFixed(2)),
                 itemCount: existing.itemCount + pt.itemCount,
                 storeName: existing.storeName === pt.storeName ? existing.storeName : undefined,
                 brand: existing.brand === pt.brand ? existing.brand : undefined,
               });
             }
           }
-          return { ...s, points: [...byDate.values()].toSorted((a, b) => a.date.localeCompare(b.date)) };
+          return { ...s, points: [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date)) };
         });
 
   const allPoints = renderedSeries.flatMap((s) => s.points);
@@ -298,7 +299,7 @@ const renderChart = () => {
         for (const point of series.points) {
           const x = xScale(new Date(`${point.date}T00:00:00`));
           const y = yScale(point.value);
-          const score = (pointerX - x) ** 2 + (pointerY - y) ** 2 * 0.35;
+          const score = (pointerX - x) ** 2 + (pointerY - y) ** 2;
           if (!nearest || score < nearest.score) nearest = { series, point, x, score };
         }
       }
@@ -400,7 +401,7 @@ const renderChart = () => {
     }
   } else {
     // Grouped bar chart for totalSpent / quantity
-    const uniqueDates = [...new Set(allPoints.map((d) => d.date))].toSorted((a, b) => a.localeCompare(b));
+    const uniqueDates = [...new Set(allPoints.map((d) => d.date))].sort((a, b) => a.localeCompare(b));
     const x0 = d3.scaleBand().domain(uniqueDates).range([0, innerWidth]).padding(0.24);
     const x1 = d3
       .scaleBand()
@@ -531,6 +532,13 @@ onBeforeUnmount(() => {
   resizeObserver?.disconnect();
 });
 
+watch(
+  () => props.series,
+  () => {
+    hiddenKeys.value = new Set();
+  },
+);
+
 watch([() => props.series, () => props.metric, visibleSeries, containerWidth, areAmountsHidden], renderChart, {
   deep: true,
 });
@@ -598,7 +606,7 @@ watch([() => props.series, () => props.metric, visibleSeries, containerWidth, ar
         <ChartTooltipRow
           v-if="tooltip.point.quantity"
           :label="$t('analytics.receiptItems.metrics.quantity')"
-          :value="`${tooltip.point.quantity} ${tooltip.point.unit ?? ''}`.trim()"
+          :value="`${tooltip.point.quantity} ${formatProductUnit(tooltip.point.unit, t)}`.trim()"
         />
         <div v-if="tooltip.point.transactionId" class="text-muted-foreground mt-1.5 text-[10px]">
           {{ $t('analytics.receiptItems.chart.clickToOpenTransaction') }}

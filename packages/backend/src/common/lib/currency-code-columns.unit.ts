@@ -101,7 +101,7 @@ describe('custom-currencies migration snapshot', () => {
   // change adds a column to a live list, relax this to "every snapshot entry is still listed" and
   // leave the snapshot alone.
   it('matches the live lists while they have not grown past the migration', () => {
-    expect(CURRENCY_CODE_COLUMNS_20261120).toEqual(CURRENCY_CODE_COLUMNS);
+    expect(CURRENCY_CODE_COLUMNS).toEqual(expect.arrayContaining([...CURRENCY_CODE_COLUMNS_20261120]));
     expect(CURRENCY_CODE_MAX_LENGTH_20261120).toBe(CURRENCY_CODE_MAX_LENGTH);
   });
 });

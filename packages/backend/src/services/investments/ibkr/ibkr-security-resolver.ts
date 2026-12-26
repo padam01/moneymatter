@@ -1,10 +1,11 @@
+import { type UserModel } from '@bt/shared/types';
 import { ASSET_CLASS, SECURITY_PROVIDER, SECURITY_TYPE } from '@bt/shared/types/investments';
 import { Money } from '@common/types/money';
 import Holdings from '@models/investments/holdings.model';
 import Securities from '@models/investments/securities.model';
 import { addSecurityFromSearch } from '@services/investments/securities/add-from-search.service';
 import { searchSecurities } from '@services/investments/securities/search.service';
-import { Op } from 'sequelize';
+import { Op, UniqueConstraintError } from 'sequelize';
 
 interface IbkrSecurityHint {
   symbol: string;
@@ -21,14 +22,14 @@ function mapAssetClass(assetCategory: string): ASSET_CLASS {
     case 'CRYPTO':
       return ASSET_CLASS.crypto;
     case 'BOND':
-      return ASSET_CLASS.bond;
+      return ASSET_CLASS.fixed_income;
     case 'OPT':
     case 'FOP':
-      return ASSET_CLASS.option;
+      return ASSET_CLASS.options;
     case 'FUND':
-      return ASSET_CLASS.mutual_fund;
+      return ASSET_CLASS.stocks;
     default:
-      return ASSET_CLASS.stock;
+      return ASSET_CLASS.stocks;
   }
 }
 
@@ -82,6 +83,50 @@ function mapListingExchangeToYahooSuffix(listingExchange: string | null): string
   }
 }
 
+function pickPreferredSecurity(rows: Securities[]): Securities | null {
+  return rows.find((r) => r.ownerUserId === null) ?? rows[0] ?? null;
+}
+
+async function findMatchingSecurity({
+  userId,
+  currencyCode,
+  hint,
+}: {
+  userId: number;
+  currencyCode: string;
+  hint: IbkrSecurityHint;
+}): Promise<Securities | null> {
+  const ownerFilter = { [Op.or]: [null, userId] };
+
+  if (hint.isin) {
+    const rows = await Securities.findAll({
+      where: { isin: hint.isin, currencyCode, ownerUserId: ownerFilter },
+      order: [['createdAt', 'ASC']],
+    });
+    const match = pickPreferredSecurity(rows);
+    if (match) return match;
+  }
+
+  if (hint.cusip) {
+    const rows = await Securities.findAll({
+      where: { cusip: hint.cusip, currencyCode, ownerUserId: ownerFilter },
+      order: [['createdAt', 'ASC']],
+    });
+    const match = pickPreferredSecurity(rows);
+    if (match) return match;
+  }
+
+  const rows = await Securities.findAll({
+    where: {
+      currencyCode,
+      ownerUserId: ownerFilter,
+      [Op.or]: [{ symbol: hint.symbol }, { providerSymbol: hint.symbol }],
+    },
+    order: [['createdAt', 'ASC']],
+  });
+  return pickPreferredSecurity(rows);
+}
+
 /**
  * Resolves an IBKR Flex security to a stored `Securities` row (matching by ISIN, CUSIP, or symbol
  * + currency, falling back to Yahoo search or creating a provider record) and ensures a `Holdings`
@@ -97,31 +142,7 @@ export async function resolveIbkrSecurityAndHolding({
   hint: IbkrSecurityHint;
 }): Promise<{ security: Securities; holding: Holdings }> {
   const currencyCode = hint.currency.toUpperCase();
-  let security: Securities | null = null;
-
-  if (hint.isin) {
-    security = await Securities.findOne({
-      where: { isin: hint.isin, currencyCode },
-      order: [['createdAt', 'ASC']],
-    });
-  }
-
-  if (!security && hint.cusip) {
-    security = await Securities.findOne({
-      where: { cusip: hint.cusip, currencyCode },
-      order: [['createdAt', 'ASC']],
-    });
-  }
-
-  if (!security) {
-    security = await Securities.findOne({
-      where: {
-        currencyCode,
-        [Op.or]: [{ symbol: hint.symbol }, { providerSymbol: hint.symbol }],
-      },
-      order: [['createdAt', 'ASC']],
-    });
-  }
+  let security = await findMatchingSecurity({ userId, currencyCode, hint });
 
   // Try searching Yahoo Finance: prefer exchange-qualified ticker (e.g. VWCE.DE for IBIS2), then ISIN, then symbol.
   if (!security) {
@@ -131,7 +152,7 @@ export async function resolveIbkrSecurityAndHolding({
 
     for (const query of queries) {
       try {
-        const results = await searchSecurities({ query, userId });
+        const results = await searchSecurities({ query, user: { id: userId } as UserModel });
         const exactMatch =
           (qualifiedSymbol
             ? results.find(
@@ -162,19 +183,26 @@ export async function resolveIbkrSecurityAndHolding({
   }
 
   if (!security) {
-    security = await Securities.create({
-      name: hint.description || hint.symbol,
-      symbol: hint.symbol,
-      providerSymbol: hint.symbol,
-      isin: hint.isin,
-      cusip: hint.cusip,
-      currencyCode,
-      providerName: SECURITY_PROVIDER.yahoo,
-      assetClass: mapAssetClass(hint.assetCategory),
-      securityType: mapSecurityType(hint.assetCategory),
-      exchangeAcronym: hint.listingExchange,
-      isBrokerageCash: false,
-    });
+    try {
+      security = await Securities.create({
+        name: hint.description || hint.symbol,
+        symbol: hint.symbol,
+        providerSymbol: hint.symbol,
+        isin: hint.isin,
+        cusip: hint.cusip,
+        currencyCode,
+        providerName: SECURITY_PROVIDER.yahoo,
+        assetClass: mapAssetClass(hint.assetCategory),
+        securityType: mapSecurityType(hint.assetCategory),
+        exchangeAcronym: hint.listingExchange,
+        isBrokerageCash: false,
+      });
+    } catch (error) {
+      if (error instanceof UniqueConstraintError) {
+        security = await findMatchingSecurity({ userId, currencyCode, hint });
+      }
+      if (!security) throw error;
+    }
   }
 
   const [holding] = await Holdings.findOrCreate({

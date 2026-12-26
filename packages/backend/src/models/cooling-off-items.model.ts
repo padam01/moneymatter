@@ -1,6 +1,8 @@
 import type { CoolingOffStatus, RecordId } from '@bt/shared/types';
 import { CURRENCY_CODE_MAX_LENGTH } from '@common/lib/currency-code-columns';
 import { IdColumn } from '@common/types/id-column';
+import { Money } from '@common/types/money';
+import { MoneyField } from '@common/types/money-column';
 import Users from '@models/users.model';
 import { Column, DataType, ForeignKey, Model, Table } from 'sequelize-typescript';
 
@@ -20,8 +22,8 @@ export default class CoolingOffItems extends Model {
   @Column({ type: DataType.STRING(200), allowNull: false })
   name!: string;
 
-  @Column({ type: DataType.DECIMAL(19, 4), allowNull: false })
-  amount!: string | number;
+  @MoneyField()
+  declare amount: Money;
 
   @Column({ type: DataType.STRING(CURRENCY_CODE_MAX_LENGTH), allowNull: false })
   currencyCode!: string;

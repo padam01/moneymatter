@@ -278,7 +278,8 @@
         "save": "Зберегти",
         "clear": "Очистити",
         "savedNotification": "Ключ API Google Maps збережено",
-        "clearedNotification": "Ключ API Google Maps видалено"
+        "clearedNotification": "Ключ API Google Maps видалено",
+        "configured": "Ключ API налаштовано"
       }
     },
     "transactions": {

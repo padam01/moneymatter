@@ -131,7 +131,14 @@ export const generateScriptableWidgetJs = async ({
   }
 
   const query = new URLSearchParams();
-  if (fieldsParam?.trim()) query.set('fields', fieldsParam.trim());
+  let effectiveFields = fieldsParam?.trim() || '';
+  if (!effectiveFields && (layoutKey === 'budget' || layoutKey === 'envelopes')) {
+    const configured = Array.isArray(webhook.summaryFields) ? webhook.summaryFields : [];
+    if (!configured.some((f) => f.startsWith('budget'))) {
+      effectiveFields = [...configured, 'budgetRemaining', 'budgetUsagePct'].join(',');
+    }
+  }
+  if (effectiveFields) query.set('fields', effectiveFields);
   if (timezoneParam?.trim()) query.set('tz', timezoneParam.trim());
   const qs = query.toString();
   const summaryUrl = `${parsedOrigin.origin}/api/v1/webhooks/summary/${encodeURIComponent(rawToken)}${qs ? `?${qs}` : ''}`;
@@ -218,6 +225,10 @@ export const generateScriptableWidgetJs = async ({
     const req = new Request(SUMMARY_URL);
     req.timeoutInterval = 10;
     const data = await req.loadJSON();
+    const statusCode = req.response && req.response.statusCode;
+    if ((typeof statusCode === "number" && statusCode >= 400) || !data || data.error || !Array.isArray(data.cards)) {
+      throw new Error((data && (data.message || data.error)) || ("HTTP " + (statusCode || "error")));
+    }
     const dt = new Date(data.updatedAt);
     const ts = header.addText(
       String(dt.getHours()).padStart(2, "0") + ":" + String(dt.getMinutes()).padStart(2, "0")
@@ -292,11 +303,18 @@ export const generateScriptableWidgetJs = async ({
       sLeft.textColor = new Color(THEME.negative);
       sLeft.lineLimit = 1;
       stats.addSpacer();
-      const sRight = stats.addText("Limit: " + budget.formattedAssigned);
+      const limitVal = Math.max(0, (Number(budget.remaining) || 0) + (Number(budget.spent) || 0));
+      const decimals = (data.currency === "HUF" || data.currency === "JPY") ? 0 : 2;
+      const formattedLimit = budget.formattedLimit || (new Intl.NumberFormat(undefined, {
+        minimumFractionDigits: decimals,
+        maximumFractionDigits: decimals
+      }).format(limitVal) + " " + (data.currency || ""));
+      const sRight = stats.addText("Limit: " + formattedLimit);
       sRight.font = Font.mediumSystemFont(10);
       sRight.textColor = new Color(THEME.label);
       sRight.lineLimit = 1;
-    } else if (resolvedLayout === "envelopes" && budget && budget.lines && budget.lines.length > 0) {
+    } else if (resolvedLayout === "budget" || resolvedLayout === "envelopes") {
+      if (resolvedLayout === "envelopes" && budget && budget.lines && budget.lines.length > 0) {
       // Individual Budget Envelopes (lines) with progress bars
       const subHead = w.addStack();
       subHead.centerAlignContent();
@@ -340,6 +358,11 @@ export const generateScriptableWidgetJs = async ({
         const barImg = w.addImage(makeProgressBar(ln.usagePct, barW, 5));
         barImg.imageSize = new Size(barW, 5);
         if (i < shownLines.length - 1) w.addSpacer(family === "large" ? 6 : 5);
+      }
+      } else {
+        const empty = w.addText("No budget plan data");
+        empty.font = Font.mediumSystemFont(11);
+        empty.textColor = new Color(THEME.label);
       }
     } else if (resolvedLayout === "split") {
       // Two-column split: left = Cash Flow, right = Balances

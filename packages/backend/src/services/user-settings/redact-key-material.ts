@@ -6,7 +6,10 @@ type RedactedAiSettings = Omit<StoredAiSettings, 'connections'> & {
 };
 
 /** Settings without any stored ciphertext, the shape the settings endpoints return. */
-export type RedactedSettingsSchema = Omit<SettingsSchema, 'ai'> & { ai?: RedactedAiSettings };
+export type RedactedSettingsSchema = Omit<SettingsSchema, 'ai' | 'googleMapsApiKey'> & {
+  ai?: RedactedAiSettings;
+  hasGoogleMapsApiKey: boolean;
+};
 
 /**
  * Drops the encrypted key material before settings leave the server. The ciphertext is only
@@ -14,12 +17,14 @@ export type RedactedSettingsSchema = Omit<SettingsSchema, 'ai'> & { ai?: Redacte
  * Stored settings are untouched.
  */
 export const redactKeyMaterial = ({ settings }: { settings: SettingsSchema }): RedactedSettingsSchema => {
-  const { ai, ...rest } = settings;
+  const { ai, googleMapsApiKey, ...rest } = settings;
+  const hasGoogleMapsApiKey = Boolean(googleMapsApiKey);
 
-  if (!ai) return rest;
+  if (!ai) return { ...rest, hasGoogleMapsApiKey };
 
   return {
     ...rest,
+    hasGoogleMapsApiKey,
     ai: {
       ...omit(ai, 'connections', 'apiKeys', 'customEndpoints'),
       ...(ai.connections

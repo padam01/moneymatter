@@ -1,6 +1,7 @@
 import {
   AI_FEATURE,
   type ExtractReceiptItemsResult,
+  FEATURES,
   type ReceiptItemModel,
   type RecordId,
   type SaveReceiptItemInput,
@@ -10,7 +11,7 @@ import { roundMoneyValues } from '@common/lib/currency-precision';
 import { Money } from '@common/types/money';
 import { findOrThrowNotFound } from '@common/utils/find-or-throw-not-found';
 import { t } from '@i18n/index';
-import { NotFoundError } from '@js/errors';
+import { ConflictError, NotFoundError } from '@js/errors';
 import { logger } from '@js/utils/logger';
 import Categories from '@models/categories.model';
 import { connection } from '@models/index';
@@ -21,10 +22,11 @@ import TransactionAttachments from '@models/transaction-attachments.model';
 import { createAIClient } from '@services/ai';
 import { getAttachmentFile } from '@services/attachments/attachments.service';
 import { extractReceiptItems } from '@services/document-extraction/extract-receipt-items.service';
+import { recordFeatureUse } from '@services/entitlements/feature-trial.service';
 import { getTransactionById } from '@services/transactions/get-by-id';
 import { getUserSettings } from '@services/user-settings/get-user-settings';
 import type { Readable } from 'node:stream';
-import { type Transaction, UniqueConstraintError } from 'sequelize';
+import { Op, type Transaction, UniqueConstraintError } from 'sequelize';
 
 import { normalizeOptionalBrand, normalizeProductText } from './normalize-text';
 import { normalizeReceiptItemQuantity } from './normalize-units';
@@ -54,6 +56,7 @@ function serializeReceiptItem({ item }: { item: ReceiptItems }): ReceiptItemMode
     quantity: item.quantity,
     unit: item.unit,
     normalizedQuantity: item.normalizedQuantity,
+    normalizedUnit: item.normalizedUnit ?? null,
     unitPrice: item.unitPrice.toNumber(),
     totalPrice: item.totalPrice.toNumber(),
     originalUnitPrice: item.originalUnitPrice ? item.originalUnitPrice.toNumber() : null,
@@ -96,23 +99,43 @@ export async function extractItemsFromAttachment({
   allowOperatorKey?: boolean;
 }): Promise<ExtractReceiptItemsResult> {
   const { attachment, stream } = await getAttachmentFile({ userId, id: attachmentId });
-  const { tx } = await findOrThrowNotFound({
+  const { tx, access } = await findOrThrowNotFound({
     query: getTransactionById({ id: attachment.transactionId, userId, requiredPermission: SHARE_PERMISSIONS.write }),
     message: t({ key: 'attachments.transactionNotFound' }),
   });
 
-  await attachment.update({ itemsExtractionStatus: 'pending' });
+  const [claimedCount] = await TransactionAttachments.update(
+    { itemsExtractionStatus: 'pending' },
+    {
+      where: {
+        id: attachment.id,
+        [Op.or]: [{ itemsExtractionStatus: null }, { itemsExtractionStatus: { [Op.ne]: 'pending' } }],
+      },
+    },
+  );
+  if (claimedCount === 0) {
+    throw new ConflictError({ message: 'Receipt item extraction is already in progress for this attachment.' });
+  }
 
   try {
     const bytes = await streamToBuffer({ stream });
     const result = await extractReceiptItems({
       userId,
+      catalogUserId: access.ownerUserId,
       bytes,
       payeeId: tx.payeeId ?? null,
       transactionTotal: tx.amount.toNumber(),
       transactionCurrency: tx.currencyCode,
       allowOperatorKey,
     });
+
+    if (allowOperatorKey) {
+      try {
+        await recordFeatureUse({ userId, feature: FEATURES.invoice_matching });
+      } catch (error) {
+        logger.error('[Receipt Items] Could not record the spent free try', { userId, error });
+      }
+    }
 
     await attachment.update({
       itemsExtractionStatus: 'completed',
@@ -136,7 +159,7 @@ async function resolveOrCreateProduct({
   item: SaveReceiptItemInput;
   inferredDefaultUnit?: 'pcs' | 'kg' | 'l' | null;
   transaction: Transaction;
-}): Promise<RecordId | null> {
+}): Promise<{ id: RecordId; defaultUnit: string | null } | null> {
   let validCategoryId: RecordId | null = null;
   if (item.categoryId) {
     const ownedCategory = await Categories.findOne({
@@ -158,7 +181,7 @@ async function resolveOrCreateProduct({
       if (Object.keys(updates).length) {
         await existing.update(updates, { transaction });
       }
-      return existing.id;
+      return { id: existing.id, defaultUnit: updates.defaultUnit ?? existing.defaultUnit };
     }
   }
 
@@ -189,7 +212,7 @@ async function resolveOrCreateProduct({
     }
   }
 
-  return product.id;
+  return { id: product.id, defaultUnit: product.defaultUnit };
 }
 
 async function upsertProductAlias({
@@ -298,7 +321,7 @@ export async function saveTransactionReceiptItems({
       attributes: ['id'],
     });
     if (!attachment) {
-      throw new NotFoundError({ message: t({ key: 'attachments.notFound' }) });
+      throw new NotFoundError({ message: t({ key: 'attachments.attachmentNotFound' }) });
     }
   }
 
@@ -315,17 +338,33 @@ export async function saveTransactionReceiptItems({
         packageUnit: item.packageUnit,
         rawName,
       });
-      const productId = await resolveOrCreateProduct({
+      const resolvedProduct = await resolveOrCreateProduct({
         userId: ownerUserId,
         item,
         inferredDefaultUnit: computedNorm.normalizedUnit,
         transaction: dbTransaction,
       });
+      const productId = resolvedProduct?.id ?? null;
+      const productDefaultUnit = resolvedProduct?.defaultUnit ?? null;
       const { brand, normalizedBrand } = normalizeOptionalBrand({ brand: item.brand });
 
-      const normalizedQuantity = hasExplicitPackage
-        ? computedNorm.normalizedQuantity
-        : (item.normalizedQuantity ?? computedNorm.normalizedQuantity);
+      const isCountOnlyForMassVolProduct =
+        !hasExplicitPackage &&
+        (productDefaultUnit === 'kg' || productDefaultUnit === 'l') &&
+        (computedNorm.normalizedUnit === 'pcs' || computedNorm.normalizedUnit === null);
+
+      const normalizedQuantity = isCountOnlyForMassVolProduct
+        ? null
+        : hasExplicitPackage
+          ? computedNorm.normalizedQuantity
+          : (item.normalizedQuantity ?? computedNorm.normalizedQuantity);
+      const normalizedUnit = isCountOnlyForMassVolProduct
+        ? null
+        : hasExplicitPackage
+          ? computedNorm.normalizedUnit
+          : normalizedQuantity !== null
+            ? (item.normalizedUnit ?? computedNorm.normalizedUnit)
+            : null;
 
       const rawDiscount =
         item.discountAmount !== undefined && item.discountAmount !== null && item.discountAmount > 0
@@ -380,6 +419,7 @@ export async function saveTransactionReceiptItems({
           quantity: item.quantity,
           unit: item.unit?.trim() || null,
           normalizedQuantity,
+          normalizedUnit,
           unitPrice: rounded.unitPrice,
           totalPrice: rounded.totalPrice,
           originalUnitPrice: rounded.originalUnitPrice ?? null,
@@ -475,6 +515,7 @@ export async function autoExtractReceiptItemsForAttachment({
         packageSize: item.packageSize ?? null,
         packageUnit: item.packageUnit ?? null,
         normalizedQuantity: item.normalizedQuantity,
+        normalizedUnit: item.normalizedUnit,
         unitPrice: item.unitPrice,
         totalPrice: item.totalPrice,
         originalUnitPrice: item.originalUnitPrice,

@@ -3,6 +3,7 @@ import { type SettingsSchema } from '@models/user-settings.model';
 
 import { withTransaction } from '../common/with-transaction';
 import { getOrCreateUserSettings } from './get-or-create-user-settings';
+import { encryptGoogleMapsApiKey } from './google-maps-key';
 import { type RedactedSettingsSchema, redactKeyMaterial } from './redact-key-material';
 import { mergeIntoStoredSettings, stripServiceOwnedSlices } from './service-owned-slices';
 
@@ -17,6 +18,11 @@ export const updateUserSettings = withTransaction(
     const incoming = stripServiceOwnedSlices({ settings });
     if (incoming.timezone !== undefined) {
       incoming.timezone = await normalizeTimezoneOrThrow({ zone: incoming.timezone });
+    }
+
+    if (typeof incoming.googleMapsApiKey === 'string') {
+      const trimmed = incoming.googleMapsApiKey.trim();
+      incoming.googleMapsApiKey = trimmed ? encryptGoogleMapsApiKey(trimmed) : null;
     }
 
     const [existingSettings, created] = await getOrCreateUserSettings({ userId, defaults: incoming });

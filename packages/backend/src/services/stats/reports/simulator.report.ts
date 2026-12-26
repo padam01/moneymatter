@@ -7,6 +7,7 @@ import {
   type SimulatorRequest,
   type SimulatorResponse,
   SUBSCRIPTION_FREQUENCIES,
+  SUBSCRIPTION_INTERVAL_UNITS,
   TRANSACTION_TYPES,
 } from '@bt/shared/types';
 import { toUtcDateString, toZonedDateString } from '@common/utils/date';
@@ -18,6 +19,7 @@ import { getBaseCurrency } from '@models/users-currencies.model';
 import { getPortfolioSummaries } from '@services/investments/portfolios/get-portfolio-summaries.service';
 import { getAccessibleAccountIdsForUser } from '@services/sharing/auth/get-accessible-account-ids.service';
 import { statsTransactions } from '@services/stats/stats-transactions';
+import { getExchangeRate } from '@services/user-exchange-rate/get-exchange-rate.service';
 import { Op } from 'sequelize';
 
 interface RunSimulatorParams extends SimulatorRequest {
@@ -81,26 +83,41 @@ const percentile = (sorted: number[], p: number): number => {
   return sorted[lo]! + (sorted[hi]! - sorted[lo]!) * (idx - lo);
 };
 
-const subscriptionMonthlyFactor = (frequency: SUBSCRIPTION_FREQUENCIES): number => {
+const subscriptionMonthlyFactor = (
+  frequency: SUBSCRIPTION_FREQUENCIES,
+  intervalUnit?: SUBSCRIPTION_INTERVAL_UNITS | null,
+  intervalCount?: number | null,
+): number => {
   switch (frequency) {
-    case SUBSCRIPTION_FREQUENCIES.daily:
-      return 30;
     case SUBSCRIPTION_FREQUENCIES.weekly:
       return 52 / 12;
     case SUBSCRIPTION_FREQUENCIES.biweekly:
       return 26 / 12;
-    case SUBSCRIPTION_FREQUENCIES.semi_monthly:
+    case SUBSCRIPTION_FREQUENCIES.semiMonthly:
       return 2;
     case SUBSCRIPTION_FREQUENCIES.monthly:
       return 1;
-    case SUBSCRIPTION_FREQUENCIES.bimonthly:
-      return 0.5;
     case SUBSCRIPTION_FREQUENCIES.quarterly:
       return 1 / 3;
-    case SUBSCRIPTION_FREQUENCIES.semi_annual:
+    case SUBSCRIPTION_FREQUENCIES.semiAnnual:
       return 1 / 6;
-    case SUBSCRIPTION_FREQUENCIES.yearly:
+    case SUBSCRIPTION_FREQUENCIES.annual:
       return 1 / 12;
+    case SUBSCRIPTION_FREQUENCIES.custom: {
+      const count = Math.max(1, intervalCount ?? 1);
+      switch (intervalUnit) {
+        case SUBSCRIPTION_INTERVAL_UNITS.day:
+          return 365.25 / 12 / count;
+        case SUBSCRIPTION_INTERVAL_UNITS.week:
+          return (52 / 12) / count;
+        case SUBSCRIPTION_INTERVAL_UNITS.month:
+          return 1 / count;
+        case SUBSCRIPTION_INTERVAL_UNITS.year:
+          return 1 / (12 * count);
+        default:
+          return 1;
+      }
+    }
     default:
       return 1;
   }
@@ -167,10 +184,12 @@ const runTrials = ({
       }
     } else if (event.kind === 'loan') {
       const start = Math.max(1, event.startMonth);
+      const principal = Math.max(0, event.principal);
+      const downPayment = Math.min(principal, Math.max(0, event.downPayment));
       if (start <= horizonMonths) {
-        eventCashFlow[start]! -= Math.max(0, event.downPayment);
+        eventCashFlow[start]! -= downPayment;
       }
-      const financed = Math.max(0, event.principal - event.downPayment);
+      const financed = Math.max(0, principal - downPayment);
       const pmt = monthlyLoanPayment(financed, event.annualRatePct, event.termMonths);
       const end = Math.min(horizonMonths, start + Math.max(1, event.termMonths) - 1);
       for (let m = start; m <= end; m++) {
@@ -279,7 +298,9 @@ export const runSimulatorReport = async ({
   const baseMonthIndex = Number(baseMonthStr) - 1;
   const monthKeyAtOffset = (offsetMonths: number): string =>
     toUtcDateString(new Date(Date.UTC(baseYear, baseMonthIndex + offsetMonths, 1))).slice(0, 7);
-  const lookbackStart = `${monthKeyAtOffset(-11)}-01`;
+  // Use up to 12 complete past months (exclude the current partial month from calibration)
+  const lookbackStart = `${monthKeyAtOffset(-12)}-01`;
+  const currentMonthKey = todayStr.slice(0, 7);
 
   const accessibleAccountIds = await getAccessibleAccountIdsForUser({ userId });
 
@@ -363,7 +384,7 @@ export const runSimulatorReport = async ({
     string,
     { income: number; need: number; want: number; other: number }
   >();
-  for (let i = 11; i >= 0; i--) {
+  for (let i = 12; i >= 1; i--) {
     monthBuckets.set(monthKeyAtOffset(-i), {
       income: 0,
       need: 0,
@@ -375,6 +396,7 @@ export const runSimulatorReport = async ({
   for (const row of txResult.rows) {
     const dateStr = toZonedDateString({ date: new Date(row.time), timezone });
     const monthKey = dateStr.slice(0, 7);
+    if (monthKey === currentMonthKey) continue;
     const bucket = monthBuckets.get(monthKey);
     if (!bucket) continue;
 
@@ -401,11 +423,46 @@ export const runSimulatorReport = async ({
   const wantStats = meanAndStd(activeMonths.map((b) => b.want));
   const otherStats = meanAndStd(activeMonths.map((b) => b.other));
 
+  const baseCode = (baseCurrency?.currencyCode ?? 'EUR').toUpperCase();
+  const distinctSubCurrencies = Array.from(
+    new Set(
+      subscriptions
+        .map((s) => s.expectedCurrencyCode?.toUpperCase())
+        .filter((c): c is string => Boolean(c) && c !== baseCode),
+    ),
+  );
+  const subRateByCurrency = new Map<string, number>();
+  if (distinctSubCurrencies.length > 0) {
+    const rates = await Promise.all(
+      distinctSubCurrencies.map(async (code) => {
+        try {
+          const res = await getExchangeRate({
+            userId,
+            date: now,
+            baseCode: code,
+            quoteCode: baseCode,
+          });
+          return [code, res.rate] as const;
+        } catch {
+          return [code, 1] as const;
+        }
+      }),
+    );
+    for (const [code, rate] of rates) {
+      subRateByCurrency.set(code, rate);
+    }
+  }
+
   let recurringMonthlyNet = 0;
   for (const sub of subscriptions) {
     const amt = sub.expectedAmount ? Math.abs(Number(sub.expectedAmount)) : 0;
     if (!amt) continue;
-    const monthly = amt * subscriptionMonthlyFactor(sub.frequency);
+    const subCode = (sub.expectedCurrencyCode ?? baseCode).toUpperCase();
+    const fxRate = subCode === baseCode ? 1 : (subRateByCurrency.get(subCode) ?? 1);
+    const monthly =
+      amt *
+      fxRate *
+      subscriptionMonthlyFactor(sub.frequency, sub.intervalUnit, sub.intervalCount);
     recurringMonthlyNet += sub.transactionType === TRANSACTION_TYPES.income ? monthly : -monthly;
   }
 
@@ -490,10 +547,29 @@ export const runSimulatorReport = async ({
     });
   }
 
-  // Binary search safe extra monthly spend (where breach probability <= 5%)
+  // Dynamically expand upper bound hi until breach > 5% (with safe cap), then binary search
   let lo = 0;
   let hi = Math.max(calibration.avgMonthlyIncome * 1.5, Math.max(0, startingCash) / 3, 1000);
-  for (let iter = 0; iter < 10; iter++) {
+  const MAX_SAFE_SPEND_CAP = 1_000_000_000;
+  for (let expand = 0; expand < 12 && hi < MAX_SAFE_SPEND_CAP; expand++) {
+    const probe = runTrials({
+      calibration,
+      horizonMonths,
+      simulations: 200,
+      safetyBuffer,
+      annualInflationPct,
+      annualReturnPct,
+      annualVolatilityPct,
+      wantAdjustmentPct,
+      incomeAdjustmentPct,
+      events,
+      extraMonthlyExpense: hi,
+    });
+    if (probe.everBreachPct > 5) break;
+    lo = hi;
+    hi = Math.min(MAX_SAFE_SPEND_CAP, hi * 2);
+  }
+  for (let iter = 0; iter < 12; iter++) {
     const mid = (lo + hi) / 2;
     const probe = runTrials({
       calibration,

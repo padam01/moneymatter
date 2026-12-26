@@ -48,6 +48,7 @@ export interface ReceiptItemModel {
   packageSize?: number | null;
   packageUnit?: string | null;
   normalizedQuantity: number | null;
+  normalizedUnit: BaseProductUnit | null;
   unitPrice: number;
   totalPrice: number;
   originalUnitPrice: number | null;
@@ -101,6 +102,7 @@ export interface SaveReceiptItemInput {
   packageSize?: number | null;
   packageUnit?: string | null;
   normalizedQuantity?: number | null;
+  normalizedUnit?: BaseProductUnit | null;
   unitPrice: number;
   totalPrice: number;
   originalUnitPrice?: number | null;
@@ -324,6 +326,7 @@ export interface ProductDetailItem {
   packageSize?: number | null;
   packageUnit?: string | null;
   normalizedQuantity: number | null;
+  normalizedUnit: BaseProductUnit | null;
   unitPrice: number;
   totalPrice: number;
   originalUnitPrice: number | null;

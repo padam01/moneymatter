@@ -76,17 +76,21 @@ export const getTransactionsByTransferId = createController(
 export const getTransactionsByTransferIds = createController(
   z.object({
     query: z.object({
-      ids: z.string().default(''),
+      ids: z
+        .string()
+        .default('')
+        .transform((val) =>
+          val
+            .split(',')
+            .map((id) => id.trim())
+            .filter(Boolean),
+        )
+        .pipe(z.array(recordId())),
     }),
   }),
   async ({ user, query }) => {
-    const transferIds = query.ids
-      .split(',')
-      .map((id) => id.trim())
-      .filter(Boolean);
-
     const transactions = await transactionsService.getTransactionsByTransferIds({
-      transferIds,
+      transferIds: query.ids,
       userId: user.id,
     });
 

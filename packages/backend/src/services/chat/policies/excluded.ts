@@ -27,6 +27,10 @@ export const CHAT_EXCLUDED_TOOLS: Readonly<Record<string, string>> = {
     'Deleting unused product groups is managed in the product-groups UI or external MCP clients rather than inline chat proposals.',
   delete_product_alias:
     'Deleting product aliases is managed in the product-groups UI or external MCP clients rather than inline chat proposals.',
+  create_custom_security:
+    'Creating custom securities with manual pricing is managed in custom-investments settings or external MCP clients rather than inline chat proposals.',
+  set_custom_security_prices:
+    'Setting manual price history for custom securities is managed in custom-investments settings or external MCP clients rather than inline chat proposals.',
 };
 
 /**

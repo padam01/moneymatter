@@ -17,10 +17,12 @@ import ReceiptItems from '@models/receipt-items.model';
 import Tags from '@models/tags.model';
 import TransactionSplits from '@models/transaction-splits.model';
 import TransactionTags from '@models/transaction-tags.model';
-import { addTagsToTransactions } from '@services/tags/add-tags-to-transactions';
+import { MAX_TRANSACTION_TAGS, addTagsToTransactions } from '@services/tags/add-tags-to-transactions';
 import { getTransactionById } from '@services/transactions/get-by-id';
+import { syncLegsOfMains } from '@services/transactions/payment-legs';
 import { manageSplits } from '@services/transactions/splits';
 import { MAX_SPLITS_PER_TRANSACTION, MAX_SPLIT_NOTE_LENGTH } from '@services/transactions/splits/types';
+import { validateRefundLinks } from '@services/tx-refunds/validate-refund-links';
 import { getUserSettings } from '@services/user-settings/get-user-settings';
 import { Op } from 'sequelize';
 
@@ -118,6 +120,7 @@ export function computeReceiptTransactionSyncPlan({
 
       const maxNonPrimaryBudget = Math.max(0, roundToDecimals(transactionAmount - minSplitAmount));
       let allocatedSplits = 0;
+      let includedRawTotal = 0;
 
       for (const entry of kept.slice(1)) {
         const scaled = entry.total * scale;
@@ -126,6 +129,7 @@ export function computeReceiptTransactionSyncPlan({
         if (quantized < minSplitAmount) continue;
 
         allocatedSplits = roundToDecimals(allocatedSplits + quantized);
+        includedRawTotal += scaled;
         const rawNote = entry.labels.join(', ');
         splits.push({
           categoryId: entry.categoryId,
@@ -137,7 +141,7 @@ export function computeReceiptTransactionSyncPlan({
       if (splits.length > 0) {
         const idealNonPrimaryTotal = Math.min(
           maxNonPrimaryBudget,
-          roundToDecimals(kept.slice(1).reduce((sum, entry) => sum + entry.total * scale, 0)),
+          roundToDecimals(includedRawTotal),
         );
         const remainder = roundToDecimals(idealNonPrimaryTotal - allocatedSplits);
         if (remainder !== 0) {
@@ -186,11 +190,14 @@ export async function syncTransactionFromReceiptItems({
     message: t({ key: 'attachments.transactionNotFound' }),
   });
 
-  if (tx.transferNature !== TRANSACTION_TRANSFER_NATURE.not_transfer) {
+  if (
+    tx.transferNature !== TRANSACTION_TRANSFER_NATURE.not_transfer ||
+    tx.paymentParentId != null
+  ) {
     return {
       transactionId,
       updated: false,
-      skippedReason: 'transfer',
+      skippedReason: tx.paymentParentId != null ? 'payment_leg' : 'transfer',
       primaryCategoryId: null,
       splitCount: 0,
       appliedTagIds: [],
@@ -242,28 +249,49 @@ export async function syncTransactionFromReceiptItems({
   });
 
   let updated = false;
+  let categoryChanged = false;
 
   await connection.sequelize.transaction(async (transaction) => {
     if (plan.primaryCategoryId) {
       if (tx.categoryId !== plan.primaryCategoryId) {
         await tx.update({ categoryId: plan.primaryCategoryId }, { transaction });
+        categoryChanged = true;
+        updated = true;
       }
 
-      await manageSplits({
-        transactionId: tx.id,
-        userId,
-        accountOwnerUserId: access.ownerUserId,
-        splits: plan.splits.map((split) => ({
-          categoryId: split.categoryId,
-          amount: Money.fromDecimal(split.amount),
-          note: split.note,
-        })),
-        transactionAmount: tx.amount.abs(),
-        transactionCurrencyCode: tx.currencyCode,
-        transactionTime: tx.time instanceof Date ? tx.time : new Date(tx.time),
-        transferNature: tx.transferNature,
+      const existingSplits = await TransactionSplits.findAll({
+        where: { transactionId: tx.id },
+        attributes: ['categoryId', 'amount', 'note'],
+        transaction,
       });
-      updated = true;
+      const existingSplitKeys = existingSplits
+        .map((split) => `${split.categoryId}|${split.amount.toNumber()}|${split.note ?? ''}`)
+        .toSorted();
+      const plannedSplitKeys = plan.splits
+        .map((split) => `${split.categoryId}|${split.amount}|${split.note ?? ''}`)
+        .toSorted();
+      const splitsMatch =
+        existingSplitKeys.length === plannedSplitKeys.length &&
+        existingSplitKeys.every((key, index) => key === plannedSplitKeys[index]);
+
+      if (!splitsMatch) {
+        await manageSplits({
+          transactionId: tx.id,
+          userId,
+          accountOwnerUserId: access.ownerUserId,
+          splits: plan.splits.map((split) => ({
+            categoryId: split.categoryId,
+            amount: Money.fromDecimal(split.amount),
+            note: split.note,
+          })),
+          transactionAmount: tx.amount.abs(),
+          transactionCurrencyCode: tx.currencyCode,
+          transactionTime: tx.time instanceof Date ? tx.time : new Date(tx.time),
+          transferNature: tx.transferNature,
+        });
+        await validateRefundLinks({ userId: tx.userId, txId: tx.id });
+        updated = true;
+      }
     } else {
       const existingSplitCount = await TransactionSplits.count({
         where: { transactionId: tx.id },
@@ -280,17 +308,22 @@ export async function syncTransactionFromReceiptItems({
           transactionTime: tx.time instanceof Date ? tx.time : new Date(tx.time),
           transferNature: tx.transferNature,
         });
+        await validateRefundLinks({ userId: tx.userId, txId: tx.id });
         updated = true;
       }
     }
 
-    // Only manage tags that belong to ProductTags for this user so manual tags are preserved.
+    // Only manage tags that belong to ProductTags for this account owner so manual tags are preserved.
     const targetTagTransactionId = tx.paymentParentId ?? tx.id;
-    const userProducts = await Products.findAll({ where: { userId }, attributes: ['id'], transaction });
-    const userProductIds = userProducts.map((p) => p.id);
-    const managedProductTags = userProductIds.length
+    const ownerProducts = await Products.findAll({
+      where: { userId: access.ownerUserId },
+      attributes: ['id'],
+      transaction,
+    });
+    const ownerProductIds = ownerProducts.map((p) => p.id);
+    const managedProductTags = ownerProductIds.length
       ? await ProductTags.findAll({
-          where: { productId: { [Op.in]: userProductIds } },
+          where: { productId: { [Op.in]: ownerProductIds } },
           attributes: ['tagId'],
           transaction,
         })
@@ -314,24 +347,30 @@ export async function syncTransactionFromReceiptItems({
       const existingTags = await TransactionTags.findAll({
         where: {
           transactionId: targetTagTransactionId,
-          tagId: { [Op.in]: plan.appliedTagIds },
         },
         attributes: ['tagId'],
         transaction,
       });
       const existingTagSet = new Set(existingTags.map((row) => row.tagId));
-      const missingTagIds = plan.appliedTagIds.filter((tagId) => !existingTagSet.has(tagId));
+      const remainingCapacity = Math.max(0, MAX_TRANSACTION_TAGS - existingTagSet.size);
+      const missingTagIds = plan.appliedTagIds
+        .filter((tagId) => !existingTagSet.has(tagId))
+        .slice(0, remainingCapacity);
 
       if (missingTagIds.length) {
         await addTagsToTransactions({
           userId,
-          tagIds: plan.appliedTagIds,
+          tagIds: missingTagIds,
           transactionIds: [targetTagTransactionId],
         });
         updated = true;
       }
     }
   });
+
+  if (categoryChanged) {
+    await syncLegsOfMains({ mainIds: [tx.id] });
+  }
 
   return {
     transactionId: tx.id,

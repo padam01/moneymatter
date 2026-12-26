@@ -7,6 +7,9 @@ import {
   loadPendingEmailReceipts,
   searchEmailInboxTransactions,
 } from '@/api/receipt-items';
+import { VUE_QUERY_GLOBAL_PREFIXES } from '@/common/const';
+import ResponsiveAlertDialog from '@/components/common/responsive-alert-dialog.vue';
+import InputField from '@/components/fields/input-field.vue';
 import { Button } from '@/components/lib/ui/button';
 import * as Dialog from '@/components/lib/ui/dialog';
 import { PillTabs, type PillTabItem } from '@/components/lib/ui/pill-tabs';
@@ -44,6 +47,7 @@ const activeStatus = ref<EmailReceiptStatus>('pending');
 const busyReceiptId = ref<string | null>(null);
 const busyTxId = ref<string | null>(null);
 const isDismissingAll = ref(false);
+const showDismissAllConfirm = ref(false);
 
 const statusTabs = computed<PillTabItem[]>(() => [
   { value: 'pending', label: t('analytics.receiptItems.inbox.statusPending') },
@@ -166,14 +170,23 @@ const downloadPreviewFile = () => {
   link.click();
 };
 
+let searchRequestSeq = 0;
+
 const runSearch = async ({ query, aroundDate }: { query: string; aroundDate?: string }) => {
+  const requestId = ++searchRequestSeq;
   isSearching.value = true;
   try {
-    searchResults.value = await searchEmailInboxTransactions({ query, aroundDate });
+    const results = await searchEmailInboxTransactions({ query, aroundDate });
+    if (requestId !== searchRequestSeq) return;
+    searchResults.value = results;
   } catch (err) {
-    addErrorNotification(err instanceof Error ? err.message : t('analytics.receiptItems.inbox.searchFailed'));
+    if (requestId === searchRequestSeq) {
+      addErrorNotification(err instanceof Error ? err.message : t('analytics.receiptItems.inbox.searchFailed'));
+    }
   } finally {
-    isSearching.value = false;
+    if (requestId === searchRequestSeq) {
+      isSearching.value = false;
+    }
   }
 };
 
@@ -189,12 +202,11 @@ const toggleManualSearch = (receipt: PendingEmailReceiptModel) => {
   void runSearch({ query: '', aroundDate: receipt.emailDate });
 };
 
-const handleSearchInput = ({ event, aroundDate }: { event: Event; aroundDate: string }) => {
-  const val = (event.target as HTMLInputElement).value;
-  searchQuery.value = val;
+const handleSearchInput = ({ value, aroundDate }: { value: string; aroundDate: string }) => {
+  searchQuery.value = value;
   if (searchTimer !== null) window.clearTimeout(searchTimer);
   searchTimer = window.setTimeout(() => {
-    void runSearch({ query: val, aroundDate });
+    void runSearch({ query: value, aroundDate });
   }, 250);
 };
 
@@ -207,7 +219,10 @@ const handleAttach = async ({ receiptId, transactionId }: { receiptId: string; t
     if (searchOpenReceiptId.value === receiptId) {
       searchOpenReceiptId.value = null;
     }
-    await invalidateInbox();
+    await Promise.all([
+      invalidateInbox(),
+      queryClient.invalidateQueries({ queryKey: [VUE_QUERY_GLOBAL_PREFIXES.transactionChange] }),
+    ]);
   } catch (err) {
     addErrorNotification(err instanceof Error ? err.message : t('analytics.receiptItems.inbox.attachFailed'));
   } finally {
@@ -231,7 +246,7 @@ const handleDismiss = async (receiptId: string) => {
 
 const handleDismissAll = async () => {
   if (!receipts.value?.length) return;
-  if (!window.confirm(t('analytics.receiptItems.inbox.dismissAllConfirm', { count: receipts.value.length }))) return;
+  showDismissAllConfirm.value = false;
   isDismissingAll.value = true;
   try {
     await dismissAllPendingEmailReceipts();
@@ -265,7 +280,7 @@ const handleDismissAll = async () => {
           variant="outline"
           size="sm"
           :disabled="isDismissingAll"
-          @click="handleDismissAll"
+          @click="showDismissAllConfirm = true"
         >
           <LoaderCircleIcon v-if="isDismissingAll" class="mr-1.5 size-3.5 animate-spin" />
           <Trash2Icon v-else class="mr-1.5 size-3.5" />
@@ -436,16 +451,15 @@ const handleDismissAll = async () => {
           v-if="receipt.status === 'pending' && searchOpenReceiptId === receipt.id"
           class="border-border/50 grid gap-2 border-t pt-2.5"
         >
-          <div class="relative">
-            <SearchIcon class="text-muted-foreground pointer-events-none absolute top-2.5 left-2.5 size-4" />
-            <input
-              type="text"
-              :value="searchQuery"
-              :placeholder="t('analytics.receiptItems.inbox.searchPlaceholder')"
-              class="border-input bg-background text-foreground placeholder:text-muted-foreground h-9 w-full rounded-md border pr-3 pl-8 text-sm focus:ring-primary focus:ring-1 focus:outline-none"
-              @input="(event) => handleSearchInput({ event, aroundDate: receipt.emailDate })"
-            />
-          </div>
+          <InputField
+            :model-value="searchQuery"
+            :placeholder="t('analytics.receiptItems.inbox.searchPlaceholder')"
+            @update:model-value="(val) => handleSearchInput({ value: String(val ?? ''), aroundDate: receipt.emailDate })"
+          >
+            <template #iconLeading>
+              <SearchIcon class="text-muted-foreground size-4" />
+            </template>
+          </InputField>
 
           <div v-if="isSearching" class="text-muted-foreground flex items-center gap-2 py-2 text-xs">
             <LoaderCircleIcon class="size-3.5 animate-spin" />
@@ -549,5 +563,17 @@ const handleDismissAll = async () => {
         </Dialog.DialogFooter>
       </Dialog.DialogContent>
     </Dialog.Dialog>
+
+    <ResponsiveAlertDialog
+      v-model:open="showDismissAllConfirm"
+      confirm-variant="destructive"
+      :confirm-label="t('analytics.receiptItems.inbox.dismissAll')"
+      @confirm="handleDismissAll"
+    >
+      <template #title>{{ t('analytics.receiptItems.inbox.dismissAll') }}</template>
+      <template #description>
+        {{ t('analytics.receiptItems.inbox.dismissAllConfirm', { count: receipts?.length ?? 0 }) }}
+      </template>
+    </ResponsiveAlertDialog>
   </div>
 </template>

@@ -11,12 +11,14 @@ import { t } from '@i18n/index';
 import { ConflictError, ValidationError } from '@js/errors';
 import { logger } from '@js/utils';
 import { connection as database } from '@models/connection';
+import Holdings from '@models/investments/holdings.model';
 import InvestmentTransaction from '@models/investments/investment-transaction.model';
 import PortfolioBalances from '@models/investments/portfolio-balances.model';
 import PortfolioSyncConnections from '@models/investments/portfolio-sync-connections.model';
 import PortfolioSyncEntries from '@models/investments/portfolio-sync-entries.model';
 import PortfolioTransfers from '@models/investments/portfolio-transfers.model';
 import Portfolios from '@models/investments/portfolios.model';
+import Securities from '@models/investments/securities.model';
 import { directCashTransaction, exchangeCurrency } from '@services/investments/portfolios/transfers';
 import { createInvestmentTransaction } from '@services/investments/transactions/create.service';
 import { ensureUserCurrencyConnected } from '@services/sharing/auth/ensure-currency-connected.service';
@@ -233,12 +235,16 @@ async function applySecurityTrade({
 
   const qtyAbs = new Big(trade.quantity).abs().toFixed(10);
   const priceAbs = new Big(trade.tradePrice).abs().toFixed(10);
-  const commissionAbs = new Big(trade.commission).abs();
+  const rawCommission = new Big(trade.commission);
+  const isRebate = rawCommission.gt(0);
+  const commissionAbs = rawCommission.abs();
+  const feeCurrency = trade.commissionCurrency || trade.currency;
   const hasSeparateFeeCurrency =
+    !isRebate &&
     commissionAbs.gt(0) &&
     Boolean(trade.commissionCurrency) &&
     trade.commissionCurrency !== trade.currency;
-  const feesAbs = hasSeparateFeeCurrency ? '0' : commissionAbs.toFixed(10);
+  const feesAbs = isRebate || hasSeparateFeeCurrency ? '0' : commissionAbs.toFixed(10);
   const category = trade.buySell === 'BUY' ? INVESTMENT_TRANSACTION_CATEGORY.buy : INVESTMENT_TRANSACTION_CATEGORY.sell;
 
   const created = await createInvestmentTransaction({
@@ -254,7 +260,19 @@ async function applySecurityTrade({
     settlementCurrencyCode: trade.currency,
   });
 
-  if (hasSeparateFeeCurrency && trade.commissionCurrency) {
+  if (isRebate) {
+    await ensureUserCurrencyConnected({ userId, currencyCode: feeCurrency });
+    await directCashTransaction({
+      userId,
+      portfolioId,
+      type: 'deposit',
+      amount: commissionAbs.toFixed(10),
+      currencyCode: feeCurrency,
+      date: trade.dateOnly,
+      description: `IBKR fee rebate (${trade.symbol})`,
+      isAdjustment: false,
+    });
+  } else if (hasSeparateFeeCurrency && trade.commissionCurrency) {
     await ensureUserCurrencyConnected({ userId, currencyCode: trade.commissionCurrency });
     await directCashTransaction({
       userId,
@@ -307,19 +325,52 @@ async function applyCashTransaction({
       return transfer.id;
     }
 
-    const { security } = await resolveIbkrSecurityAndHolding({
-      userId,
-      portfolioId,
-      hint: {
-        symbol: cashTx.symbol,
-        description: cashTx.description,
-        isin: cashTx.isin,
-        cusip: cashTx.cusip,
-        assetCategory: 'STK',
-        listingExchange: null,
-        currency: cashTx.currency,
-      },
-    });
+    // For cross-currency dividends/taxes/fees, match an existing portfolio holding security
+    // by ISIN/CUSIP/symbol first before falling back to cashTx.currency.
+    let existingHolding: Holdings | null = null;
+    if (cashTx.isin) {
+      existingHolding = await Holdings.findOne({
+        where: { portfolioId },
+        include: [{ model: Securities, as: 'security', where: { isin: cashTx.isin }, required: true }],
+      });
+    }
+    if (!existingHolding && cashTx.cusip) {
+      existingHolding = await Holdings.findOne({
+        where: { portfolioId },
+        include: [{ model: Securities, as: 'security', where: { cusip: cashTx.cusip }, required: true }],
+      });
+    }
+    if (!existingHolding) {
+      existingHolding = await Holdings.findOne({
+        where: { portfolioId },
+        include: [
+          {
+            model: Securities,
+            as: 'security',
+            where: { [Op.or]: [{ symbol: cashTx.symbol }, { providerSymbol: cashTx.symbol }] },
+            required: true,
+          },
+        ],
+      });
+    }
+
+    const security =
+      existingHolding?.security ??
+      (
+        await resolveIbkrSecurityAndHolding({
+          userId,
+          portfolioId,
+          hint: {
+            symbol: cashTx.symbol,
+            description: cashTx.description,
+            isin: cashTx.isin,
+            cusip: cashTx.cusip,
+            assetCategory: 'STK',
+            listingExchange: null,
+            currency: cashTx.currency,
+          },
+        })
+      ).security;
 
     const category = lowerType.includes('withholding tax')
       ? INVESTMENT_TRANSACTION_CATEGORY.tax
@@ -372,6 +423,11 @@ export async function syncIbkrPortfolio({
   activeSyncPortfolios.add(portfolioId);
 
   try {
+    await findOrThrowNotFound({
+      query: Portfolios.findOne({ where: { id: portfolioId, userId } }),
+      message: t({ key: 'investments.portfolioNotFound' }),
+    });
+
     const connection = await findOrThrowNotFound({
       query: PortfolioSyncConnections.findOne({ where: { portfolioId, userId } }),
       message: 'IBKR sync connection not found.',

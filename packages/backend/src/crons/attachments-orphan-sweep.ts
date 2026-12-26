@@ -6,6 +6,7 @@ import Goals from '@models/goals.model';
 import Portfolios from '@models/investments/portfolios.model';
 import Securities from '@models/investments/securities.model';
 import Payees from '@models/payees.model';
+import PendingEmailReceipts from '@models/pending-email-receipts.model';
 import Subscriptions from '@models/subscriptions.model';
 import Trackers from '@models/trackers.model';
 import TransactionAttachments from '@models/transaction-attachments.model';
@@ -45,14 +46,29 @@ const findOrphanAttachmentKeys = async ({ keys }: { keys: string[] }): Promise<s
   const orphans: string[] = [];
   for (let i = 0; i < keys.length; i += LOOKUP_BATCH) {
     const batch = keys.slice(i, i + LOOKUP_BATCH);
-    const ids = batch.map((key) => key.split('/')[1]).filter((id): id is string => Boolean(id));
+    const emailInboxKeys = batch.filter((key) => key.startsWith('email-inbox/'));
+    const attachmentKeys = batch.filter((key) => !key.startsWith('email-inbox/'));
+    const ids = attachmentKeys.map((key) => key.split('/')[1]).filter((id): id is string => Boolean(id));
 
-    const rows = (await TransactionAttachments.findAll({
-      where: { id: { [Op.in]: ids } },
-      attributes: ['id', 'userId'],
-      raw: true,
-    })) as unknown as { id: string; userId: number }[];
-    const known = new Set(rows.map((row) => storageKey({ userId: row.userId, id: row.id })));
+    const known = new Set<string>();
+    if (ids.length > 0) {
+      const rows = (await TransactionAttachments.findAll({
+        where: { id: { [Op.in]: ids } },
+        attributes: ['id', 'userId'],
+        raw: true,
+      })) as unknown as { id: string; userId: number }[];
+      for (const row of rows) known.add(storageKey({ userId: row.userId, id: row.id }));
+    }
+    if (emailInboxKeys.length > 0) {
+      const emailRows = (await PendingEmailReceipts.findAll({
+        where: { storageKey: { [Op.in]: emailInboxKeys } },
+        attributes: ['storageKey'],
+        raw: true,
+      })) as unknown as { storageKey: string | null }[];
+      for (const row of emailRows) {
+        if (row.storageKey) known.add(row.storageKey);
+      }
+    }
 
     orphans.push(...batch.filter((key) => !known.has(key)));
   }

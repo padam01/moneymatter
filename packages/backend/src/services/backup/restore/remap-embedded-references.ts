@@ -457,16 +457,31 @@ export function remapFireSettingsIds({
   }
 }
 
-/** Remap `settings.incomeCategoryIds` in place, dropping ids the restore did not insert. */
+/** Remap `settings.dataQuality.excludedReceiptCategoryIds` in place, dropping ids the restore did not insert. */
+export function remapDataQualityCategoryIds({
+  settings,
+  insertedIds,
+}: {
+  settings: Pick<SettingsSchema, 'dataQuality'>;
+  insertedIds: InsertedIds;
+}): void {
+  const excluded = settings.dataQuality?.excludedReceiptCategoryIds;
+  if (!excluded) return;
+  settings.dataQuality!.excludedReceiptCategoryIds = remapCategoryIdList({ ids: excluded, insertedIds });
+}
+
+/** Remap `settings.incomeCategoryIds` (and `dataQuality.excludedReceiptCategoryIds`) in place, dropping ids the restore did not insert. */
 export function remapIncomeCategoryIds({
   settings,
   insertedIds,
 }: {
-  settings: { incomeCategoryIds?: string[] };
+  settings: { incomeCategoryIds?: string[]; dataQuality?: SettingsSchema['dataQuality'] };
   insertedIds: InsertedIds;
 }): void {
-  if (!settings.incomeCategoryIds) return;
-  settings.incomeCategoryIds = remapCategoryIdList({ ids: settings.incomeCategoryIds, insertedIds });
+  if (settings.incomeCategoryIds) {
+    settings.incomeCategoryIds = remapCategoryIdList({ ids: settings.incomeCategoryIds, insertedIds });
+  }
+  remapDataQualityCategoryIds({ settings, insertedIds });
 }
 
 /** Remap `settings.review.requiredTagIds` in place, dropping ids the restore did not insert. */

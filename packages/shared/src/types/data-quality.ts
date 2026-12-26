@@ -58,6 +58,7 @@ export interface DataQualityResponse {
   noPayeeExpenses: DataQualityTxItem[];
   largeNoReceiptExpenses: DataQualityTxItem[];
   potentialDuplicates: DataQualityDuplicatePair[];
+  dismissedDuplicates?: DataQualityDuplicatePair[];
   incompleteProducts: DataQualityProductItem[];
   unlinkedPortfolioTransfers: DataQualityTransferItem[];
 }

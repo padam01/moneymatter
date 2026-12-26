@@ -32,8 +32,8 @@ export const normalizeDisplayUnitKey = (unit: string | null | undefined): string
 export const formatProductUnit = (unit: string | null | undefined, t: (key: string) => string): string => {
   const key = normalizeDisplayUnitKey(unit);
   if (!key) return '';
-  if (key === 'pcs') return t('analytics.receiptItems.units.pcs');
-  if (key === 'kg') return t('analytics.receiptItems.units.kg');
-  if (key === 'l') return t('analytics.receiptItems.units.l');
+  if (key === 'pcs') return t('common.units.pcs');
+  if (key === 'kg') return t('common.units.kg');
+  if (key === 'l') return t('common.units.l');
   return unit!.trim();
 };

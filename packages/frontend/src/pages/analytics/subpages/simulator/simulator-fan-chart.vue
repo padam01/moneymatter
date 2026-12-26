@@ -117,8 +117,18 @@ const formatCompact = (value: number): string => {
 const onMouseMove = (event: MouseEvent) => {
   if (!props.series.length) return;
   const svg = event.currentTarget as SVGSVGElement;
-  const rect = svg.getBoundingClientRect();
-  const relX = ((event.clientX - rect.left) / rect.width) * WIDTH - MARGIN.left;
+  const ctm = svg.getScreenCTM();
+  let relX: number;
+  if (ctm) {
+    const pt = svg.createSVGPoint();
+    pt.x = event.clientX;
+    pt.y = event.clientY;
+    const svgPt = pt.matrixTransform(ctm.inverse());
+    relX = svgPt.x - MARGIN.left;
+  } else {
+    const rect = svg.getBoundingClientRect();
+    relX = ((event.clientX - rect.left) / rect.width) * WIDTH - MARGIN.left;
+  }
   const idx = Math.round(xScale.value.invert(relX));
   hoveredIdx.value = Math.max(0, Math.min(props.series.length - 1, idx));
 };

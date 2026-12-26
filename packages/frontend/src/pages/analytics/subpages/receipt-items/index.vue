@@ -9,6 +9,7 @@ import {
   loadUnprocessedReceiptAttachments,
   saveTransactionReceiptItems,
 } from '@/api/receipt-items';
+import { VUE_QUERY_GLOBAL_PREFIXES } from '@/common/const';
 import type { FormattedCategory } from '@/common/types';
 import { Button } from '@/components/lib/ui/button';
 import { PillTabs, type PillTabItem } from '@/components/lib/ui/pill-tabs';
@@ -305,6 +306,17 @@ const DAILY_GROCERY_CATEGORY_NAMES = new Set([
   'személyes higiénia',
   'testápolás',
   'drogéria',
+  'продукти',
+  'продукти харчування',
+  'супермаркет',
+  'бакалія',
+  'побут',
+  'побутова хімія',
+  'прибирання',
+  'гігієна',
+  'особиста гігієна',
+  'догляд за собою',
+  'господарчі товари',
 ]);
 
 const dailyGroceryCategoryIds = computed<string[]>(() => {
@@ -390,7 +402,7 @@ const cheapestOverallStore = computed(() => overviewAnalytics.value?.storeBasket
 const biggestPriceJumpItem = computed(() => {
   const items = overviewAnalytics.value?.inflation?.items ?? [];
   if (!items.length) return null;
-  return [...items].toSorted((a, b) => b.changePercent - a.changePercent)[0] ?? null;
+  return [...items].sort((a, b) => b.changePercent - a.changePercent)[0] ?? null;
 });
 
 const filteredSharedProducts = computed(() => {
@@ -409,12 +421,12 @@ const filteredInflationItems = computed(() => {
   const q = overviewSearch.value.trim().toLowerCase();
   const filtered = q ? rows.filter((item) => item.productName.toLowerCase().includes(q)) : rows;
   if (inflationSort.value === 'name') {
-    return filtered.toSorted((a, b) => a.productName.localeCompare(b.productName));
+    return [...filtered].sort((a, b) => a.productName.localeCompare(b.productName));
   }
   if (inflationSort.value === 'spent') {
-    return filtered.toSorted((a, b) => b.totalSpent - a.totalSpent);
+    return [...filtered].sort((a, b) => b.totalSpent - a.totalSpent);
   }
-  return filtered.toSorted((a, b) => Math.abs(b.changePercent) - Math.abs(a.changePercent));
+  return [...filtered].sort((a, b) => Math.abs(b.changePercent) - Math.abs(a.changePercent));
 });
 
 const distinctStoreCount = computed(() => {
@@ -455,12 +467,14 @@ const selectProductFromInflation = ({ productId }: { productId: string }) => {
 
 const invalidateAll = async () => {
   await Promise.all([
+    queryClient.invalidateQueries({ queryKey: ['receipt-items'] }),
     queryClient.invalidateQueries({ queryKey: ['receipt-products'] }),
     queryClient.invalidateQueries({ queryKey: ['receipt-product-details'] }),
     queryClient.invalidateQueries({ queryKey: ['receipt-brands'] }),
     queryClient.invalidateQueries({ queryKey: ['receipt-brand-items'] }),
     queryClient.invalidateQueries({ queryKey: ['receipt-analytics'] }),
     queryClient.invalidateQueries({ queryKey: ['receipt-unprocessed-attachments'] }),
+    queryClient.invalidateQueries({ queryKey: [VUE_QUERY_GLOBAL_PREFIXES.transactionChange] }),
   ]);
 };
 
@@ -493,6 +507,9 @@ const processSingleAttachment = async ({
   processingAttachmentId.value = attachment.attachmentId;
   try {
     const extracted = await extractAttachmentReceiptItems({ attachmentId: attachment.attachmentId });
+    if (extracted.items.length === 0) {
+      return 0;
+    }
     await saveTransactionReceiptItems({
       transactionId: attachment.transactionId,
       attachmentId: attachment.attachmentId,
@@ -501,14 +518,18 @@ const processSingleAttachment = async ({
         productId: item.suggestedProductId,
         newProductName: item.suggestedProductId ? null : item.suggestedProductName,
         defaultUnit: item.normalizedUnit,
+        categoryId: item.suggestedCategoryId,
         brand: item.brand,
         quantity: item.quantity,
         unit: item.unit,
         packageSize: item.packageSize ?? null,
         packageUnit: item.packageUnit ?? null,
         normalizedQuantity: item.normalizedQuantity,
+        normalizedUnit: item.normalizedUnit,
         unitPrice: item.unitPrice,
         totalPrice: item.totalPrice,
+        originalTotalPrice: item.originalTotalPrice,
+        discountAmount: item.discountAmount,
         position: item.position,
       })),
     });

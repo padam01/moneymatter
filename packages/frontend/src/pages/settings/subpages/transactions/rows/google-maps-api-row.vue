@@ -6,27 +6,37 @@
   >
     <div class="flex w-full max-w-md items-center gap-2">
       <div class="relative flex-1">
-        <input
+        <InputField
           v-model="apiKeyInput"
           :type="showKey ? 'text' : 'password'"
           :placeholder="$t('settings.general.googleMapsApi.placeholder')"
           :disabled="isPatching || !userSettings"
-          class="border-input bg-background text-foreground focus:ring-primary h-9 w-full rounded-md border pr-9 pl-2.5 text-sm focus:ring-1 focus:outline-none"
-        />
-        <button
-          type="button"
-          class="text-muted-foreground hover:text-foreground absolute top-1/2 right-2 -translate-y-1/2 cursor-pointer"
-          @click="showKey = !showKey"
+          size="sm"
         >
-          <EyeOffIcon v-if="showKey" class="size-4" />
-          <EyeIcon v-else class="size-4" />
-        </button>
+          <template #iconTrailing>
+            <button
+              type="button"
+              class="text-muted-foreground hover:text-foreground cursor-pointer"
+              @click="showKey = !showKey"
+            >
+              <EyeOffIcon v-if="showKey" class="size-4" />
+              <EyeIcon v-else class="size-4" />
+            </button>
+          </template>
+        </InputField>
       </div>
-      <Button size="sm" :disabled="isPatching || !userSettings" @click="saveKey">
+      <span
+        v-if="userSettings?.hasGoogleMapsApiKey"
+        class="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-xs font-medium text-emerald-600 dark:text-emerald-400"
+        :title="$t('settings.general.googleMapsApi.configured')"
+      >
+        <CheckIcon class="size-3" />
+      </span>
+      <Button size="sm" :disabled="isPatching || !userSettings || !apiKeyInput.trim()" @click="saveKey">
         {{ $t('settings.general.googleMapsApi.save') }}
       </Button>
       <Button
-        v-if="userSettings?.googleMapsApiKey"
+        v-if="userSettings?.hasGoogleMapsApiKey"
         size="sm"
         variant="outline"
         :disabled="isPatching"
@@ -39,52 +49,50 @@
 </template>
 
 <script setup lang="ts">
+import InputField from '@/components/fields/input-field.vue';
 import { Button } from '@/components/lib/ui/button';
 import { useNotificationCenter } from '@/components/notification-center';
 import { useUserSettings } from '@/composable/data-queries/user-settings';
+import { extractApiErrorMessage } from '@/js/errors';
 import SettingRow from '@/pages/settings/components/setting-row.vue';
-import { EyeIcon, EyeOffIcon } from '@lucide/vue';
-import { ref, watch } from 'vue';
+import { CheckIcon, EyeIcon, EyeOffIcon } from '@lucide/vue';
+import { ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 
 const { t } = useI18n();
-const { addSuccessNotification } = useNotificationCenter();
+const { addSuccessNotification, addErrorNotification } = useNotificationCenter();
 const { data: userSettings, patch, isPatching } = useUserSettings();
 
 const apiKeyInput = ref('');
 const showKey = ref(false);
 
-watch(
-  () => userSettings.value?.googleMapsApiKey,
-  (val) => {
-    apiKeyInput.value = val ?? '';
-  },
-  { immediate: true },
-);
-
 const saveKey = () => {
   const trimmed = apiKeyInput.value.trim();
+  if (!trimmed) return;
   patch(
-    { googleMapsApiKey: trimmed || null },
+    { googleMapsApiKey: trimmed },
     {
       onSuccess: () => {
-        addSuccessNotification(
-          trimmed
-            ? t('settings.general.googleMapsApi.savedNotification')
-            : t('settings.general.googleMapsApi.clearedNotification'),
-        );
+        apiKeyInput.value = '';
+        addSuccessNotification(t('settings.general.googleMapsApi.savedNotification'));
+      },
+      onError: (err) => {
+        addErrorNotification(extractApiErrorMessage(err) ?? t('errors.api.unexpectedError'));
       },
     },
   );
 };
 
 const clearKey = () => {
-  apiKeyInput.value = '';
   patch(
     { googleMapsApiKey: null },
     {
       onSuccess: () => {
+        apiKeyInput.value = '';
         addSuccessNotification(t('settings.general.googleMapsApi.clearedNotification'));
+      },
+      onError: (err) => {
+        addErrorNotification(extractApiErrorMessage(err) ?? t('errors.api.unexpectedError'));
       },
     },
   );

@@ -1,5 +1,7 @@
 import * as statsController from '@controllers/stats.controller';
 import { authenticateSession } from '@middlewares/better-auth';
+import { checkBaseCurrencyLock } from '@middlewares/check-base-currency-lock';
+import { geoMapGeocodeRateLimit } from '@middlewares/rate-limit';
 import { Router } from 'express';
 
 const router = Router({});
@@ -26,8 +28,8 @@ router.get('/data-quality', statsController.getDataQuality);
 router.post('/simulator', statsController.runSimulator);
 router.get('/behavior', statsController.getBehavior);
 router.get('/geo-map', statsController.getGeoMap);
-router.get('/geo-map/geocode', statsController.geocodeGeoMap);
-router.patch('/geo-map/payee/:payeeId', statsController.updateGeoPayeeLocation);
-router.patch('/geo-map/transaction/:txId', statsController.updateGeoTransactionLocation);
+router.get('/geo-map/geocode', geoMapGeocodeRateLimit, statsController.geocodeGeoMap);
+router.patch('/geo-map/payee/:payeeId', checkBaseCurrencyLock, statsController.updateGeoPayeeLocation);
+router.patch('/geo-map/transaction/:txId', checkBaseCurrencyLock, statsController.updateGeoTransactionLocation);
 
 export default router;

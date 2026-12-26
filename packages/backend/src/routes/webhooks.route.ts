@@ -12,6 +12,7 @@ import {
 } from '@controllers/transaction-webhooks.controller';
 import { handleAppleWebhook, handleBillingWebhook, handleGitHubWebhook } from '@controllers/webhooks.controller';
 import { authenticateSession } from '@middlewares/better-auth';
+import { checkBaseCurrencyLock } from '@middlewares/check-base-currency-lock';
 import { cloudOnly } from '@middlewares/cloud-only';
 import { verifyGitHubWebhook } from '@middlewares/github-webhook';
 import { billingWebhookRateLimit, webhookIngestRateLimit } from '@middlewares/rate-limit';
@@ -72,9 +73,14 @@ router.get('/scriptable/:token', webhookIngestRateLimit, handleScriptableWidget)
 
 /** Authenticated CRUD routes to manage transaction ingest webhooks. */
 router.get('/ingest-configs', authenticateSession, listTransactionWebhooksController);
-router.post('/ingest-configs', authenticateSession, createTransactionWebhookController);
-router.patch('/ingest-configs/:id', authenticateSession, updateTransactionWebhookController);
-router.post('/ingest-configs/:id/rotate-token', authenticateSession, rotateTransactionWebhookTokenController);
-router.delete('/ingest-configs/:id', authenticateSession, deleteTransactionWebhookController);
+router.post('/ingest-configs', authenticateSession, checkBaseCurrencyLock, createTransactionWebhookController);
+router.patch('/ingest-configs/:id', authenticateSession, checkBaseCurrencyLock, updateTransactionWebhookController);
+router.post(
+  '/ingest-configs/:id/rotate-token',
+  authenticateSession,
+  checkBaseCurrencyLock,
+  rotateTransactionWebhookTokenController,
+);
+router.delete('/ingest-configs/:id', authenticateSession, checkBaseCurrencyLock, deleteTransactionWebhookController);
 
 export default router;

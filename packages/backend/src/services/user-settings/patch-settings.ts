@@ -12,6 +12,7 @@ import omit from 'lodash/omit';
 
 import { withTransaction } from '../common/with-transaction';
 import { getOrCreateUserSettings } from './get-or-create-user-settings';
+import { encryptGoogleMapsApiKey } from './google-maps-key';
 import { type RedactedSettingsSchema, redactKeyMaterial } from './redact-key-material';
 import { mergeIntoStoredSettings, stripServiceOwnedSlices } from './service-owned-slices';
 
@@ -51,6 +52,11 @@ export const patchUserSettings = withTransaction(
 
     if (safePatch.timezone !== undefined) {
       safePatch.timezone = await normalizeTimezoneOrThrow({ zone: safePatch.timezone });
+    }
+
+    if (typeof safePatch.googleMapsApiKey === 'string') {
+      const trimmed = safePatch.googleMapsApiKey.trim();
+      safePatch.googleMapsApiKey = trimmed ? encryptGoogleMapsApiKey(trimmed) : null;
     }
 
     // Ensure the row exists (race-safe), then serialize the read-modify-write:

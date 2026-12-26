@@ -9,7 +9,7 @@ import { API_ERROR_CODES,
 import { recordId } from '@common/lib/zod/custom-types';
 import { createController } from '@controllers/helpers/controller-factory';
 import { streamToResponse } from '@controllers/helpers/stream-to-response';
-import { ForbiddenError, ValidationError } from '@js/errors';
+import { PlanRequiredError, ValidationError } from '@js/errors';
 import { getRequestFeatureAccess } from '@middlewares/entitlements';
 import {
   deleteProduct,
@@ -66,6 +66,7 @@ const saveItemSchema = z.object({
   packageSize: z.number().positive().nullable().optional(),
   packageUnit: z.string().trim().max(32).nullable().optional(),
   normalizedQuantity: z.number().positive().nullable().optional(),
+  normalizedUnit: z.enum(BASE_PRODUCT_UNITS).nullable().optional(),
   unitPrice: z.number().nonnegative(),
   totalPrice: z.number().nonnegative(),
   originalUnitPrice: z.number().nonnegative().nullable().optional(),
@@ -110,7 +111,7 @@ export const extractAttachmentItemsController = createController(
   async ({ user, params, req }) => {
     const access = await getRequestFeatureAccess({ req, feature: FEATURES.invoice_matching });
     if (access === 'denied') {
-      throw new ForbiddenError({
+      throw new PlanRequiredError({
         code: API_ERROR_CODES.planRequired,
         message: 'This feature is not included in your current plan.',
       });
@@ -312,6 +313,7 @@ const updateReceiptItemSchema = z.object({
     productId: recordId().nullable().optional(),
     newProductName: z.string().trim().min(1).max(200).nullable().optional(),
     brand: z.string().trim().max(120).nullable().optional(),
+    unit: z.string().trim().max(32).nullable().optional(),
     packageSize: z.number().positive().nullable().optional(),
     packageUnit: z.string().trim().max(32).nullable().optional(),
   }),
@@ -332,6 +334,7 @@ export const updateReceiptItemController = createController(updateReceiptItemSch
     productId: body.productId,
     newProductName: body.newProductName,
     brand: body.brand,
+    unit: body.unit,
     packageSize: body.packageSize,
     packageUnit: body.packageUnit,
   });

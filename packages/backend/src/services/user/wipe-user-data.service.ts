@@ -2,9 +2,12 @@ import { HouseholdSharePermission, RecordId, RESOURCE_TYPES, WipeDataSharedResou
 import BudgetPlans from '@models/budget-plans.model';
 import ChatAttachments from '@models/chat-attachments.model';
 import ChatThreads from '@models/chat-threads.model';
+import PendingEmailReceipts from '@models/pending-email-receipts.model';
 import ResourceShares from '@models/resource-shares.model';
 import ShareInvitations from '@models/share-invitations.model';
+import TransactionWebhooks from '@models/transaction-webhooks.model';
 import * as Users from '@models/users.model';
+import { deleteObject } from '@services/attachments/storage';
 import { BACKUP_TABLES, type BackupFileName } from '@services/backup/registry';
 import { Op } from 'sequelize';
 
@@ -77,14 +80,15 @@ export const getOwnedSharedResourceSummary = async ({
 export const hasSharedResources = (summary: WipeDataSharedResources) =>
   summary.accounts.length > 0 || summary.trackers.length > 0 || summary.households.length > 0;
 
-// Transactions, splits, refunds and attachments carry the CREATOR's userId, so on a
-// shared account they are the owner's data, not the wiper's. The Accounts cascade
+// Transactions, splits, refunds, attachments and receipt items carry the CREATOR's userId,
+// so on a shared account they are the owner's data, not the wiper's. The Accounts cascade
 // removes the ones on owned accounts; rows on other users' accounts stay.
 const CREATOR_SCOPED_TABLES = new Set<BackupFileName>([
   'transactions',
   'transaction-splits',
   'refund-transactions',
   'transaction-attachments',
+  'receipt-items',
 ]);
 
 // Reverse of the restore insert order, so FK parents (Accounts, Categories, …) go after their dependants.
@@ -122,6 +126,22 @@ export const destroyUserOwnedData = async ({ user }: { user: Users.default }) =>
   // an attachment row that outlived its thread's message.
   await ChatThreads.destroy({ where: { userId: user.id } });
   await ChatAttachments.destroy({ where: { userId: user.id } });
+
+  // Inbound email receipts and ingest webhooks are excluded from backups, so delete them explicitly
+  // along with any pending email receipt blobs in object storage.
+  const pendingEmailRows = (await PendingEmailReceipts.findAll({
+    where: { userId: user.id },
+    attributes: ['storageKey'],
+    raw: true,
+  })) as unknown as Array<{ storageKey: string | null }>;
+  await PendingEmailReceipts.destroy({ where: { userId: user.id }, force: true });
+  await TransactionWebhooks.destroy({ where: { userId: user.id }, force: true });
+  await Promise.all(
+    pendingEmailRows
+      .map((row) => row.storageKey)
+      .filter((key): key is string => Boolean(key))
+      .map((key) => deleteObject({ key }).catch(() => {})),
+  );
 
   await BudgetPlans.destroy({ where: { userId: user.id }, force: true });
   for (const def of WIPE_ORDER) {

@@ -1,4 +1,4 @@
-import { TRANSACTION_TRANSFER_NATURE, TRANSACTION_TYPES } from '@bt/shared/types';
+import { type RecordId, TRANSACTION_TRANSFER_NATURE, TRANSACTION_TYPES } from '@bt/shared/types';
 import { findOrThrowNotFound } from '@common/utils/find-or-throw-not-found';
 import { t } from '@i18n/index';
 import { ValidationError } from '@js/errors';
@@ -46,6 +46,12 @@ const linkTransactionToPortfolioImpl = async ({
   });
 
   assertNotValuation({ transaction: tx });
+
+  if (tx.isPlanned) {
+    throw new ValidationError({
+      message: 'Planned transactions cannot be linked to a portfolio transfer.',
+    });
+  }
 
   if (DISALLOWED_TRANSFER_NATURES.includes(tx.transferNature)) {
     throw new ValidationError({
@@ -95,21 +101,27 @@ const linkTransactionToPortfolioImpl = async ({
   if (existingTransferId) {
     const existingTransfer = await findOrThrowNotFound({
       query: PortfolioTransfers.findOne({ where: { id: existingTransferId, userId } }),
-      message: t({ key: 'investments.transferNotFound' }),
+      message: t({ key: 'investments.portfolioTransferNotFound' }),
     });
 
-    if (existingTransfer.transactionId) {
+    if (existingTransfer.transactionId !== null) {
       throw new ValidationError({
         message: t({ key: 'investments.transactionAlreadyLinkedToPortfolio' }),
       });
     }
 
+    if (existingTransfer.toCurrencyCode !== null || existingTransfer.isAdjustment) {
+      throw new ValidationError({
+        message: t({ key: 'investments.portfolioTransferNotFound' }),
+      });
+    }
+
     const matchesPortfolio = isExpense
-      ? existingTransfer.toPortfolioId === portfolioId
-      : existingTransfer.fromPortfolioId === portfolioId;
+      ? existingTransfer.fromPortfolioId === null && existingTransfer.toPortfolioId === portfolioId
+      : existingTransfer.toPortfolioId === null && existingTransfer.fromPortfolioId === portfolioId;
     if (!matchesPortfolio) {
       throw new ValidationError({
-        message: t({ key: 'investments.transferNotFound' }),
+        message: t({ key: 'investments.portfolioTransferNotFound' }),
       });
     }
 
@@ -122,7 +134,7 @@ const linkTransactionToPortfolioImpl = async ({
       });
     }
 
-    existingTransfer.transactionId = transactionId;
+    existingTransfer.transactionId = transactionId as RecordId;
     existingTransfer.fromAccountId = isExpense ? tx.accountId : null;
     existingTransfer.toAccountId = isExpense ? null : tx.accountId;
     existingTransfer.metaData = {
