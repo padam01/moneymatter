@@ -317,49 +317,88 @@ const toggleExcludedReceiptCategory = async (categoryId: string) => {
   }
 };
 
+const syncDuplicateCache = (nextDismissedKeys: Set<string>) => {
+  queryClient.setQueryData<DataQualityResponse>(
+    ['stats', 'data-quality', debouncedReceiptThreshold.value, strictDuplicateMatch.value, excludedReceiptCategoryIds.value],
+    (prev) => {
+      if (!prev) return prev;
+      const combined = [...prev.potentialDuplicates, ...(prev.dismissedDuplicates ?? [])];
+      const nextPotential: DataQualityDuplicatePair[] = [];
+      const nextDismissed: DataQualityDuplicatePair[] = [];
+      for (const pair of combined) {
+        if (nextDismissedKeys.has(pairKey(pair))) {
+          nextDismissed.push(pair);
+        } else {
+          nextPotential.push(pair);
+        }
+      }
+      const delta = nextPotential.length - prev.potentialDuplicates.length;
+      return {
+        ...prev,
+        totalIssues: Math.max(0, prev.totalIssues + delta),
+        counts: {
+          ...prev.counts,
+          potentialDuplicates: Math.max(0, prev.counts.potentialDuplicates + delta),
+        },
+        potentialDuplicates: nextPotential,
+        dismissedDuplicates: nextDismissed,
+      };
+    },
+  );
+};
+
 const dismissDuplicatePair = async (pair: DataQualityDuplicatePair) => {
   const key = pairKey(pair);
+  const nextKeys = new Set(dismissedDuplicateKeys.value);
+  nextKeys.add(key);
+  syncDuplicateCache(nextKeys);
   try {
     await persistDataQuality((current) => {
       if (current.dismissedDuplicateKeys.includes(key)) return {};
       return { dismissedDuplicateKeys: [...current.dismissedDuplicateKeys, key] };
     });
-    await refreshAudit();
   } catch {
+    await refreshAudit();
     addErrorNotification(t('analytics.dataQuality.updateFailed'));
   }
 };
 
 const restoreDuplicatePair = async (pair: DataQualityDuplicatePair) => {
   const key = pairKey(pair);
+  const nextKeys = new Set(dismissedDuplicateKeys.value);
+  nextKeys.delete(key);
+  syncDuplicateCache(nextKeys);
   try {
     await persistDataQuality((current) => ({
       dismissedDuplicateKeys: current.dismissedDuplicateKeys.filter((k) => k !== key),
     }));
-    await refreshAudit();
   } catch {
+    await refreshAudit();
     addErrorNotification(t('analytics.dataQuality.updateFailed'));
   }
 };
 
 const resetDismissedDuplicates = async () => {
+  syncDuplicateCache(new Set());
   try {
     await persistDataQuality(() => ({ dismissedDuplicateKeys: [] }));
     showDismissedDuplicates.value = false;
-    await refreshAudit();
   } catch {
+    await refreshAudit();
     addErrorNotification(t('analytics.dataQuality.updateFailed'));
   }
 };
 
 const dismissAllVisibleDuplicates = async () => {
   const visibleKeys = (data.value?.potentialDuplicates ?? []).map(pairKey);
+  const nextKeys = new Set([...dismissedDuplicateKeys.value, ...visibleKeys]);
+  syncDuplicateCache(nextKeys);
   try {
     await persistDataQuality((current) => ({
       dismissedDuplicateKeys: [...new Set([...current.dismissedDuplicateKeys, ...visibleKeys])],
     }));
-    await refreshAudit();
   } catch {
+    await refreshAudit();
     addErrorNotification(t('analytics.dataQuality.updateFailed'));
   }
 };

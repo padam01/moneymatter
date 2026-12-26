@@ -932,15 +932,20 @@ export async function getReceiptItemsAnalytics({
           unit: row.unit,
           rawName: row.rawName,
         });
-    // Trust a saved normalizedQuantity on kg/l products only when normalizedUnit matches productDefaultUnit
-    // (prevents e.g. "KINDER MAXI KING 3X35G" with qty=3, saved=0.105kg from becoming 0.315kg, while
-    // ensuring count-only items without packageSize trigger unitWarnings instead of being treated as kg/l).
+    // Trust a saved normalizedQuantity on kg/l products when normalizedUnit matches productDefaultUnit,
+    // or for pre-migration rows (normalizedUnit === null) where normalizedQuantity differs from raw quantity
+    // (proving it was converted from a package/mass/volume unit, not a bare piece count).
+    const hasConvertedStoredQty =
+      rowNormalizedUnit === productDefaultUnit ||
+      (rowNormalizedUnit === null &&
+        row.normalizedQuantity !== null &&
+        Math.abs(row.normalizedQuantity - row.quantity) > 1e-6);
     const useStoredPackageQuantity =
       !isCountLikeForPcsProduct &&
       Boolean(row.normalizedQuantity && row.normalizedQuantity > 0) &&
       productDefaultUnit !== null &&
       productDefaultUnit !== 'pcs' &&
-      rowNormalizedUnit === productDefaultUnit &&
+      hasConvertedStoredQty &&
       (inferred.normalizedUnit === null || inferred.normalizedUnit === 'pcs' || !row.unit?.trim() || explicit.normalizedUnit === 'pcs');
     const useInferred =
       isCountLikeForPcsProduct ||

@@ -19,9 +19,20 @@ export const toUtcDateString = (date: Date | string): string => {
   return `${year}-${month < 10 ? '0' : ''}${month}-${day < 10 ? '0' : ''}${day}`;
 };
 
+const zonedDateFormatters = new Map<string, Intl.DateTimeFormat>();
+
+const zonedDateFormatter = ({ timezone }: { timezone: string }): Intl.DateTimeFormat => {
+  let formatter = zonedDateFormatters.get(timezone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat('en-CA', { timeZone: timezone });
+    zonedDateFormatters.set(timezone, formatter);
+  }
+  return formatter;
+};
+
 /** The calendar day `date` falls on in the IANA `timezone`, as `YYYY-MM-DD`. */
 export const toZonedDateString = ({ date, timezone }: { date: Date; timezone: string }): string =>
-  new Intl.DateTimeFormat('en-CA', { timeZone: timezone }).format(date);
+  zonedDateFormatter({ timezone }).format(date);
 
 /** The calendar day of `date` in the zone furthest ahead (UTC+14): no user's local day is later. */
 export const latestDateString = ({ date }: { date: Date }): string =>

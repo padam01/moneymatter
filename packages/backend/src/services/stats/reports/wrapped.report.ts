@@ -97,7 +97,6 @@ export const getWrappedReport = async ({
             time: { [Op.gte]: startInstant, [Op.lte]: endInstant },
             isPlanned: false,
             excludeFromStats: false,
-            isBalanceAdjustment: false,
           },
         },
         {

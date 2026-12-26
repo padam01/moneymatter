@@ -11,6 +11,7 @@ import {
   TRANSACTION_TYPES,
 } from '@bt/shared/types';
 import { toUtcDateString, toZonedDateString } from '@common/utils/date';
+import { CacheClient } from '@js/utils/cache';
 import Accounts from '@models/accounts.model';
 import Subscriptions from '@models/subscriptions.model';
 import Tags from '@models/tags.model';
@@ -32,6 +33,12 @@ const DEFAULT_SIMULATIONS = 800;
 const DEFAULT_INFLATION_PCT = 5;
 const DEFAULT_RETURN_PCT = 7;
 const DEFAULT_VOLATILITY_PCT = 12;
+
+const simulatorCalibrationCache = new CacheClient<SimulatorCalibration>({
+  logPrefix: 'SimulatorCalibration',
+  ttl: 60,
+  parseJson: true,
+});
 
 const round2 = (value: number): number => Math.round(value * 100) / 100;
 
@@ -142,6 +149,7 @@ interface SimulationCoreOptions {
   incomeAdjustmentPct: number;
   events: SimulatorEvent[];
   extraMonthlyExpense?: number;
+  breachOnly?: boolean;
 }
 
 const runTrials = ({
@@ -156,10 +164,11 @@ const runTrials = ({
   incomeAdjustmentPct,
   events,
   extraMonthlyExpense = 0,
+  breachOnly = false,
 }: SimulationCoreOptions) => {
-  const cashMatrix: number[][] = Array.from({ length: horizonMonths + 1 }, () => []);
-  const netWorthMatrix: number[][] = Array.from({ length: horizonMonths + 1 }, () => []);
-  const monthBreaches = new Array<number>(horizonMonths + 1).fill(0);
+  const cashMatrix: number[][] = breachOnly ? [] : Array.from({ length: horizonMonths + 1 }, () => []);
+  const netWorthMatrix: number[][] = breachOnly ? [] : Array.from({ length: horizonMonths + 1 }, () => []);
+  const monthBreaches = breachOnly ? [] : new Array<number>(horizonMonths + 1).fill(0);
   let everBreachedCount = 0;
 
   const baseIncomeMult = Math.max(0, 1 + incomeAdjustmentPct / 100);
@@ -212,9 +221,11 @@ const runTrials = ({
     let investments = calibration.startingInvestments;
     let breached = cash < safetyBuffer;
 
-    cashMatrix[0]!.push(cash);
-    netWorthMatrix[0]!.push(cash + investments);
-    if (breached) monthBreaches[0]! += 1;
+    if (!breachOnly) {
+      cashMatrix[0]!.push(cash);
+      netWorthMatrix[0]!.push(cash + investments);
+      if (breached) monthBreaches[0]! += 1;
+    }
 
     for (let m = 1; m <= horizonMonths; m++) {
       const inflationFactor = (1 + annualInflationPct / 100) ** (m / 12);
@@ -250,18 +261,20 @@ const runTrials = ({
         (needSpend + wantSpend + otherSpend + extraMonthlyExpense) +
         (eventCashFlow[m] ?? 0);
 
-      if (investments > 0) {
+      if (!breachOnly && investments > 0) {
         const ret = meanMonthlyReturn + zInv * monthlyVolatility;
         investments = Math.max(0, investments * (1 + ret));
       }
 
       if (cash < safetyBuffer) {
         breached = true;
-        monthBreaches[m]! += 1;
+        if (!breachOnly) monthBreaches[m]! += 1;
       }
 
-      cashMatrix[m]!.push(cash);
-      netWorthMatrix[m]!.push(cash + investments);
+      if (!breachOnly) {
+        cashMatrix[m]!.push(cash);
+        netWorthMatrix[m]!.push(cash + investments);
+      }
     }
 
     if (breached) everBreachedCount += 1;
@@ -302,187 +315,198 @@ export const runSimulatorReport = async ({
   const lookbackStart = `${monthKeyAtOffset(-12)}-01`;
   const currentMonthKey = todayStr.slice(0, 7);
 
-  const accessibleAccountIds = await getAccessibleAccountIdsForUser({ userId });
+  const accessibleAccountIdsPromise = getAccessibleAccountIdsForUser({ userId });
 
-  const [baseCurrency, portfolios, tags, subscriptions, liquidAccounts] = await Promise.all([
-    getBaseCurrency({ userId }),
-    getPortfolioSummaries({ userId }).catch(() => []),
-    Tags.findAll({ where: { userId }, attributes: ['id', 'name'], raw: true }),
-    Subscriptions.findAll({ where: { userId, isActive: true }, raw: true }),
-    Accounts.findAll({
-      where: {
-        id: { [Op.in]: accessibleAccountIds },
-        status: ACCOUNT_STATUSES.active,
-        excludeFromStats: false,
-        accountCategory: {
-          [Op.in]: [
-            ACCOUNT_CATEGORIES.general,
-            ACCOUNT_CATEGORIES.cash,
-            ACCOUNT_CATEGORIES.currentAccount,
-            ACCOUNT_CATEGORIES.saving,
-          ],
+  const calibrationCacheKey = `sim_calibration:${userId}:${timezone}`;
+  let calibration = await simulatorCalibrationCache.read(calibrationCacheKey);
+
+  if (!calibration) {
+    const [accessibleAccountIds, baseCurrency, portfolios, tags, subscriptions, txResult] = await Promise.all([
+      accessibleAccountIdsPromise,
+      getBaseCurrency({ userId }),
+      getPortfolioSummaries({ userId }).catch(() => []),
+      Tags.findAll({ where: { userId }, attributes: ['id', 'name'], raw: true }),
+      Subscriptions.findAll({ where: { userId, isActive: true }, raw: true }),
+      statsTransactions({
+        access: { accessibleTo: userId },
+        planned: 'exclude',
+        refunds: 'ignore',
+        loanPrincipal: 'gross',
+        transfers: 'exclude',
+        window: { from: lookbackStart, to: todayStr, timezone },
+        where: {
+          transactionType: {
+            [Op.in]: [TRANSACTION_TYPES.income, TRANSACTION_TYPES.expense],
+          },
         },
-      },
-      attributes: ['id', 'refCurrentBalance'],
-    }),
-  ]);
-
-  const txResult = await statsTransactions({
-    access: { accessibleTo: userId },
-    planned: 'exclude',
-    refunds: 'ignore',
-    loanPrincipal: 'gross',
-    transfers: 'exclude',
-    window: { from: lookbackStart, to: todayStr, timezone },
-    where: {
-      transactionType: {
-        [Op.in]: [TRANSACTION_TYPES.income, TRANSACTION_TYPES.expense],
-      },
-    },
-    attributes: ['id', 'time', 'refAmount', 'transactionType'],
-  });
-
-  const startingCash = round2(
-    liquidAccounts.reduce((sum, acc) => sum + acc.refCurrentBalance.toNumber(), 0),
-  );
-  const startingInvestments = round2(
-    portfolios.reduce((sum, p) => sum + (Number(p.totalPortfolioValueInBaseCurrency) || 0), 0),
-  );
-  const startingNetWorth = round2(startingCash + startingInvestments);
-
-  const needTagIds = new Set(
-    tags
-      .filter((t) => {
-        const lower = t.name.trim().toLowerCase();
-        return lower === 'need' || lower === 'must';
-      })
-      .map((t) => t.id),
-  );
-  const wantTagIds = new Set(
-    tags.filter((t) => t.name.trim().toLowerCase() === 'want').map((t) => t.id),
-  );
-
-  const txIds = txResult.rows.map((r) => r.id);
-  const txTagRows =
-    txIds.length > 0 && (needTagIds.size > 0 || wantTagIds.size > 0)
-      ? await TransactionTags.findAll({
-          where: { transactionId: { [Op.in]: txIds } },
-          attributes: ['transactionId', 'tagId'],
-          raw: true,
-        })
-      : [];
-
-  const txKindMap = new Map<string, 'need' | 'want'>();
-  for (const row of txTagRows) {
-    if (needTagIds.has(row.tagId)) txKindMap.set(row.transactionId, 'need');
-    else if (wantTagIds.has(row.tagId) && !txKindMap.has(row.transactionId)) {
-      txKindMap.set(row.transactionId, 'want');
-    }
-  }
-
-  const monthBuckets = new Map<
-    string,
-    { income: number; need: number; want: number; other: number }
-  >();
-  for (let i = 12; i >= 1; i--) {
-    monthBuckets.set(monthKeyAtOffset(-i), {
-      income: 0,
-      need: 0,
-      want: 0,
-      other: 0,
-    });
-  }
-
-  for (const row of txResult.rows) {
-    const dateStr = toZonedDateString({ date: new Date(row.time), timezone });
-    const monthKey = dateStr.slice(0, 7);
-    if (monthKey === currentMonthKey) continue;
-    const bucket = monthBuckets.get(monthKey);
-    if (!bucket) continue;
-
-    const amount = Math.abs(row.refAmount.toNumber());
-    if (row.transactionType === TRANSACTION_TYPES.income) {
-      bucket.income += amount;
-    } else {
-      const kind = txKindMap.get(row.id);
-      if (kind === 'need') bucket.need += amount;
-      else if (kind === 'want') bucket.want += amount;
-      else bucket.other += amount;
-    }
-  }
-
-  // Only count months from first non-zero month onward so brand-new users aren't diluted by empty months
-  const allMonths = Array.from(monthBuckets.values());
-  const firstActiveIdx = allMonths.findIndex(
-    (b) => b.income > 0 || b.need > 0 || b.want > 0 || b.other > 0,
-  );
-  const activeMonths = firstActiveIdx >= 0 ? allMonths.slice(firstActiveIdx) : allMonths.slice(-1);
-
-  const incomeStats = meanAndStd(activeMonths.map((b) => b.income));
-  const needStats = meanAndStd(activeMonths.map((b) => b.need));
-  const wantStats = meanAndStd(activeMonths.map((b) => b.want));
-  const otherStats = meanAndStd(activeMonths.map((b) => b.other));
-
-  const baseCode = (baseCurrency?.currencyCode ?? 'EUR').toUpperCase();
-  const distinctSubCurrencies = Array.from(
-    new Set(
-      subscriptions
-        .map((s) => s.expectedCurrencyCode?.toUpperCase())
-        .filter((c): c is string => Boolean(c) && c !== baseCode),
-    ),
-  );
-  const subRateByCurrency = new Map<string, number>();
-  if (distinctSubCurrencies.length > 0) {
-    const rates = await Promise.all(
-      distinctSubCurrencies.map(async (code) => {
-        try {
-          const res = await getExchangeRate({
-            userId,
-            date: now,
-            baseCode: code,
-            quoteCode: baseCode,
-          });
-          return [code, res.rate] as const;
-        } catch {
-          return [code, 1] as const;
-        }
+        attributes: ['id', 'time', 'refAmount', 'transactionType'],
       }),
+    ]);
+
+    const liquidAccounts =
+      accessibleAccountIds.length > 0
+        ? await Accounts.findAll({
+            where: {
+              id: { [Op.in]: accessibleAccountIds },
+              status: ACCOUNT_STATUSES.active,
+              excludeFromStats: false,
+              accountCategory: {
+                [Op.in]: [
+                  ACCOUNT_CATEGORIES.general,
+                  ACCOUNT_CATEGORIES.cash,
+                  ACCOUNT_CATEGORIES.currentAccount,
+                  ACCOUNT_CATEGORIES.saving,
+                ],
+              },
+            },
+            attributes: ['id', 'refCurrentBalance'],
+          })
+        : [];
+
+    const startingCash = round2(
+      liquidAccounts.reduce((sum, acc) => sum + acc.refCurrentBalance.toNumber(), 0),
     );
-    for (const [code, rate] of rates) {
-      subRateByCurrency.set(code, rate);
+    const startingInvestments = round2(
+      portfolios.reduce((sum, p) => sum + (Number(p.totalPortfolioValueInBaseCurrency) || 0), 0),
+    );
+    const startingNetWorth = round2(startingCash + startingInvestments);
+
+    const needTagIds = new Set(
+      tags
+        .filter((t) => {
+          const lower = t.name.trim().toLowerCase();
+          return lower === 'need' || lower === 'must';
+        })
+        .map((t) => t.id),
+    );
+    const wantTagIds = new Set(
+      tags.filter((t) => t.name.trim().toLowerCase() === 'want').map((t) => t.id),
+    );
+
+    const txIds = txResult.rows.map((r) => r.id);
+    const txTagRows =
+      txIds.length > 0 && (needTagIds.size > 0 || wantTagIds.size > 0)
+        ? await TransactionTags.findAll({
+            where: { transactionId: { [Op.in]: txIds } },
+            attributes: ['transactionId', 'tagId'],
+            raw: true,
+          })
+        : [];
+
+    const txKindMap = new Map<string, 'need' | 'want'>();
+    for (const row of txTagRows) {
+      if (needTagIds.has(row.tagId)) txKindMap.set(row.transactionId, 'need');
+      else if (wantTagIds.has(row.tagId) && !txKindMap.has(row.transactionId)) {
+        txKindMap.set(row.transactionId, 'want');
+      }
     }
-  }
 
-  let recurringMonthlyNet = 0;
-  for (const sub of subscriptions) {
-    const amt = sub.expectedAmount ? Math.abs(Number(sub.expectedAmount)) : 0;
-    if (!amt) continue;
-    const subCode = (sub.expectedCurrencyCode ?? baseCode).toUpperCase();
-    const fxRate = subCode === baseCode ? 1 : (subRateByCurrency.get(subCode) ?? 1);
-    const monthly =
-      amt *
-      fxRate *
-      subscriptionMonthlyFactor(sub.frequency, sub.intervalUnit, sub.intervalCount);
-    recurringMonthlyNet += sub.transactionType === TRANSACTION_TYPES.income ? monthly : -monthly;
-  }
+    const monthBuckets = new Map<
+      string,
+      { income: number; need: number; want: number; other: number }
+    >();
+    for (let i = 12; i >= 1; i--) {
+      monthBuckets.set(monthKeyAtOffset(-i), {
+        income: 0,
+        need: 0,
+        want: 0,
+        other: 0,
+      });
+    }
 
-  const calibration: SimulatorCalibration = {
-    currencyCode: baseCurrency?.currencyCode ?? 'EUR',
-    monthsAnalyzed: activeMonths.length,
-    startingCash,
-    startingInvestments,
-    startingNetWorth,
-    avgMonthlyIncome: round2(incomeStats.mean),
-    stdMonthlyIncome: round2(incomeStats.std),
-    avgMonthlyNeedExpense: round2(needStats.mean),
-    stdMonthlyNeedExpense: round2(needStats.std),
-    avgMonthlyWantExpense: round2(wantStats.mean),
-    stdMonthlyWantExpense: round2(wantStats.std),
-    avgMonthlyOtherExpense: round2(otherStats.mean),
-    stdMonthlyOtherExpense: round2(otherStats.std),
-    recurringMonthlyNet: round2(recurringMonthlyNet),
-    recurringItemsCount: subscriptions.length,
-  };
+    for (const row of txResult.rows) {
+      const dateStr = toZonedDateString({ date: new Date(row.time), timezone });
+      const monthKey = dateStr.slice(0, 7);
+      if (monthKey === currentMonthKey) continue;
+      const bucket = monthBuckets.get(monthKey);
+      if (!bucket) continue;
+
+      const amount = Math.abs(row.refAmount.toNumber());
+      if (row.transactionType === TRANSACTION_TYPES.income) {
+        bucket.income += amount;
+      } else {
+        const kind = txKindMap.get(row.id);
+        if (kind === 'need') bucket.need += amount;
+        else if (kind === 'want') bucket.want += amount;
+        else bucket.other += amount;
+      }
+    }
+
+    // Only count months from first non-zero month onward so brand-new users aren't diluted by empty months
+    const allMonths = Array.from(monthBuckets.values());
+    const firstActiveIdx = allMonths.findIndex(
+      (b) => b.income > 0 || b.need > 0 || b.want > 0 || b.other > 0,
+    );
+    const activeMonths = firstActiveIdx >= 0 ? allMonths.slice(firstActiveIdx) : allMonths.slice(-1);
+
+    const incomeStats = meanAndStd(activeMonths.map((b) => b.income));
+    const needStats = meanAndStd(activeMonths.map((b) => b.need));
+    const wantStats = meanAndStd(activeMonths.map((b) => b.want));
+    const otherStats = meanAndStd(activeMonths.map((b) => b.other));
+
+    const baseCode = (baseCurrency?.currencyCode ?? 'EUR').toUpperCase();
+    const distinctSubCurrencies = Array.from(
+      new Set(
+        subscriptions
+          .map((s) => s.expectedCurrencyCode?.toUpperCase())
+          .filter((c): c is string => Boolean(c) && c !== baseCode),
+      ),
+    );
+    const subRateByCurrency = new Map<string, number>();
+    if (distinctSubCurrencies.length > 0) {
+      const rates = await Promise.all(
+        distinctSubCurrencies.map(async (code) => {
+          try {
+            const res = await getExchangeRate({
+              userId,
+              date: now,
+              baseCode: code,
+              quoteCode: baseCode,
+            });
+            return [code, res.rate] as const;
+          } catch {
+            return [code, 1] as const;
+          }
+        }),
+      );
+      for (const [code, rate] of rates) {
+        subRateByCurrency.set(code, rate);
+      }
+    }
+
+    let recurringMonthlyNet = 0;
+    for (const sub of subscriptions) {
+      const amt = sub.expectedAmount ? Math.abs(Number(sub.expectedAmount)) : 0;
+      if (!amt) continue;
+      const subCode = (sub.expectedCurrencyCode ?? baseCode).toUpperCase();
+      const fxRate = subCode === baseCode ? 1 : (subRateByCurrency.get(subCode) ?? 1);
+      const monthly =
+        amt *
+        fxRate *
+        subscriptionMonthlyFactor(sub.frequency, sub.intervalUnit, sub.intervalCount);
+      recurringMonthlyNet += sub.transactionType === TRANSACTION_TYPES.income ? monthly : -monthly;
+    }
+
+    calibration = {
+      currencyCode: baseCurrency?.currencyCode ?? 'EUR',
+      monthsAnalyzed: activeMonths.length,
+      startingCash,
+      startingInvestments,
+      startingNetWorth,
+      avgMonthlyIncome: round2(incomeStats.mean),
+      stdMonthlyIncome: round2(incomeStats.std),
+      avgMonthlyNeedExpense: round2(needStats.mean),
+      stdMonthlyNeedExpense: round2(needStats.std),
+      avgMonthlyWantExpense: round2(wantStats.mean),
+      stdMonthlyWantExpense: round2(wantStats.std),
+      avgMonthlyOtherExpense: round2(otherStats.mean),
+      stdMonthlyOtherExpense: round2(otherStats.std),
+      recurringMonthlyNet: round2(recurringMonthlyNet),
+      recurringItemsCount: subscriptions.length,
+    };
+
+    await simulatorCalibrationCache.write({ key: calibrationCacheKey, value: calibration });
+  }
 
   const safetyBuffer = round2(rawSafetyBuffer ?? 0);
 
@@ -549,7 +573,7 @@ export const runSimulatorReport = async ({
 
   // Dynamically expand upper bound hi until breach > 5% (with safe cap), then binary search
   let lo = 0;
-  let hi = Math.max(calibration.avgMonthlyIncome * 1.5, Math.max(0, startingCash) / 3, 1000);
+  let hi = Math.max(calibration.avgMonthlyIncome * 1.5, Math.max(0, calibration.startingCash) / 3, 1000);
   const MAX_SAFE_SPEND_CAP = 1_000_000_000;
   for (let expand = 0; expand < 12 && hi < MAX_SAFE_SPEND_CAP; expand++) {
     const probe = runTrials({
@@ -564,6 +588,7 @@ export const runSimulatorReport = async ({
       incomeAdjustmentPct,
       events,
       extraMonthlyExpense: hi,
+      breachOnly: true,
     });
     if (probe.everBreachPct > 5) break;
     lo = hi;
@@ -583,6 +608,7 @@ export const runSimulatorReport = async ({
       incomeAdjustmentPct,
       events,
       extraMonthlyExpense: mid,
+      breachOnly: true,
     });
     if (probe.everBreachPct <= 5) lo = mid;
     else hi = mid;
