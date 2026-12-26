@@ -14,14 +14,28 @@ import TransactionAttachments from '@models/transaction-attachments.model';
 import Transactions from '@models/transactions.model';
 import { uploadAttachment } from '@services/attachments/attachments.service';
 import { deleteObject, getObjectStream } from '@services/attachments/storage';
+import { runAfterCommit, withTransaction } from '@services/common/with-transaction';
 import { autoExtractReceiptItemsForAttachment } from '@services/receipt-items/receipt-items.service';
 import type { Readable } from 'node:stream';
-import { Op, type WhereOptions, col, fn } from 'sequelize';
+import { Op, Transaction, type WhereOptions, col, fn } from 'sequelize';
 
 import { extractInvoiceAmountFromPdf } from './extract-pdf-invoice-amount';
 
 const attemptedPdfBackfillIds = new Set<string>();
+const MAX_ATTEMPTED_PDF_BACKFILL_IDS = 1000;
 const MAX_PDF_BACKFILL_PER_LIST = 12;
+
+const recordAttemptedPdfBackfill = (id: string): void => {
+  if (attemptedPdfBackfillIds.has(id)) {
+    attemptedPdfBackfillIds.delete(id);
+  }
+  attemptedPdfBackfillIds.add(id);
+  while (attemptedPdfBackfillIds.size > MAX_ATTEMPTED_PDF_BACKFILL_IDS) {
+    const oldest = attemptedPdfBackfillIds.values().next().value;
+    if (oldest === undefined) break;
+    attemptedPdfBackfillIds.delete(oldest);
+  }
+};
 
 /** Kept outside `STORAGE_KEY_PATTERN` so the attachment orphan sweep never deletes inbox blobs. */
 export const emailInboxStorageKey = ({ userId, id }: { userId: number; id: string }): string =>
@@ -371,10 +385,10 @@ export const listPendingEmailReceipts = async ({
     .slice(0, MAX_PDF_BACKFILL_PER_LIST);
 
   for (const row of pdfsNeedingAmount) {
-    attemptedPdfBackfillIds.add(String(row.id));
     try {
       const stream = await getObjectStream({ key: row.storageKey! });
       const bytes = await streamToBuffer(stream);
+      recordAttemptedPdfBackfill(String(row.id));
       const pdfTotal = await extractInvoiceAmountFromPdf(bytes);
       if (pdfTotal) {
         await row.update({
@@ -545,65 +559,82 @@ export const getPendingEmailReceiptFile = async ({
   return { receipt, stream };
 };
 
-export const attachPendingEmailReceipt = async ({
-  userId,
-  id,
-  transactionId,
-  triggerExtract = false,
-}: {
-  userId: number;
-  id: string;
-  transactionId: string;
-  triggerExtract?: boolean;
-}): Promise<AttachEmailReceiptResult> => {
-  const receipt = await PendingEmailReceipts.findOne({ where: { id, userId } });
-  if (!receipt) {
-    throw new NotFoundError({ message: 'Email receipt not found.' });
-  }
-  if (receipt.status !== 'pending' || !receipt.storageKey) {
-    throw new ValidationError({ message: 'This email receipt has already been processed.' });
-  }
-
-  const oldKey = receipt.storageKey;
-  const stream = await getObjectStream({ key: oldKey });
-  const bytes = await streamToBuffer(stream);
-
-  const attachment = await uploadAttachment({
+export const attachPendingEmailReceipt = withTransaction(
+  async ({
     userId,
+    id,
     transactionId,
-    filename: receipt.filename,
-    bytes,
-  });
-
-  await receipt.update({
-    status: 'attached',
-    attachedTransactionId: attachment.transactionId,
-    attachedAttachmentId: attachment.id,
-    processedAt: new Date(),
-    storageKey: null,
-  });
-
-  await deleteObject({ key: oldKey }).catch((err) => {
-    logger.warn('[Email Inbox] Failed to delete temporary inbox blob after attach', {
-      receiptId: id,
-      error: err instanceof Error ? err.message : String(err),
+    triggerExtract = false,
+  }: {
+    userId: number;
+    id: string;
+    transactionId: string;
+    triggerExtract?: boolean;
+  }): Promise<AttachEmailReceiptResult> => {
+    const receipt = await PendingEmailReceipts.findOne({
+      where: { id, userId },
+      lock: Transaction.LOCK.UPDATE,
     });
-  });
+    if (!receipt) {
+      throw new NotFoundError({ message: 'Email receipt not found.' });
+    }
+    if (receipt.status !== 'pending' || !receipt.storageKey) {
+      throw new ValidationError({ message: 'This email receipt has already been processed.' });
+    }
 
-  if (triggerExtract) {
-    void autoExtractReceiptItemsForAttachment({
+    const oldKey = receipt.storageKey;
+    const stream = await getObjectStream({ key: oldKey });
+    const bytes = await streamToBuffer(stream);
+
+    const attachment = await uploadAttachment({
       userId,
-      attachmentId: attachment.id,
-      transactionId: attachment.transactionId,
+      transactionId,
+      filename: receipt.filename,
+      bytes,
     });
-  }
 
-  return {
-    receipt: serializeReceipt({ row: receipt }),
-    transactionId: attachment.transactionId,
-    attachmentId: attachment.id,
-  };
-};
+    const [updatedCount] = await PendingEmailReceipts.update(
+      {
+        status: 'attached',
+        attachedTransactionId: attachment.transactionId,
+        attachedAttachmentId: attachment.id,
+        processedAt: new Date(),
+        storageKey: null,
+      },
+      { where: { id, userId, status: 'pending' } },
+    );
+    if (updatedCount === 0) {
+      throw new ValidationError({ message: 'This email receipt has already been processed.' });
+    }
+
+    await receipt.reload();
+
+    await runAfterCommit({
+      fn: async () => {
+        await deleteObject({ key: oldKey }).catch((err) => {
+          logger.warn('[Email Inbox] Failed to delete temporary inbox blob after attach', {
+            receiptId: id,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        });
+
+        if (triggerExtract) {
+          void autoExtractReceiptItemsForAttachment({
+            userId,
+            attachmentId: attachment.id,
+            transactionId: attachment.transactionId,
+          });
+        }
+      },
+    });
+
+    return {
+      receipt: serializeReceipt({ row: receipt }),
+      transactionId: attachment.transactionId,
+      attachmentId: attachment.id,
+    };
+  },
+);
 
 export const dismissPendingEmailReceipt = async ({
   userId,
@@ -616,13 +647,24 @@ export const dismissPendingEmailReceipt = async ({
   if (!receipt) {
     throw new NotFoundError({ message: 'Email receipt not found.' });
   }
+  if (receipt.status !== 'pending') {
+    throw new ValidationError({ message: 'This email receipt has already been processed.' });
+  }
 
   const oldKey = receipt.storageKey;
-  await receipt.update({
-    status: 'dismissed',
-    processedAt: new Date(),
-    storageKey: null,
-  });
+  const [updatedCount] = await PendingEmailReceipts.update(
+    {
+      status: 'dismissed',
+      processedAt: new Date(),
+      storageKey: null,
+    },
+    { where: { id, userId, status: 'pending' } },
+  );
+  if (updatedCount === 0) {
+    throw new ValidationError({ message: 'This email receipt has already been processed.' });
+  }
+
+  await receipt.reload();
 
   if (oldKey) {
     await deleteObject({ key: oldKey }).catch((err) => {

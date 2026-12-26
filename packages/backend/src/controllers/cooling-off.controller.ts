@@ -1,8 +1,9 @@
 import type { CoolingOffItemModel, CoolingOffListResponse, CoolingOffSummary } from '@bt/shared/types';
 import { createController } from './helpers/controller-factory';
-import { NotFoundError } from '@js/errors';
+import { NotFoundError, ValidationError } from '@js/errors';
 import CoolingOffItems from '@models/cooling-off-items.model';
 import { getBaseCurrency } from '@models/users-currencies.model';
+import { getExchangeRate } from '@services/user-exchange-rate/get-exchange-rate.service';
 import { addHours } from 'date-fns';
 import { z } from 'zod';
 
@@ -19,7 +20,11 @@ const serializeItem = (row: CoolingOffItems): CoolingOffItemModel => ({
   createdAt: new Date(row.createdAt).toISOString(),
 });
 
-const buildSummary = (items: CoolingOffItemModel[]): CoolingOffSummary => {
+const buildSummary = (
+  items: CoolingOffItemModel[],
+  baseCurrencyCode: string,
+  rateByCurrency: Map<string, number>,
+): CoolingOffSummary => {
   let activeCount = 0;
   let activeTotalAmount = 0;
   let skippedCount = 0;
@@ -28,15 +33,19 @@ const buildSummary = (items: CoolingOffItemModel[]): CoolingOffSummary => {
   let boughtTotalAmount = 0;
 
   for (const item of items) {
+    const code = item.currencyCode.toUpperCase();
+    const rate = code === baseCurrencyCode.toUpperCase() ? 1 : (rateByCurrency.get(code) ?? 1);
+    const convertedAmount = item.amount * rate;
+
     if (item.status === 'waiting') {
       activeCount += 1;
-      activeTotalAmount += item.amount;
+      activeTotalAmount += convertedAmount;
     } else if (item.status === 'skipped') {
       skippedCount += 1;
-      savedTotalAmount += item.amount;
+      savedTotalAmount += convertedAmount;
     } else if (item.status === 'bought') {
       boughtCount += 1;
-      boughtTotalAmount += item.amount;
+      boughtTotalAmount += convertedAmount;
     }
   }
 
@@ -61,11 +70,43 @@ export const listCoolingOffItems = createController(z.object({}), async ({ user 
     }),
   ]);
 
+  const baseCode = baseCurrency?.currencyCode ?? 'EUR';
   const items = rows.map(serializeItem);
+
+  const distinctForeignCodes = Array.from(
+    new Set(
+      items
+        .map((item) => item.currencyCode.toUpperCase())
+        .filter((code) => code !== baseCode.toUpperCase()),
+    ),
+  );
+  const rateByCurrency = new Map<string, number>();
+  if (distinctForeignCodes.length > 0) {
+    const now = new Date();
+    const rates = await Promise.all(
+      distinctForeignCodes.map(async (code) => {
+        try {
+          const res = await getExchangeRate({
+            userId: user.id,
+            date: now,
+            baseCode: code,
+            quoteCode: baseCode,
+          });
+          return [code, res.rate] as const;
+        } catch {
+          return [code, 1] as const;
+        }
+      }),
+    );
+    for (const [code, rate] of rates) {
+      rateByCurrency.set(code, rate);
+    }
+  }
+
   const data: CoolingOffListResponse = {
-    currencyCode: baseCurrency?.currencyCode ?? 'EUR',
+    currencyCode: baseCode,
     items,
-    summary: buildSummary(items),
+    summary: buildSummary(items, baseCode, rateByCurrency),
   };
 
   return { data };
@@ -108,6 +149,13 @@ const resolveCoolingOffSchema = z.object({
 export const resolveCoolingOffItem = createController(resolveCoolingOffSchema, async ({ user, params, body }) => {
   const row = await CoolingOffItems.findOne({ where: { id: params.id, userId: user.id } });
   if (!row) throw new NotFoundError({ message: 'Cooling-off item not found' });
+
+  if (row.status !== 'waiting') {
+    throw new ValidationError({ message: 'Cooling-off item is already resolved' });
+  }
+  if (body.status === 'bought' && new Date(row.unlockAt).getTime() > Date.now()) {
+    throw new ValidationError({ message: 'Cooling-off period has not elapsed yet' });
+  }
 
   await row.update({
     status: body.status,

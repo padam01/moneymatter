@@ -119,27 +119,42 @@ const reasonLabel = (reason: EmailReceiptCandidateMatch['matchReasons'][number])
   }
 };
 
+let previewRequestSeq = 0;
+
 const openPreview = async (receipt: PendingEmailReceiptModel) => {
+  const requestId = ++previewRequestSeq;
   revokePreviewUrl();
   previewReceipt.value = receipt;
   previewOpen.value = true;
   isPreviewLoading.value = true;
   try {
     const blob = await loadPendingEmailReceiptFile({ id: receipt.id, mimeType: receipt.mimeType });
-    previewUrl.value = URL.createObjectURL(blob);
+    const url = URL.createObjectURL(blob);
+    if (requestId !== previewRequestSeq || !previewOpen.value || previewReceipt.value?.id !== receipt.id) {
+      URL.revokeObjectURL(url);
+      return;
+    }
+    revokePreviewUrl();
+    previewUrl.value = url;
   } catch (err) {
-    addErrorNotification(err instanceof Error ? err.message : t('analytics.receiptItems.inbox.previewFailed'));
-    previewOpen.value = false;
+    if (requestId === previewRequestSeq && previewOpen.value && previewReceipt.value?.id === receipt.id) {
+      addErrorNotification(err instanceof Error ? err.message : t('analytics.receiptItems.inbox.previewFailed'));
+      previewOpen.value = false;
+    }
   } finally {
-    isPreviewLoading.value = false;
+    if (requestId === previewRequestSeq) {
+      isPreviewLoading.value = false;
+    }
   }
 };
 
 const handlePreviewOpenChange = (next: boolean) => {
   previewOpen.value = next;
   if (!next) {
+    previewRequestSeq += 1;
     revokePreviewUrl();
     previewReceipt.value = null;
+    isPreviewLoading.value = false;
   }
 };
 

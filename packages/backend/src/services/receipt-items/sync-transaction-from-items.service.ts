@@ -10,10 +10,12 @@ import { getCurrencyDecimals } from '@common/lib/currency-precision';
 import { Money } from '@common/types/money';
 import { findOrThrowNotFound } from '@common/utils/find-or-throw-not-found';
 import { t } from '@i18n/index';
+import { connection } from '@models/index';
 import ProductTags from '@models/product-tags.model';
 import Products from '@models/products.model';
 import ReceiptItems from '@models/receipt-items.model';
 import Tags from '@models/tags.model';
+import TransactionSplits from '@models/transaction-splits.model';
 import TransactionTags from '@models/transaction-tags.model';
 import { addTagsToTransactions } from '@services/tags/add-tags-to-transactions';
 import { getTransactionById } from '@services/transactions/get-by-id';
@@ -50,11 +52,13 @@ export function computeReceiptTransactionSyncPlan({
   items,
   transactionAmount,
   minSplitAmount,
+  decimals: explicitDecimals,
   tagSyncMode = 'dominant',
 }: {
   items: ReceiptSyncPlanItem[];
   transactionAmount: number;
   minSplitAmount: number;
+  decimals?: number;
   tagSyncMode?: ReceiptTransactionTagSyncMode;
 }): ReceiptTransactionSyncPlan {
   const byCategory = new Map<RecordId, { categoryId: RecordId; total: number; labels: string[] }>();
@@ -100,34 +104,55 @@ export function computeReceiptTransactionSyncPlan({
   } else if (sortedCategories.length >= 2) {
     const maxCategories = MAX_SPLITS_PER_TRANSACTION + 1;
     const kept = sortedCategories.slice(0, maxCategories);
-    const overflow = sortedCategories.slice(maxCategories);
-    const overflowTotal = overflow.reduce((sum, entry) => sum + entry.total, 0);
-
     primaryCategoryId = kept[0]!.categoryId;
-    const totalKeptPlusOverflow = kept.reduce((sum, entry) => sum + entry.total, 0) + overflowTotal;
-    const scale =
-      transactionAmount > 0 && totalKeptPlusOverflow > transactionAmount
-        ? transactionAmount / totalKeptPlusOverflow
-        : 1;
 
-    const remainingBudget = transactionAmount > 0 ? transactionAmount : totalKeptPlusOverflow;
-    // Leave at least minSplitAmount for primary category if needed
-    const maxNonPrimaryBudget = Math.max(0, remainingBudget - minSplitAmount);
-    let allocatedSplits = 0;
+    if (transactionAmount > 0) {
+      const decimals =
+        explicitDecimals ?? (minSplitAmount > 0 && minSplitAmount <= 1 ? Math.max(0, Math.round(-Math.log10(minSplitAmount))) : 2);
+      const roundToDecimals = (val: number): number => Number(val.toFixed(decimals));
 
-    for (const entry of kept.slice(1)) {
-      const scaled = entry.total * scale;
-      const room = Math.max(0, maxNonPrimaryBudget - allocatedSplits);
-      const amount = Math.min(scaled, room);
-      if (amount < minSplitAmount) continue;
+      const overflow = sortedCategories.slice(maxCategories);
+      const overflowTotal = overflow.reduce((sum, entry) => sum + entry.total, 0);
+      const totalKeptPlusOverflow = kept.reduce((sum, entry) => sum + entry.total, 0) + overflowTotal;
+      const scale = totalKeptPlusOverflow > transactionAmount ? transactionAmount / totalKeptPlusOverflow : 1;
 
-      allocatedSplits += amount;
-      const rawNote = entry.labels.join(', ');
-      splits.push({
-        categoryId: entry.categoryId,
-        amount: Number(amount.toFixed(6)),
-        note: rawNote ? rawNote.slice(0, MAX_SPLIT_NOTE_LENGTH) : null,
-      });
+      const maxNonPrimaryBudget = Math.max(0, roundToDecimals(transactionAmount - minSplitAmount));
+      let allocatedSplits = 0;
+
+      for (const entry of kept.slice(1)) {
+        const scaled = entry.total * scale;
+        const room = Math.max(0, roundToDecimals(maxNonPrimaryBudget - allocatedSplits));
+        const quantized = roundToDecimals(Math.min(scaled, room));
+        if (quantized < minSplitAmount) continue;
+
+        allocatedSplits = roundToDecimals(allocatedSplits + quantized);
+        const rawNote = entry.labels.join(', ');
+        splits.push({
+          categoryId: entry.categoryId,
+          amount: quantized,
+          note: rawNote ? rawNote.slice(0, MAX_SPLIT_NOTE_LENGTH) : null,
+        });
+      }
+
+      if (splits.length > 0) {
+        const idealNonPrimaryTotal = Math.min(
+          maxNonPrimaryBudget,
+          roundToDecimals(kept.slice(1).reduce((sum, entry) => sum + entry.total * scale, 0)),
+        );
+        const remainder = roundToDecimals(idealNonPrimaryTotal - allocatedSplits);
+        if (remainder !== 0) {
+          let largestIdx = 0;
+          for (let i = 1; i < splits.length; i++) {
+            if (splits[i]!.amount > splits[largestIdx]!.amount) {
+              largestIdx = i;
+            }
+          }
+          const adjusted = roundToDecimals(splits[largestIdx]!.amount + remainder);
+          if (adjusted >= minSplitAmount) {
+            splits[largestIdx]!.amount = adjusted;
+          }
+        }
+      }
     }
   }
 
@@ -212,64 +237,101 @@ export async function syncTransactionFromReceiptItems({
     })),
     transactionAmount: Math.abs(tx.amount.toNumber()),
     minSplitAmount,
+    decimals,
     tagSyncMode,
   });
 
   let updated = false;
 
-  if (plan.primaryCategoryId) {
-    if (tx.categoryId !== plan.primaryCategoryId) {
-      await tx.update({ categoryId: plan.primaryCategoryId });
+  await connection.sequelize.transaction(async (transaction) => {
+    if (plan.primaryCategoryId) {
+      if (tx.categoryId !== plan.primaryCategoryId) {
+        await tx.update({ categoryId: plan.primaryCategoryId }, { transaction });
+      }
+
+      await manageSplits({
+        transactionId: tx.id,
+        userId,
+        accountOwnerUserId: access.ownerUserId,
+        splits: plan.splits.map((split) => ({
+          categoryId: split.categoryId,
+          amount: Money.fromDecimal(split.amount),
+          note: split.note,
+        })),
+        transactionAmount: tx.amount.abs(),
+        transactionCurrencyCode: tx.currencyCode,
+        transactionTime: tx.time instanceof Date ? tx.time : new Date(tx.time),
+        transferNature: tx.transferNature,
+      });
+      updated = true;
+    } else {
+      const existingSplitCount = await TransactionSplits.count({
+        where: { transactionId: tx.id },
+        transaction,
+      });
+      if (existingSplitCount > 0) {
+        await manageSplits({
+          transactionId: tx.id,
+          userId,
+          accountOwnerUserId: access.ownerUserId,
+          splits: [],
+          transactionAmount: tx.amount.abs(),
+          transactionCurrencyCode: tx.currencyCode,
+          transactionTime: tx.time instanceof Date ? tx.time : new Date(tx.time),
+          transferNature: tx.transferNature,
+        });
+        updated = true;
+      }
     }
 
-    await manageSplits({
-      transactionId: tx.id,
-      userId,
-      accountOwnerUserId: access.ownerUserId,
-      splits: plan.splits.map((split) => ({
-        categoryId: split.categoryId,
-        amount: Money.fromDecimal(split.amount),
-        note: split.note,
-      })),
-      transactionAmount: tx.amount.abs(),
-      transactionCurrencyCode: tx.currencyCode,
-      transactionTime: tx.time instanceof Date ? tx.time : new Date(tx.time),
-      transferNature: tx.transferNature,
-    });
-    updated = true;
-  }
+    // Only manage tags that belong to ProductTags for this user so manual tags are preserved.
+    const targetTagTransactionId = tx.paymentParentId ?? tx.id;
+    const userProducts = await Products.findAll({ where: { userId }, attributes: ['id'], transaction });
+    const userProductIds = userProducts.map((p) => p.id);
+    const managedProductTags = userProductIds.length
+      ? await ProductTags.findAll({
+          where: { productId: { [Op.in]: userProductIds } },
+          attributes: ['tagId'],
+          transaction,
+        })
+      : [];
+    const managedTagIds = [...new Set(managedProductTags.map((row) => row.tagId))];
+    const desiredTagSet = new Set(plan.appliedTagIds);
+    const staleManagedTagIds = managedTagIds.filter((tagId) => !desiredTagSet.has(tagId));
 
-  // Only manage tags that belong to ProductTags for this user so manual tags are preserved.
-  const userProducts = await Products.findAll({ where: { userId }, attributes: ['id'] });
-  const userProductIds = userProducts.map((p) => p.id);
-  const managedProductTags = userProductIds.length
-    ? await ProductTags.findAll({
-        where: { productId: { [Op.in]: userProductIds } },
+    if (staleManagedTagIds.length) {
+      const destroyed = await TransactionTags.destroy({
+        where: {
+          transactionId: targetTagTransactionId,
+          tagId: { [Op.in]: staleManagedTagIds },
+        },
+        transaction,
+      });
+      if (destroyed > 0) updated = true;
+    }
+
+    if (plan.appliedTagIds.length) {
+      const existingTags = await TransactionTags.findAll({
+        where: {
+          transactionId: targetTagTransactionId,
+          tagId: { [Op.in]: plan.appliedTagIds },
+        },
         attributes: ['tagId'],
-      })
-    : [];
-  const managedTagIds = [...new Set(managedProductTags.map((row) => row.tagId))];
-  const desiredTagSet = new Set(plan.appliedTagIds);
-  const staleManagedTagIds = managedTagIds.filter((tagId) => !desiredTagSet.has(tagId));
+        transaction,
+      });
+      const existingTagSet = new Set(existingTags.map((row) => row.tagId));
+      const missingTagIds = plan.appliedTagIds.filter((tagId) => !existingTagSet.has(tagId));
 
-  if (staleManagedTagIds.length) {
-    const destroyed = await TransactionTags.destroy({
-      where: {
-        transactionId: tx.paymentParentId ?? tx.id,
-        tagId: { [Op.in]: staleManagedTagIds },
-      },
-    });
-    if (destroyed > 0) updated = true;
-  }
-
-  if (plan.appliedTagIds.length) {
-    await addTagsToTransactions({
-      userId,
-      tagIds: plan.appliedTagIds,
-      transactionIds: [tx.id],
-    });
-    updated = true;
-  }
+      if (missingTagIds.length) {
+        await addTagsToTransactions({
+          userId,
+          tagIds: plan.appliedTagIds,
+          transactionIds: [targetTagTransactionId],
+        });
+        updated = true;
+      }
+    }
+  });
 
   return {
     transactionId: tx.id,

@@ -9,15 +9,15 @@ import {
   SUBSCRIPTION_FREQUENCIES,
   TRANSACTION_TYPES,
 } from '@bt/shared/types';
-import { toZonedDateString } from '@common/utils/date';
+import { toUtcDateString, toZonedDateString } from '@common/utils/date';
 import Accounts from '@models/accounts.model';
 import Subscriptions from '@models/subscriptions.model';
 import Tags from '@models/tags.model';
 import TransactionTags from '@models/transaction-tags.model';
 import { getBaseCurrency } from '@models/users-currencies.model';
 import { getPortfolioSummaries } from '@services/investments/portfolios/get-portfolio-summaries.service';
+import { getAccessibleAccountIdsForUser } from '@services/sharing/auth/get-accessible-account-ids.service';
 import { statsTransactions } from '@services/stats/stats-transactions';
-import { addMonths, format, startOfMonth, subMonths } from 'date-fns';
 import { Op } from 'sequelize';
 
 interface RunSimulatorParams extends SimulatorRequest {
@@ -274,7 +274,14 @@ export const runSimulatorReport = async ({
 
   const now = new Date();
   const todayStr = toZonedDateString({ date: now, timezone });
-  const lookbackStart = format(startOfMonth(subMonths(now, 11)), 'yyyy-MM-dd');
+  const [baseYearStr, baseMonthStr] = todayStr.split('-');
+  const baseYear = Number(baseYearStr);
+  const baseMonthIndex = Number(baseMonthStr) - 1;
+  const monthKeyAtOffset = (offsetMonths: number): string =>
+    toUtcDateString(new Date(Date.UTC(baseYear, baseMonthIndex + offsetMonths, 1))).slice(0, 7);
+  const lookbackStart = `${monthKeyAtOffset(-11)}-01`;
+
+  const accessibleAccountIds = await getAccessibleAccountIdsForUser({ userId });
 
   const [baseCurrency, portfolios, tags, subscriptions, liquidAccounts] = await Promise.all([
     getBaseCurrency({ userId }),
@@ -283,7 +290,7 @@ export const runSimulatorReport = async ({
     Subscriptions.findAll({ where: { userId, isActive: true }, raw: true }),
     Accounts.findAll({
       where: {
-        userId,
+        id: { [Op.in]: accessibleAccountIds },
         status: ACCOUNT_STATUSES.active,
         excludeFromStats: false,
         accountCategory: {
@@ -357,7 +364,7 @@ export const runSimulatorReport = async ({
     { income: number; need: number; want: number; other: number }
   >();
   for (let i = 11; i >= 0; i--) {
-    monthBuckets.set(format(subMonths(now, i), 'yyyy-MM'), {
+    monthBuckets.set(monthKeyAtOffset(-i), {
       income: 0,
       need: 0,
       want: 0,
@@ -455,7 +462,7 @@ export const runSimulatorReport = async ({
   let worstMonthLabel: string | null = null;
 
   for (let m = 0; m <= horizonMonths; m++) {
-    const monthLabel = format(addMonths(now, m), 'yyyy-MM');
+    const monthLabel = monthKeyAtOffset(m);
     const scenCash = [...scenario.cashMatrix[m]!].sort((a, b) => a - b);
     const scenNw = [...scenario.netWorthMatrix[m]!].sort((a, b) => a - b);
     const baseCash = [...baseline.cashMatrix[m]!].sort((a, b) => a - b);

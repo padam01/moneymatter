@@ -113,6 +113,15 @@ const linkTransactionToPortfolioImpl = async ({
       });
     }
 
+    if (
+      tx.currencyCode !== existingTransfer.currencyCode ||
+      !tx.amount.abs().equals(existingTransfer.amount.abs())
+    ) {
+      throw new ValidationError({
+        message: 'Linked transfer currency and amount must match the transaction.',
+      });
+    }
+
     existingTransfer.transactionId = transactionId;
     existingTransfer.fromAccountId = isExpense ? tx.accountId : null;
     existingTransfer.toAccountId = isExpense ? null : tx.accountId;

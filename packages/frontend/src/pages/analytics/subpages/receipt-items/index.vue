@@ -28,6 +28,7 @@ import {
   type ReceiptAnalyticsGranularity,
   type ReceiptAnalyticsMetric,
   type ReceiptAnalyticsPriceBasis,
+  type ReceiptAnalyticsResponse,
   type ReceiptAnalyticsSeriesBy,
   type UnprocessedReceiptAttachment,
 } from '@bt/shared/types';
@@ -59,7 +60,7 @@ import {
 } from '@lucide/vue';
 import { useQuery, useQueryClient } from '@tanstack/vue-query';
 import { endOfDay, format, startOfDay, subMonths } from 'date-fns';
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 
 import InflationTrendChart from './inflation-trend-chart.vue';
@@ -285,8 +286,25 @@ const analyticsParams = computed(() => ({
 
 const DAILY_GROCERY_CATEGORY_NAMES = new Set([
   'groceries',
+  'grocery',
+  'supermarket',
   'household & cleaning',
+  'household',
+  'cleaning',
   'personal care & hygiene',
+  'personal care',
+  'hygiene',
+  'élelmiszer',
+  'élelmiszerek',
+  'bevásárlás',
+  'napi bevásárlás',
+  'szupermarket',
+  'háztartás',
+  'háztartás és tisztítás',
+  'tisztítószerek',
+  'személyes higiénia',
+  'testápolás',
+  'drogéria',
 ]);
 
 const dailyGroceryCategoryIds = computed<string[]>(() => {
@@ -327,8 +345,38 @@ const overviewParams = computed(() => {
 });
 
 const { data: overviewAnalytics, isLoading: isOverviewLoading } = useQuery({
-  queryKey: computed(() => ['receipt-analytics', 'overview', overviewParams.value]),
-  queryFn: () => loadReceiptItemsAnalytics(overviewParams.value),
+  queryKey: computed(() => ['receipt-analytics', 'overview', overviewScope.value, overviewParams.value]),
+  queryFn: (): Promise<ReceiptAnalyticsResponse> => {
+    if (overviewScope.value === 'groceries' && dailyGroceryCategoryIds.value.length === 0) {
+      return Promise.resolve({
+        metric: 'totalSpent',
+        seriesBy: 'store',
+        granularity: 'month',
+        priceBasis: priceBasis.value,
+        series: [],
+        summary: {
+          currencyCode: '',
+          unitLabel: null,
+          itemCount: 0,
+          totalSpent: 0,
+          totalQuantity: 0,
+          latestUnitPrice: null,
+          minUnitPrice: null,
+          maxUnitPrice: null,
+          priceChangePercent: null,
+          totalDiscountSaved: 0,
+        },
+        storeComparison: [],
+        storeBasketComparison: [],
+        sharedProducts: [],
+        categoryBreakdown: [],
+        tagBreakdown: [],
+        inflation: null,
+      });
+    }
+    return loadReceiptItemsAnalytics(overviewParams.value);
+  },
+  enabled: computed(() => categoriesStore.isFetched || overviewScope.value === 'all'),
 });
 
 const { data: analytics, isLoading: isAnalyticsLoading } = useQuery({
@@ -491,6 +539,10 @@ const handleProcessOne = async ({ attachment }: { attachment: UnprocessedReceipt
 const handleCancelBatch = () => {
   batchCancelled.value = true;
 };
+
+onBeforeUnmount(() => {
+  batchCancelled.value = true;
+});
 
 const handleProcessAll = async () => {
   const list = [...(unprocessed.value ?? [])];

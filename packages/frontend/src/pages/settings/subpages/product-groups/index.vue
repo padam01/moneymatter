@@ -51,25 +51,26 @@ const transactionTagSyncMode = computed<ReceiptTransactionTagSyncMode>(
   () => userSettings.value?.receiptItems?.transactionTagSyncMode ?? 'dominant',
 );
 
-const handleToggleAutoExtract = async (next: boolean) => {
-  await patchAsync({ receiptItems: { autoExtractOnUpload: next } });
-  addSuccessNotification(t('settings.productGroups.aiPreferences.saved'));
+const saveReceiptItemsSetting = async (patch: Record<string, unknown>) => {
+  try {
+    await patchAsync({ receiptItems: patch });
+    addSuccessNotification(t('settings.productGroups.aiPreferences.saved'));
+  } catch (error) {
+    addErrorNotification(
+      error instanceof Error ? error.message : t('common.errors.settingsSaveFailed'),
+    );
+  }
 };
 
-const handleChangeLanguage = async (next: ReceiptProductNameLanguage) => {
-  await patchAsync({ receiptItems: { productNameLanguage: next } });
-  addSuccessNotification(t('settings.productGroups.aiPreferences.saved'));
-};
+const handleToggleAutoExtract = (next: boolean) => saveReceiptItemsSetting({ autoExtractOnUpload: next });
 
-const handleToggleAutoSync = async (next: boolean) => {
-  await patchAsync({ receiptItems: { autoSyncTransactionCategories: next } });
-  addSuccessNotification(t('settings.productGroups.aiPreferences.saved'));
-};
+const handleChangeLanguage = (next: ReceiptProductNameLanguage) =>
+  saveReceiptItemsSetting({ productNameLanguage: next });
 
-const handleChangeTagSyncMode = async (next: ReceiptTransactionTagSyncMode) => {
-  await patchAsync({ receiptItems: { transactionTagSyncMode: next } });
-  addSuccessNotification(t('settings.productGroups.aiPreferences.saved'));
-};
+const handleToggleAutoSync = (next: boolean) => saveReceiptItemsSetting({ autoSyncTransactionCategories: next });
+
+const handleChangeTagSyncMode = (next: ReceiptTransactionTagSyncMode) =>
+  saveReceiptItemsSetting({ transactionTagSyncMode: next });
 
 const handleSeedCategories = async () => {
   isSeedingCategories.value = true;

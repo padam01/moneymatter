@@ -16,6 +16,7 @@ import Portfolios from '@models/investments/portfolios.model';
 import ProductTags from '@models/product-tags.model';
 import Products from '@models/products.model';
 import ReceiptItems from '@models/receipt-items.model';
+import TransactionSplits from '@models/transaction-splits.model';
 import Transactions from '@models/transactions.model';
 import { getBaseCurrency } from '@models/users-currencies.model';
 import { getUserSettings } from '@services/user-settings/get-user-settings';
@@ -93,7 +94,7 @@ export const getDataQualityReport = async ({
     excludedCategoryIds ?? userSettings.dataQuality?.excludedReceiptCategoryIds ?? [],
   );
 
-  const [baseCurrency, allNonTransferTxs, receiptTxIdsRaw, products, productTags, portfolios, categories, accounts] =
+  const [baseCurrency, allNonTransferTxs, receiptTxIdsRaw, splitTxIdsRaw, products, portfolios, categories, accounts] =
     await Promise.all([
       getBaseCurrency({ userId }),
       Transactions.findAll({
@@ -124,14 +125,16 @@ export const getDataQualityReport = async ({
         group: ['transactionId'],
         raw: true,
       }),
+      TransactionSplits.findAll({
+        where: { userId },
+        attributes: ['transactionId'],
+        group: ['transactionId'],
+        raw: true,
+      }),
       Products.findAll({
         where: { userId },
         attributes: ['id', 'name', 'defaultUnit', 'categoryId'],
         order: [['name', 'ASC']],
-        raw: true,
-      }),
-      ProductTags.findAll({
-        attributes: ['productId', 'tagId'],
         raw: true,
       }),
       Portfolios.findAll({
@@ -151,10 +154,21 @@ export const getDataQualityReport = async ({
       }),
     ]);
 
+  const productIds = products.map((p) => p.id);
+  const productTags =
+    productIds.length > 0
+      ? await ProductTags.findAll({
+          where: { productId: { [Op.in]: productIds } },
+          attributes: ['productId', 'tagId'],
+          raw: true,
+        })
+      : [];
+
   const categoryNameMap = new Map<string, string>(categories.map((c) => [c.id, c.name]));
   const accountNameMap = new Map<string, string>(accounts.map((a) => [a.id, a.name]));
   const currencyCode = baseCurrency?.currencyCode ?? 'HUF';
   const txWithReceiptSet = new Set<string>(receiptTxIdsRaw.map((r) => String(r.transactionId)));
+  const splitTxIdSet = new Set<string>(splitTxIdsRaw.map((s) => String(s.transactionId)));
 
   const tagIdsByProduct = new Map<string, string[]>();
   for (const pt of productTags) {
@@ -164,9 +178,11 @@ export const getDataQualityReport = async ({
     tagIdsByProduct.set(pid, list);
   }
 
-  // 1. Uncategorized transactions
+  // 1. Uncategorized transactions (exclude split transactions whose categories live on TransactionSplits)
   const uncategorizedAll = allNonTransferTxs.filter(
-    (tx) => !tx.categoryId || (categoryNameMap.get(tx.categoryId) ?? '').toLowerCase().includes('uncategorized'),
+    (tx) =>
+      !splitTxIdSet.has(tx.id) &&
+      (!tx.categoryId || (categoryNameMap.get(tx.categoryId) ?? '').toLowerCase().includes('uncategorized')),
   );
 
   // 2. Expenses without payee
@@ -204,10 +220,11 @@ export const getDataQualityReport = async ({
     const sorted = [...bucket].sort((a, b) => new Date(a.time).getTime() - new Date(b.time).getTime());
     for (let i = 0; i < sorted.length - 1; i++) {
       const a = sorted[i]!;
-      const b = sorted[i + 1]!;
-      const diffMs = Math.abs(new Date(b.time).getTime() - new Date(a.time).getTime());
-      const diffDays = Math.round(diffMs / 86_400_000);
-      if (diffDays <= 2) {
+      for (let j = i + 1; j < sorted.length; j++) {
+        const b = sorted[j]!;
+        const diffMs = Math.abs(new Date(b.time).getTime() - new Date(a.time).getTime());
+        const diffDays = Math.round(diffMs / 86_400_000);
+        if (diffDays > 2) break;
         if (effectiveStrictDuplicates) {
           const samePayee = Boolean(a.payeeId && b.payeeId && a.payeeId === b.payeeId);
           const noteA = normalizeNote(a.note);

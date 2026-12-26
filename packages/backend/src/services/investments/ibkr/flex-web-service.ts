@@ -30,6 +30,7 @@ export async function fetchIbkrFlexStatementXml({
   const sendRes = await fetch(sendUrl.toString(), {
     method: 'GET',
     headers: { 'User-Agent': 'MoneyMatter/1.0' },
+    signal: AbortSignal.timeout(30_000),
   });
   if (!sendRes.ok) {
     throw new ValidationError({
@@ -47,7 +48,20 @@ export async function fetchIbkrFlexStatementXml({
   }
 
   const baseGetUrl = sendParsed.url || FLEX_DEFAULT_GET_URL;
-  const getUrl = new URL(baseGetUrl);
+  let getUrl: URL;
+  try {
+    getUrl = new URL(baseGetUrl);
+  } catch {
+    throw new ValidationError({
+      message: 'IBKR Flex Web Service returned an invalid GetStatement URL.',
+    });
+  }
+  const hostname = getUrl.hostname.toLowerCase();
+  if (getUrl.protocol !== 'https:' || (hostname !== 'interactivebrokers.com' && !hostname.endsWith('.interactivebrokers.com'))) {
+    throw new ValidationError({
+      message: `IBKR Flex Web Service returned an untrusted GetStatement URL host: ${getUrl.hostname}.`,
+    });
+  }
   getUrl.searchParams.set('q', sendParsed.referenceCode);
   getUrl.searchParams.set('t', flexToken.trim());
   getUrl.searchParams.set('v', '3');
@@ -56,6 +70,7 @@ export async function fetchIbkrFlexStatementXml({
     const getRes = await fetch(getUrl.toString(), {
       method: 'GET',
       headers: { 'User-Agent': 'MoneyMatter/1.0' },
+      signal: AbortSignal.timeout(30_000),
     });
     if (!getRes.ok) {
       throw new ValidationError({

@@ -17,9 +17,10 @@ import Accounts from '@models/accounts.model';
 import Payees from '@models/payees.model';
 import TransactionWebhooks from '@models/transaction-webhooks.model';
 import Transactions from '@models/transactions.model';
+import { calculateRefAmount } from '@services/calculate-ref-amount.service';
 import { createTransaction } from '@services/transactions/create-transaction';
 import crypto from 'node:crypto';
-import { Op } from 'sequelize';
+import { Op, UniqueConstraintError } from 'sequelize';
 
 export const hashToken = (token: string): string => crypto.createHash('sha256').update(token).digest('hex');
 
@@ -286,7 +287,7 @@ export const extractFromText = (
 
   // Pattern 1: "1 250 Ft", "-12,50 EUR", "3.490,00 HUF", "15 €"
   const afterCurrencyMatch = normalizedText.match(
-    /([+\-−–]?\s?\d{1,3}(?:[\s.,\u00A0\u202F]\d{3})*(?:[.,]\d{1,2})?|[+\-−–]?\s?\d+(?:[.,]\d{1,2})?)\s*(Ft|HUF|EUR|USD|GBP|CHF|PLN|CZK|RON|€|\$|£)\b/i,
+    /([+\-−–]?\s?\d{1,3}(?:[\s.,\u00A0\u202F]\d{3})*(?:[.,]\d{1,2})?|[+\-−–]?\s?\d+(?:[.,]\d{1,2})?)\s*(Ft|HUF|EUR|USD|GBP|CHF|PLN|CZK|RON|€|\$|£)(?![A-Za-z])/i,
   );
   // Pattern 2: "HUF 4 500", "EUR 12.50", "$19.99", "€ 8,90"
   const beforeCurrencyMatch = normalizedText.match(
@@ -409,7 +410,9 @@ export const ingestWebhookTransaction = async ({
 
   const accountIdCandidate = input.accountId || webhook.defaultAccountId;
   const account = accountIdCandidate
-    ? await Accounts.findOne({ where: { id: accountIdCandidate, userId: webhook.userId } })
+    ? await Accounts.findOne({
+        where: { id: accountIdCandidate, userId: webhook.userId, status: ACCOUNT_STATUSES.active },
+      })
     : await Accounts.findOne({
         where: { userId: webhook.userId, status: ACCOUNT_STATUSES.active },
         order: [['id', 'ASC']],
@@ -435,29 +438,47 @@ export const ingestWebhookTransaction = async ({
     combinedText.slice(0, 300) ||
     (input.isApplePay ? 'Apple Pay' : 'Webhook transaction');
 
+  const isSyncedAccount = account.type !== ACCOUNT_TYPES.system;
+  const saveAsPlanned = isSyncedAccount && webhook.saveAsPlannedOnSynced;
+  const normalizedCurrencyCode = currencyCode.toUpperCase();
+  const isCrossCurrency = normalizedCurrencyCode !== account.currencyCode.toUpperCase();
+
+  let accountAmount = absAmount;
+  if (isCrossCurrency) {
+    const converted = await calculateRefAmount({
+      amount: Money.fromDecimal(absAmount),
+      userId: webhook.userId,
+      definitionOwnerUserId: webhook.userId,
+      baseCode: normalizedCurrencyCode,
+      quoteCode: account.currencyCode.toUpperCase(),
+      date: txTime,
+    });
+    accountAmount = converted.toNumber();
+  }
+
   // Deduplication: check externalReference or identical amount/type/account within ±30 min
   const windowStart = new Date(txTime.getTime() - 30 * 60_000);
   const windowEnd = new Date(txTime.getTime() + 30 * 60_000);
 
-  const duplicate = input.externalReference
-    ? await Transactions.findOne({
-        where: { userId: webhook.userId, externalReference: input.externalReference },
-        attributes: ['id', 'isPlanned'],
-      })
-    : await Transactions.findOne({
-        where: {
-          userId: webhook.userId,
-          accountId: account.id,
-          transactionType,
-          time: { [Op.gte]: windowStart, [Op.lte]: windowEnd },
-        },
-        attributes: ['id', 'amount', 'isPlanned'],
-      }).then((row) => {
-        if (!row) return null;
-        return Math.abs(row.amount.toNumber() - absAmount) < 0.01 ? row : null;
-      });
+  const findDuplicateTransaction = async () =>
+    input.externalReference
+      ? Transactions.findOne({
+          where: { userId: webhook.userId, externalReference: input.externalReference },
+          attributes: ['id', 'isPlanned'],
+        })
+      : Transactions.findOne({
+          where: {
+            userId: webhook.userId,
+            accountId: account.id,
+            transactionType,
+            time: { [Op.gte]: windowStart, [Op.lte]: windowEnd },
+            amount: { [Op.between]: [Math.max(0, accountAmount - 0.01), accountAmount + 0.01] },
+          },
+          order: [['time', 'DESC']],
+          attributes: ['id', 'amount', 'isPlanned'],
+        });
 
-  if (duplicate) {
+  const buildDuplicateResult = async (dup: { id: string; isPlanned?: boolean | null }): Promise<WebhookIngestResult> => {
     webhook.lastTriggeredAt = new Date();
     webhook.lastStatus = 'duplicate';
     webhook.lastPayloadSummary = `${absAmount} ${currencyCode}${merchant ? ` @ ${merchant}` : ''} (duplicate)`.slice(
@@ -468,8 +489,8 @@ export const ingestWebhookTransaction = async ({
 
     return {
       status: 'duplicate',
-      transactionId: duplicate.id,
-      isPlanned: Boolean(duplicate.isPlanned),
+      transactionId: dup.id,
+      isPlanned: Boolean(dup.isPlanned),
       parsed: {
         amount: absAmount,
         currencyCode,
@@ -479,6 +500,11 @@ export const ingestWebhookTransaction = async ({
         time: txTime.toISOString(),
       },
     };
+  };
+
+  const duplicate = await findDuplicateTransaction();
+  if (duplicate) {
+    return buildDuplicateResult(duplicate);
   }
 
   // Case-insensitive payee match
@@ -500,31 +526,38 @@ export const ingestWebhookTransaction = async ({
     }
   }
 
-  const isSyncedAccount = account.type !== ACCOUNT_TYPES.system;
-  const saveAsPlanned = isSyncedAccount && webhook.saveAsPlannedOnSynced;
-  const isCrossCurrency = currencyCode.toUpperCase() !== account.currencyCode.toUpperCase();
-
-  const [createdTx] = await createTransaction({
-    userId: webhook.userId,
-    accountId: account.id,
-    amount: Money.fromDecimal(absAmount),
-    transactionType,
-    paymentType: input.isApplePay || input.card ? PAYMENT_TYPES.mobilePayment : PAYMENT_TYPES.bankTransfer,
-    transferNature: TRANSACTION_TRANSFER_NATURE.not_transfer,
-    time: txTime,
-    note,
-    rawMerchantName: merchant,
-    externalReference: input.externalReference ?? null,
-    isPlanned: saveAsPlanned,
-    payeeId: matchedPayeeId,
-    categoryId: matchedCategoryId,
-    ...(isCrossCurrency
-      ? {
-          originalAmount: Money.fromDecimal(absAmount),
-          originalCurrencyCode: currencyCode.toUpperCase(),
-        }
-      : {}),
-  });
+  let createdTx: Transactions;
+  try {
+    [createdTx] = await createTransaction({
+      userId: webhook.userId,
+      accountId: account.id,
+      amount: Money.fromDecimal(accountAmount),
+      transactionType,
+      paymentType: input.isApplePay || input.card ? PAYMENT_TYPES.mobilePayment : PAYMENT_TYPES.bankTransfer,
+      transferNature: TRANSACTION_TRANSFER_NATURE.not_transfer,
+      time: txTime,
+      note,
+      rawMerchantName: merchant,
+      externalReference: input.externalReference ?? null,
+      isPlanned: saveAsPlanned,
+      payeeId: matchedPayeeId,
+      categoryId: matchedCategoryId,
+      ...(isCrossCurrency
+        ? {
+            originalAmount: Money.fromDecimal(absAmount),
+            originalCurrencyCode: normalizedCurrencyCode,
+          }
+        : {}),
+    });
+  } catch (error) {
+    if (error instanceof UniqueConstraintError) {
+      const concurrentDup = await findDuplicateTransaction();
+      if (concurrentDup) {
+        return buildDuplicateResult(concurrentDup);
+      }
+    }
+    throw error;
+  }
 
   webhook.lastTriggeredAt = new Date();
   webhook.lastStatus = saveAsPlanned ? 'created_planned' : 'created';

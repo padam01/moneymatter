@@ -206,6 +206,13 @@ const TABLE_DEFS = [
     scope: { strategy: 'userColumn', column: 'userId' },
     restoreMode: 'insert',
   },
+  {
+    fileName: 'cooling-off-items',
+    model: models.CoolingOffItems,
+    tier: 2,
+    scope: { strategy: 'userColumn', column: 'userId' },
+    restoreMode: 'insert',
+  },
 
   // tier 3
   // Catalog prices stay out: they are refetched from the market-data provider, and writing them from
@@ -795,6 +802,11 @@ export const BACKUP_EXCLUDED: readonly BackupExcludedDef[] = [
     model: models.TransactionWebhooks,
     reason:
       'Holds instance-specific webhook token hashes for Apple Pay / notification ingest; re-created by the user after restore.',
+  },
+  {
+    model: models.PendingEmailReceipts,
+    reason:
+      'Inbound email receipt queue items tied to this instance inbox and attachment storage; processed or dismissed on this server.',
   },
 ];
 

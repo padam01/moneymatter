@@ -8,6 +8,7 @@ import {
   type RecordId,
   type UnprocessedReceiptAttachment,
 } from '@bt/shared/types';
+import { roundMoneyValues } from '@common/lib/currency-precision';
 import { Money } from '@common/types/money';
 import { NotFoundError, ValidationError } from '@js/errors';
 import Categories from '@models/categories.model';
@@ -23,7 +24,7 @@ import Transactions from '@models/transactions.model';
 import { Op, col, fn } from 'sequelize';
 
 import { normalizeOptionalBrand, normalizeProductText } from './normalize-text';
-import { normalizeReceiptItemQuantity } from './normalize-units';
+import { normalizeQuantityAndUnit, normalizeReceiptItemQuantity } from './normalize-units';
 
 const toIso = ({ value }: { value: unknown }): string => (value instanceof Date ? value.toISOString() : String(value));
 
@@ -45,7 +46,6 @@ export async function listProducts({ userId, search }: { userId: number; search?
   const massVolIds = products
     .filter((product) => product.defaultUnit === 'kg' || product.defaultUnit === 'l')
     .map((product) => product.id);
-  const countUnits = new Set(['', 'db', 'pcs', 'pc', 'piece', 'cs', 'csomag', 'pack', 'box', 'bag', 'can', 'bottle']);
 
   // Run separate GROUP BY / FK lookups instead of a 3-way multi-collection join, which causes a Cartesian explosion.
   const [itemCountRows, aliasCountRows, tagRows, massVolItems, massVolAliases] = await Promise.all([
@@ -99,8 +99,9 @@ export async function listProducts({ userId, search }: { userId: number; search?
 
   const missingPackSizeByProduct = new Map<RecordId, number>();
   for (const row of massVolItems) {
-    const unitKey = (row.unit ?? '').trim().toLowerCase();
-    if (!countUnits.has(unitKey)) continue;
+    const unitKey = (row.unit ?? '').trim();
+    const isCountUnit = !unitKey || normalizeQuantityAndUnit({ quantity: 1, unit: unitKey }).normalizedUnit === 'pcs';
+    if (!isCountUnit) continue;
     const qty = Number(row.quantity);
     const norm = row.normalizedQuantity == null ? null : Number(row.normalizedQuantity);
     if (norm === null || norm <= 0) {
@@ -232,20 +233,35 @@ export async function updateProduct({
       await product.update(updates, { transaction });
     }
     if (updates.defaultUnit) {
-      const existingItems = await ReceiptItems.findAll({
-        where: { userId, productId },
-        transaction,
-      });
+      const [existingItems, productAliases] = await Promise.all([
+        ReceiptItems.findAll({
+          where: { userId, productId },
+          transaction,
+        }),
+        ProductAliases.findAll({
+          where: { userId, productId, defaultPackageSize: { [Op.gt]: 0 } },
+          attributes: ['normalizedName', 'defaultPackageSize', 'defaultPackageUnit'],
+          transaction,
+        }),
+      ]);
+      const aliasByNormalizedName = new Map(
+        productAliases.map((alias) => [alias.normalizedName, alias]),
+      );
       for (const existingItem of existingItems) {
+        if (existingItem.normalizedQuantity !== null && existingItem.normalizedQuantity > 0) {
+          continue;
+        }
+        const alias = aliasByNormalizedName.get(normalizeProductText({ raw: existingItem.rawName }));
         const computed = normalizeReceiptItemQuantity({
           quantity: existingItem.quantity,
           unit: existingItem.unit,
+          packageSize: alias?.defaultPackageSize ?? null,
+          packageUnit: alias?.defaultPackageUnit ?? null,
           rawName: existingItem.rawName,
         });
         if (
           computed.normalizedUnit === updates.defaultUnit &&
-          computed.normalizedQuantity !== null &&
-          computed.normalizedQuantity !== existingItem.normalizedQuantity
+          computed.normalizedQuantity !== null
         ) {
           await existingItem.update({ normalizedQuantity: computed.normalizedQuantity }, { transaction });
         }
@@ -305,6 +321,14 @@ export async function mergeProducts({
   const target = await Products.findOne({ where: { id: targetProductId, userId } });
   if (!target) {
     throw new NotFoundError({ message: 'Target product not found.' });
+  }
+
+  const ownedSources = await Products.findAll({
+    where: { id: { [Op.in]: uniqueSources }, userId },
+    attributes: ['id'],
+  });
+  if (ownedSources.length !== uniqueSources.length) {
+    throw new NotFoundError({ message: 'One or more source products were not found.' });
   }
 
   await connection.sequelize.transaction(async (transaction) => {
@@ -720,32 +744,10 @@ export async function updateReceiptItem({
     throw new NotFoundError({ message: 'Receipt item not found.' });
   }
 
-  let resolvedNewProductId: RecordId | null | undefined = productId;
-  if (newProductName?.trim()) {
-    const trimmedName = newProductName.trim();
-    const normalizedNewName = normalizeProductText({ raw: trimmedName });
-    if (!normalizedNewName) {
-      throw new ValidationError({ message: 'Product name cannot be empty.' });
-    }
-    const existingSourceProduct = item.productId
-      ? await Products.findOne({ where: { id: item.productId, userId }, attributes: ['defaultUnit', 'categoryId'] })
-      : null;
-    const [createdOrFound] = await Products.findOrCreate({
-      where: { userId, normalizedName: normalizedNewName },
-      defaults: {
-        userId,
-        name: trimmedName,
-        normalizedName: normalizedNewName,
-        defaultUnit: existingSourceProduct?.defaultUnit ?? null,
-        categoryId: existingSourceProduct?.categoryId ?? null,
-      },
-    });
-    resolvedNewProductId = createdOrFound.id;
-  } else if (productId !== undefined && productId !== null) {
-    const targetProduct = await Products.findOne({ where: { id: productId, userId } });
-    if (!targetProduct) {
-      throw new NotFoundError({ message: 'Target product not found.' });
-    }
+  const trimmedNewProductName = newProductName?.trim() || null;
+  const normalizedNewProductName = trimmedNewProductName ? normalizeProductText({ raw: trimmedNewProductName }) : null;
+  if (trimmedNewProductName && !normalizedNewProductName) {
+    throw new ValidationError({ message: 'Product name cannot be empty.' });
   }
 
   const previousProductId = item.productId;
@@ -763,8 +765,8 @@ export async function updateReceiptItem({
     discountAmount: Money | null;
   }> = {};
 
-  if (resolvedNewProductId !== undefined) {
-    updates.productId = resolvedNewProductId;
+  if (productId !== undefined && !trimmedNewProductName) {
+    updates.productId = productId;
   }
 
   if (brand !== undefined) {
@@ -784,31 +786,83 @@ export async function updateReceiptItem({
   if (unit !== undefined) updates.unit = unit?.trim() || null;
   if (normalizedQuantity !== undefined) {
     updates.normalizedQuantity = normalizedQuantity;
-  } else if (hasPackage) {
+  } else if (hasPackage || quantity !== undefined || unit !== undefined) {
     const computed = normalizeReceiptItemQuantity({
       quantity: quantity ?? item.quantity,
       unit: unit !== undefined ? unit : item.unit,
-      packageSize,
-      packageUnit,
+      packageSize: hasPackage ? packageSize : undefined,
+      packageUnit: hasPackage ? packageUnit : undefined,
       rawName: item.rawName,
     });
     if (computed.normalizedQuantity !== null) {
       updates.normalizedQuantity = computed.normalizedQuantity;
     }
   }
-  if (unitPrice !== undefined) updates.unitPrice = Money.fromDecimal(unitPrice);
-  if (totalPrice !== undefined) updates.totalPrice = Money.fromDecimal(totalPrice);
-  if (originalUnitPrice !== undefined) {
-    updates.originalUnitPrice = originalUnitPrice === null ? null : Money.fromDecimal(originalUnitPrice);
-  }
-  if (originalTotalPrice !== undefined) {
-    updates.originalTotalPrice = originalTotalPrice === null ? null : Money.fromDecimal(originalTotalPrice);
-  }
-  if (discountAmount !== undefined) {
-    updates.discountAmount = discountAmount === null ? null : Money.fromDecimal(discountAmount);
-  }
+
+  const roundedMoney = await roundMoneyValues({
+    values: {
+      unitPrice: unitPrice !== undefined ? Money.fromDecimal(unitPrice) : undefined,
+      totalPrice: totalPrice !== undefined ? Money.fromDecimal(totalPrice) : undefined,
+      originalUnitPrice:
+        originalUnitPrice !== undefined
+          ? originalUnitPrice === null
+            ? null
+            : Money.fromDecimal(originalUnitPrice)
+          : undefined,
+      originalTotalPrice:
+        originalTotalPrice !== undefined
+          ? originalTotalPrice === null
+            ? null
+            : Money.fromDecimal(originalTotalPrice)
+          : undefined,
+      discountAmount:
+        discountAmount !== undefined
+          ? discountAmount === null
+            ? null
+            : Money.fromDecimal(discountAmount)
+          : undefined,
+    },
+    userId: item.transaction.userId,
+    currencyCode: item.transaction.currencyCode,
+    mode: 'half-up',
+  });
+
+  if (roundedMoney.unitPrice !== undefined) updates.unitPrice = roundedMoney.unitPrice;
+  if (roundedMoney.totalPrice !== undefined) updates.totalPrice = roundedMoney.totalPrice;
+  if (roundedMoney.originalUnitPrice !== undefined) updates.originalUnitPrice = roundedMoney.originalUnitPrice;
+  if (roundedMoney.originalTotalPrice !== undefined) updates.originalTotalPrice = roundedMoney.originalTotalPrice;
+  if (roundedMoney.discountAmount !== undefined) updates.discountAmount = roundedMoney.discountAmount;
 
   await connection.sequelize.transaction(async (transaction) => {
+    let resolvedNewProductId: RecordId | null | undefined = productId;
+    if (trimmedNewProductName && normalizedNewProductName) {
+      const existingSourceProduct = item.productId
+        ? await Products.findOne({
+            where: { id: item.productId, userId },
+            attributes: ['defaultUnit', 'categoryId'],
+            transaction,
+          })
+        : null;
+      const [createdOrFound] = await Products.findOrCreate({
+        where: { userId, normalizedName: normalizedNewProductName },
+        defaults: {
+          userId,
+          name: trimmedNewProductName,
+          normalizedName: normalizedNewProductName,
+          defaultUnit: existingSourceProduct?.defaultUnit ?? null,
+          categoryId: existingSourceProduct?.categoryId ?? null,
+        },
+        transaction,
+      });
+      resolvedNewProductId = createdOrFound.id;
+      updates.productId = resolvedNewProductId;
+    } else if (productId !== undefined && productId !== null) {
+      const targetProduct = await Products.findOne({ where: { id: productId, userId }, transaction });
+      if (!targetProduct) {
+        throw new NotFoundError({ message: 'Target product not found.' });
+      }
+    }
+
     await item.update(updates, { transaction });
 
     const effectiveProductId = resolvedNewProductId !== undefined ? resolvedNewProductId : previousProductId;

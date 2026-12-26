@@ -16,6 +16,7 @@ import { Checkbox } from '@/components/lib/ui/checkbox';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/lib/ui/select';
 import { StatusBadge } from '@/components/lib/ui/status-badge';
 import { useNotificationCenter } from '@/components/notification-center';
+import { maskAmountText } from '@/js/helpers/formatters';
 import { useCategoriesStore, useTagsStore } from '@/stores';
 import {
   type BaseProductUnit,
@@ -185,7 +186,9 @@ const tagOptions = computed<ReceiptMultiSelectOption[]>(() =>
 );
 
 const formatMoney = ({ value, currencyCode }: { value: number; currencyCode: string }): string =>
-  `${new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(value)} ${currencyCode}`;
+  maskAmountText({
+    text: `${new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(value)} ${currencyCode}`,
+  });
 
 const invalidateAll = async () => {
   await Promise.all([
@@ -244,7 +247,7 @@ const areStringArraysEqual = ({ a, b }: { a: string[]; b: string[] }): boolean =
 };
 
 const isProductDirty = ({ product }: { product: ProductSummary }): boolean => {
-  const nextName = (editingName.value[product.id] ?? product.name).trim();
+  const nextName = (editingName.value[product.id] ?? product.name).trim() || product.name;
   if (nextName !== product.name) return true;
   if (getEffectiveUnit({ product }) !== product.defaultUnit) return true;
   if (getEffectiveCategoryId({ product }) !== product.categoryId) return true;
@@ -294,9 +297,10 @@ const handleSaveAllChanges = async () => {
       const batch = toSave.slice(i, i + BATCH_SIZE);
       await Promise.all(
         batch.map(async (product) => {
+          const trimmedName = (editingName.value[product.id] ?? product.name).trim() || product.name;
           await updateProduct({
             productId: product.id,
-            name: (editingName.value[product.id] ?? product.name).trim(),
+            name: trimmedName,
             defaultUnit: getEffectiveUnit({ product }),
             categoryId: getEffectiveCategoryId({ product }),
             excludeFromPriceAnalytics: getEffectiveExcludePrice({ product }),
@@ -332,6 +336,9 @@ const handleDeleteProduct = async ({ productId }: { productId: string }) => {
       expandedProductId.value = null;
     }
     selectedForMerge.value = selectedForMerge.value.filter((id) => id !== productId);
+    if (mergeTargetId.value === productId) {
+      mergeTargetId.value = selectedForMerge.value[0] ?? '';
+    }
     await invalidateAll();
     addSuccessNotification(t('analytics.receiptItems.notifications.productDeleted'));
   } catch (error) {

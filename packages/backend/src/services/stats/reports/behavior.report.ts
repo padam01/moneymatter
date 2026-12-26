@@ -67,7 +67,7 @@ const parseZonedParts = (date: Date, timezone: string) => {
     else if (p.type === 'second') second = Number(p.value);
   }
   const dayOfWeek = WEEKDAY_MAP[weekday] ?? 0;
-  const isMidnight = hour === 0 && minute === 0 && second === 0;
+  const isMidnight = date.getUTCHours() === 0 && date.getUTCMinutes() === 0 && date.getUTCSeconds() === 0;
   const timeStr = isMidnight
     ? ''
     : `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
@@ -94,7 +94,7 @@ export const getBehaviorReport = async ({
       refunds: 'ignore',
       loanPrincipal: 'gross',
       transfers: 'exclude',
-      window: { from: fromStr, to: todayStr, timezone },
+      window: { from: fromStr, to: period === 'all' ? undefined : todayStr, timezone },
       where: {
         transactionType: {
           [Op.in]: [TRANSACTION_TYPES.income, TRANSACTION_TYPES.expense],
@@ -332,7 +332,7 @@ export const getBehaviorReport = async ({
     paydayCurve,
     heatmap,
     topTriggers,
-    transactions: transactions.slice(0, 400),
+    transactions: transactions.slice(0, 5000),
     summary: {
       paydayCount: paydayDatesMs.length,
       first5DaysWantSharePct: totalWant > 0 ? round2((first5Want / totalWant) * 100) : 0,

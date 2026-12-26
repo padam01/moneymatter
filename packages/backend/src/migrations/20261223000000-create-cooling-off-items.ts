@@ -26,7 +26,7 @@ module.exports = {
             allowNull: false,
           },
           currencyCode: {
-            type: DataTypes.STRING(10),
+            type: DataTypes.STRING(16),
             allowNull: false,
           },
           waitHours: {

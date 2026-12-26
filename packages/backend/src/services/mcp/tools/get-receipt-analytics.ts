@@ -5,6 +5,7 @@ import {
   RECEIPT_ANALYTICS_SERIES_BY,
 } from '@bt/shared/types';
 import { recordId } from '@common/lib/zod/custom-types';
+import { ValidationError } from '@js/errors';
 import { getReceiptItemsAnalytics } from '@services/receipt-items/receipt-analytics.service';
 import { z } from 'zod';
 
@@ -13,10 +14,17 @@ import { defineTool } from '../define-tool';
 const parseDateParam = ({ value, endOfDay }: { value?: string; endOfDay?: boolean }): Date | undefined => {
   if (!value) return undefined;
   if (endOfDay && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
-    return new Date(`${value}T23:59:59.999Z`);
+    const parsedEnd = new Date(`${value}T23:59:59.999Z`);
+    if (Number.isNaN(parsedEnd.getTime())) {
+      throw new ValidationError({ message: `Invalid date: ${value}` });
+    }
+    return parsedEnd;
   }
   const parsed = new Date(value);
-  return Number.isNaN(parsed.getTime()) ? undefined : parsed;
+  if (Number.isNaN(parsed.getTime())) {
+    throw new ValidationError({ message: `Invalid date: ${value}` });
+  }
+  return parsed;
 };
 
 export const getReceiptAnalyticsTool = defineTool({
@@ -28,6 +36,7 @@ export const getReceiptAnalyticsTool = defineTool({
   input: {
     productIds: z.array(recordId()).optional().describe('Optional filter by product group ids.'),
     categoryIds: z.array(recordId()).optional().describe('Optional filter by category ids.'),
+    excludeCategoryIds: z.array(recordId()).optional().describe('Optional category ids to exclude.'),
     tagIds: z.array(recordId()).optional().describe('Optional filter by tag ids.'),
     payeeIds: z.array(recordId()).optional().describe('Optional filter by store (payee) ids.'),
     brands: z.array(z.string().max(120)).optional().describe('Optional filter by brand names.'),
@@ -55,6 +64,7 @@ export const getReceiptAnalyticsTool = defineTool({
       userId,
       productIds: args.productIds,
       categoryIds: args.categoryIds,
+      excludeCategoryIds: args.excludeCategoryIds,
       tagIds: args.tagIds,
       payeeIds: args.payeeIds,
       brands: args.brands,

@@ -117,6 +117,14 @@ const updateTxMutation = useMutation({
   },
 });
 
+const escapeHtml = (str: string): string =>
+  str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
 const renderMainMarkers = () => {
   if (!mainMap || !mainLayer || !data.value) return;
   mainLayer.clearLayers();
@@ -180,12 +188,12 @@ const renderMainMarkers = () => {
 
       const recentLines = g.items
         .slice(0, 4)
-        .map((it) => `${it.date}: ${formatBaseCurrency(it.amount)}`)
+        .map((it) => `${escapeHtml(it.date)}: ${escapeHtml(formatBaseCurrency(it.amount))}`)
         .join('<br/>');
       const moreLine = g.items.length > 4 ? `<br/>+${g.items.length - 4} more…` : '';
 
       marker.bindTooltip(
-        `<strong>${g.payeeName}</strong> (${g.items.length} tx)<br/><strong>${formatBaseCurrency(g.totalAmount)}</strong><br/>${recentLines}${moreLine}`,
+        `<strong>${escapeHtml(g.payeeName)}</strong> (${g.items.length} tx)<br/><strong>${escapeHtml(formatBaseCurrency(g.totalAmount))}</strong><br/>${recentLines}${moreLine}`,
         { direction: 'top' },
       );
       mainLayer.addLayer(marker);
@@ -208,7 +216,7 @@ const renderMainMarkers = () => {
       fillOpacity: 0.55,
       weight: 2,
     });
-    marker.bindTooltip(`${c.city}: ${formatBaseCurrency(c.totalAmount)} (${c.txCount} tx)`, {
+    marker.bindTooltip(`${escapeHtml(c.city)}: ${escapeHtml(formatBaseCurrency(c.totalAmount))} (${c.txCount} tx)`, {
       direction: 'top',
     });
     marker.on('click', () => {
@@ -265,6 +273,7 @@ watch(isMapFullscreen, async () => {
 });
 
 onBeforeUnmount(() => {
+  autoLocateCancelled.value = true;
   mainMap?.remove();
   mainMap = null;
   modalMap?.remove();
@@ -1426,7 +1435,7 @@ const pickKnownLocation = (loc: KnownPayeeLocation) => {
 </template>
 
 <style scoped>
-.geo-dark-map :deep(.leaflet-tile-pane) {
+.dark .geo-dark-map :deep(.leaflet-tile-pane) {
   filter: invert(100%) hue-rotate(180deg) brightness(92%) contrast(88%);
 }
 </style>

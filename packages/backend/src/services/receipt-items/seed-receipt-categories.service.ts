@@ -1,5 +1,7 @@
 import { CATEGORY_TYPES, type RecordId, type SeedReceiptCategoriesResult } from '@bt/shared/types';
 import Categories from '@models/categories.model';
+import { connection } from '@models/index';
+import type { Transaction } from 'sequelize';
 
 interface PresetSubcategory {
   parentKey: 'groceries' | 'shopping';
@@ -31,10 +33,12 @@ async function findOrCreateTopParent({
   userId,
   existingCategories,
   parentKey,
+  transaction,
 }: {
   userId: number;
   existingCategories: Categories[];
   parentKey: 'food' | 'shopping';
+  transaction: Transaction;
 }): Promise<Categories> {
   const defaults = PARENT_DEFAULTS[parentKey];
   const existing =
@@ -48,15 +52,18 @@ async function findOrCreateTopParent({
 
   if (existing) return existing;
 
-  const created = await Categories.create({
-    userId,
-    parentId: null,
-    key: parentKey,
-    name: defaults.name,
-    color: defaults.color,
-    icon: defaults.icon,
-    type: CATEGORY_TYPES.custom,
-  });
+  const created = await Categories.create(
+    {
+      userId,
+      parentId: null,
+      key: parentKey,
+      name: defaults.name,
+      color: defaults.color,
+      icon: defaults.icon,
+      type: CATEGORY_TYPES.custom,
+    },
+    { transaction },
+  );
   existingCategories.push(created);
   return created;
 }
@@ -65,10 +72,12 @@ async function findOrCreateGroceriesParent({
   userId,
   existingCategories,
   foodParent,
+  transaction,
 }: {
   userId: number;
   existingCategories: Categories[];
   foodParent: Categories;
+  transaction: Transaction;
 }): Promise<Categories> {
   const existing =
     existingCategories.find((cat) => cat.key === 'groceries') ??
@@ -76,15 +85,18 @@ async function findOrCreateGroceriesParent({
 
   if (existing) return existing;
 
-  const created = await Categories.create({
-    userId,
-    parentId: foodParent.id,
-    key: 'groceries',
-    name: 'Groceries',
-    color: foodParent.color,
-    icon: 'cart-20-filled',
-    type: CATEGORY_TYPES.custom,
-  });
+  const created = await Categories.create(
+    {
+      userId,
+      parentId: foodParent.id,
+      key: 'groceries',
+      name: 'Groceries',
+      color: foodParent.color,
+      icon: 'cart-20-filled',
+      type: CATEGORY_TYPES.custom,
+    },
+    { transaction },
+  );
   existingCategories.push(created);
   return created;
 }
@@ -94,76 +106,96 @@ async function findOrCreateGroceriesParent({
  * and `Shopping` (L2), reparenting any legacy L2 `Food` food presets into `Groceries`.
  */
 export async function seedReceiptCategories({ userId }: { userId: number }): Promise<SeedReceiptCategoriesResult> {
-  const existingCategories = await Categories.findAll({ where: { userId } });
-
-  const existingByKey = new Map<string, Categories>();
-  const existingByName = new Map<string, Categories>();
-  for (const cat of existingCategories) {
-    if (cat.key) existingByKey.set(cat.key, cat);
-    existingByName.set(cat.name.trim().toLowerCase(), cat);
-  }
-
-  let foodCache: Categories | null = null;
-  let groceriesCache: Categories | null = null;
-  let shoppingCache: Categories | null = null;
-
-  const getFoodParent = async (): Promise<Categories> => {
-    if (!foodCache) {
-      foodCache = await findOrCreateTopParent({ userId, existingCategories, parentKey: 'food' });
-    }
-    return foodCache;
-  };
-
-  const getParent = async ({ parentKey }: { parentKey: 'groceries' | 'shopping' }): Promise<Categories> => {
-    if (parentKey === 'shopping') {
-      if (!shoppingCache) {
-        shoppingCache = await findOrCreateTopParent({ userId, existingCategories, parentKey: 'shopping' });
-      }
-      return shoppingCache;
-    }
-
-    if (!groceriesCache) {
-      const foodParent = await getFoodParent();
-      groceriesCache = await findOrCreateGroceriesParent({ userId, existingCategories, foodParent });
-    }
-    return groceriesCache;
-  };
-
-  let createdCount = 0;
-  let existingCount = 0;
-  const createdNames: string[] = [];
-
-  for (const preset of RECEIPT_CATEGORY_PRESETS) {
-    const existing = existingByKey.get(preset.key) ?? existingByName.get(preset.name.toLowerCase());
-    if (existing) {
-      if (preset.parentKey === 'groceries') {
-        const foodParent = await getFoodParent();
-        if (existing.parentId === foodParent.id) {
-          const groceriesParent = await getParent({ parentKey: 'groceries' });
-          await existing.update({ parentId: groceriesParent.id });
-        }
-      }
-      existingCount += 1;
-      continue;
-    }
-
-    const parent = await getParent({ parentKey: preset.parentKey });
-    const parentId: RecordId = parent.id;
-    const created = await Categories.create({
-      userId,
-      parentId,
-      key: preset.key,
-      name: preset.name,
-      color: parent.color,
-      icon: preset.icon,
-      type: CATEGORY_TYPES.custom,
+  return connection.sequelize.transaction(async (transaction) => {
+    await connection.sequelize.query("SELECT pg_advisory_xact_lock(hashtext('seed_receipt_categories'), :userId)", {
+      replacements: { userId },
+      transaction,
     });
 
-    existingByKey.set(preset.key, created);
-    existingByName.set(preset.name.toLowerCase(), created);
-    createdCount += 1;
-    createdNames.push(preset.name);
-  }
+    const existingCategories = await Categories.findAll({ where: { userId }, transaction });
 
-  return { createdCount, existingCount, createdNames };
+    const existingByKey = new Map<string, Categories>();
+    const existingByName = new Map<string, Categories>();
+    for (const cat of existingCategories) {
+      if (cat.key) existingByKey.set(cat.key, cat);
+      existingByName.set(cat.name.trim().toLowerCase(), cat);
+    }
+
+    let foodCache: Categories | null = null;
+    let groceriesCache: Categories | null = null;
+    let shoppingCache: Categories | null = null;
+
+    const getFoodParent = async (): Promise<Categories> => {
+      if (!foodCache) {
+        foodCache = await findOrCreateTopParent({ userId, existingCategories, parentKey: 'food', transaction });
+      }
+      return foodCache;
+    };
+
+    const getParent = async ({ parentKey }: { parentKey: 'groceries' | 'shopping' }): Promise<Categories> => {
+      if (parentKey === 'shopping') {
+        if (!shoppingCache) {
+          shoppingCache = await findOrCreateTopParent({
+            userId,
+            existingCategories,
+            parentKey: 'shopping',
+            transaction,
+          });
+        }
+        return shoppingCache;
+      }
+
+      if (!groceriesCache) {
+        const foodParent = await getFoodParent();
+        groceriesCache = await findOrCreateGroceriesParent({
+          userId,
+          existingCategories,
+          foodParent,
+          transaction,
+        });
+      }
+      return groceriesCache;
+    };
+
+    let createdCount = 0;
+    let existingCount = 0;
+    const createdNames: string[] = [];
+
+    for (const preset of RECEIPT_CATEGORY_PRESETS) {
+      const existing = existingByKey.get(preset.key) ?? existingByName.get(preset.name.toLowerCase());
+      if (existing) {
+        if (preset.parentKey === 'groceries') {
+          const foodParent = await getFoodParent();
+          if (existing.parentId === foodParent.id) {
+            const groceriesParent = await getParent({ parentKey: 'groceries' });
+            await existing.update({ parentId: groceriesParent.id }, { transaction });
+          }
+        }
+        existingCount += 1;
+        continue;
+      }
+
+      const parent = await getParent({ parentKey: preset.parentKey });
+      const parentId: RecordId = parent.id;
+      const created = await Categories.create(
+        {
+          userId,
+          parentId,
+          key: preset.key,
+          name: preset.name,
+          color: parent.color,
+          icon: preset.icon,
+          type: CATEGORY_TYPES.custom,
+        },
+        { transaction },
+      );
+
+      existingByKey.set(preset.key, created);
+      existingByName.set(preset.name.toLowerCase(), created);
+      createdCount += 1;
+      createdNames.push(preset.name);
+    }
+
+    return { createdCount, existingCount, createdNames };
+  });
 }

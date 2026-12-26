@@ -7,6 +7,7 @@ import Transactions from '@models/transactions.model';
 import { detectMimeType, sanitizeFilename } from '@services/attachments/attachments.service';
 import { deleteObject, putObject } from '@services/attachments/storage';
 import crypto from 'node:crypto';
+import { UniqueConstraintError } from 'sequelize';
 import { v7 as uuidv7 } from 'uuid';
 
 import { emailInboxStorageKey } from './email-receipt-inbox.service';
@@ -39,13 +40,16 @@ const buildExternalRef = ({
   filename: string;
   bytes: Buffer;
 }): string => {
+  const payloadHash = crypto.createHash('sha256').update(bytes).digest('hex');
   const digest = crypto.createHash('sha256');
   if (messageId?.trim()) {
     digest.update(messageId.trim());
     digest.update('::');
     digest.update(filename.trim().toLowerCase());
+    digest.update('::');
+    digest.update(payloadHash);
   } else {
-    digest.update(bytes);
+    digest.update(payloadHash);
   }
   return `imap:${digest.digest('hex').slice(0, 24)}`;
 };
@@ -112,26 +116,42 @@ export const ingestWebhookReceipt = async ({
 
   const externalReference = buildExternalRef({ messageId, filename, bytes });
 
-  // Deduplicate across both the Email Inbox (pending, attached, or dismissed) and legacy Transactions rows.
-  const existingInbox = await PendingEmailReceipts.findOne({
-    where: { userId: webhook.userId, externalReference },
-    attributes: ['id', 'attachedTransactionId', 'attachedAttachmentId'],
-  });
-  if (existingInbox) {
+  const buildDuplicateResult = async ({
+    receiptId,
+    transactionId,
+    attachmentId,
+  }: {
+    receiptId: string | null;
+    transactionId: string | null;
+    attachmentId: string | null;
+  }): Promise<IngestWebhookReceiptResult> => {
     webhook.lastTriggeredAt = new Date();
     webhook.lastStatus = 'receipt_duplicate';
     webhook.lastPayloadSummary = `${filename} (duplicate)`.slice(0, 480);
     await webhook.save();
     return {
       status: 'duplicate',
-      receiptId: existingInbox.id,
-      transactionId: existingInbox.attachedTransactionId ?? null,
-      attachmentId: existingInbox.attachedAttachmentId ?? null,
-      matchedExisting: Boolean(existingInbox.attachedTransactionId),
+      receiptId,
+      transactionId,
+      attachmentId,
+      matchedExisting: Boolean(transactionId),
       isPlanned: false,
       mimeType,
       filename,
     };
+  };
+
+  // Deduplicate across both the Email Inbox (pending, attached, or dismissed) and legacy Transactions rows.
+  const existingInbox = await PendingEmailReceipts.findOne({
+    where: { userId: webhook.userId, externalReference },
+    attributes: ['id', 'attachedTransactionId', 'attachedAttachmentId'],
+  });
+  if (existingInbox) {
+    return buildDuplicateResult({
+      receiptId: existingInbox.id,
+      transactionId: existingInbox.attachedTransactionId ?? null,
+      attachmentId: existingInbox.attachedAttachmentId ?? null,
+    });
   }
 
   const existingLegacyTx = await Transactions.findOne({
@@ -139,20 +159,11 @@ export const ingestWebhookReceipt = async ({
     attributes: ['id'],
   });
   if (existingLegacyTx) {
-    webhook.lastTriggeredAt = new Date();
-    webhook.lastStatus = 'receipt_duplicate';
-    webhook.lastPayloadSummary = `${filename} (duplicate)`.slice(0, 480);
-    await webhook.save();
-    return {
-      status: 'duplicate',
+    return buildDuplicateResult({
       receiptId: null,
       transactionId: existingLegacyTx.id,
       attachmentId: null,
-      matchedExisting: true,
-      isPlanned: false,
-      mimeType,
-      filename,
-    };
+    });
   }
 
   const parsedFromSubject = subject
@@ -204,6 +215,17 @@ export const ingestWebhookReceipt = async ({
     await deleteObject({ key }).catch((cleanupErr) => {
       logger.error(cleanupErr as Error, { context: 'failed to remove inbox blob after insert failure' });
     });
+    if (error instanceof UniqueConstraintError) {
+      const concurrentExisting = await PendingEmailReceipts.findOne({
+        where: { userId: webhook.userId, externalReference },
+        attributes: ['id', 'attachedTransactionId', 'attachedAttachmentId'],
+      });
+      return buildDuplicateResult({
+        receiptId: concurrentExisting?.id ?? null,
+        transactionId: concurrentExisting?.attachedTransactionId ?? null,
+        attachmentId: concurrentExisting?.attachedAttachmentId ?? null,
+      });
+    }
     throw error;
   }
 

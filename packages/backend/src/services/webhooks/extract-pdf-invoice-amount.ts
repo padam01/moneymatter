@@ -39,7 +39,8 @@ const CURRENCY_AFTER_RE =
 const CURRENCY_BEFORE_RE =
   /(huf|eur|usd|gbp|chf|pln|czk|ron|€|\$|£)\s*([0-9]{1,3}(?:[\s\u00A0\u202F.,][0-9]{3})*(?:[.,][0-9]{1,2})?|[0-9]+(?:[.,][0-9]{1,2})?)/i;
 
-const BARE_FORMATTED_RE = /([0-9]{1,3}(?:[\s\u00A0\u202F][0-9]{3})+(?:[.,][0-9]{1,2})?|[0-9]+[.,][0-9]{2})(?![0-9])/;
+const BARE_FORMATTED_RE =
+  /(?<![0-9][.,])([0-9]{1,3}(?:[\s\u00A0\u202F][0-9]{3})+(?:[.,][0-9]{1,2})?|[0-9]+[.,][0-9]{2})(?![0-9]|[.,][0-9])/;
 
 const detectDocumentCurrency = (normalized: string): string | null => {
   if (/\b(huf|ft|forint)\b/i.test(normalized)) return 'HUF';

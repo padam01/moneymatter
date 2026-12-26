@@ -1,4 +1,4 @@
-import { ATTACHMENT_FILENAME_HEADER } from '@bt/shared/types';
+import { ATTACHMENT_FILENAME_HEADER, WIDGET_SUMMARY_FIELDS } from '@bt/shared/types';
 import { errorHandler } from '@controllers/helpers';
 import { createController } from '@controllers/helpers/controller-factory';
 import {
@@ -30,7 +30,7 @@ export const createTransactionWebhookController = createController(
       defaultAccountId: z.string().uuid().nullable().optional(),
       saveAsPlannedOnSynced: z.boolean().optional(),
       allowSummaryRead: z.boolean().optional(),
-      summaryFields: z.array(z.string().trim().min(1).max(64)).max(20).nullable().optional(),
+      summaryFields: z.array(z.enum(WIDGET_SUMMARY_FIELDS)).max(20).nullable().optional(),
     }),
   }),
   async ({ user, body }) => ({
@@ -47,7 +47,7 @@ export const updateTransactionWebhookController = createController(
       isEnabled: z.boolean().optional(),
       saveAsPlannedOnSynced: z.boolean().optional(),
       allowSummaryRead: z.boolean().optional(),
-      summaryFields: z.array(z.string().trim().min(1).max(64)).max(20).nullable().optional(),
+      summaryFields: z.array(z.enum(WIDGET_SUMMARY_FIELDS)).max(20).nullable().optional(),
     }),
   }),
   async ({ user, params, body }) => ({
@@ -136,21 +136,32 @@ export const handleSummaryWebhook = async (req: Request, res: Response) => {
   }
 };
 
+const SAFE_HOST_RE = /^(?:\[[0-9a-fA-F:]+\]|[a-zA-Z0-9.-]+)(?::\d{1,5})?$/;
+
+const resolveScriptableOrigin = (req: Request): string => {
+  const configured = process.env.PUBLIC_APP_URL?.trim() || process.env.FRONTEND_URL?.trim();
+  if (configured) {
+    try {
+      const parsed = new URL(configured);
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        return parsed.origin;
+      }
+    } catch {
+      // Fall through to validated Host header if configured URL is malformed.
+    }
+  }
+
+  const proto = req.protocol === 'http' || req.protocol === 'https' ? req.protocol : 'https';
+  const rawHost = req.get('host')?.trim() ?? '';
+  const host = SAFE_HOST_RE.test(rawHost) ? rawHost : 'localhost';
+  return `${proto}://${host}`;
+};
+
 /** Serves a ready-to-run Scriptable iOS widget JS file tailored to the caller's token & style params. */
 export const handleScriptableWidget = async (req: Request, res: Response) => {
   try {
     const rawToken = typeof req.params.token === 'string' ? req.params.token : '';
-    const forwardedProto = req.headers['x-forwarded-proto'];
-    const proto =
-      typeof forwardedProto === 'string'
-        ? forwardedProto.split(',')[0]!.trim()
-        : req.protocol || 'https';
-    const forwardedHost = req.headers['x-forwarded-host'];
-    const host =
-      typeof forwardedHost === 'string'
-        ? forwardedHost.split(',')[0]!.trim()
-        : req.get('host') || 'localhost';
-    const origin = `${proto}://${host}`;
+    const origin = resolveScriptableOrigin(req);
 
     const js = await generateScriptableWidgetJs({
       rawToken,

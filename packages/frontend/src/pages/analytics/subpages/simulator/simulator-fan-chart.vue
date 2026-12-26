@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useFormatCurrency } from '@/composable/formatters';
+import { maskAmountText } from '@/js/helpers/formatters';
 import type { SimulatorMonthPoint } from '@bt/shared/types';
 import { area as d3Area, curveMonotoneX, line as d3Line, scaleLinear } from 'd3';
 import { computed, ref } from 'vue';
@@ -107,9 +108,10 @@ const hoveredPoint = computed(() => {
 
 const formatCompact = (value: number): string => {
   const abs = Math.abs(value);
-  if (abs >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
-  if (abs >= 1_000) return `${Math.round(value / 1_000)}k`;
-  return String(Math.round(value));
+  let text = String(Math.round(value));
+  if (abs >= 1_000_000) text = `${(value / 1_000_000).toFixed(1)}M`;
+  else if (abs >= 1_000) text = `${Math.round(value / 1_000)}k`;
+  return maskAmountText({ text });
 };
 
 const onMouseMove = (event: MouseEvent) => {

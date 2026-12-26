@@ -187,9 +187,9 @@ const summaryCards = computed(() => {
 });
 
 const controlClass =
-  'border-input bg-background text-foreground h-8 rounded-md border px-2 text-xs [color-scheme:dark] focus:ring-primary focus:ring-1 focus:outline-none';
+  'border-input bg-background text-foreground h-8 rounded-md border px-2 text-xs dark:[color-scheme:dark] focus:ring-primary focus:ring-1 focus:outline-none';
 const numberInputClass =
-  'border-input bg-background text-foreground h-8 w-28 rounded-md border px-2 text-xs tabular-nums [color-scheme:dark] focus:ring-primary focus:ring-1 focus:outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none';
+  'border-input bg-background text-foreground h-8 w-28 rounded-md border px-2 text-xs tabular-nums dark:[color-scheme:dark] focus:ring-primary focus:ring-1 focus:outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none';
 
 const refreshAudit = async () => {
   await queryClient.invalidateQueries({ queryKey: ['stats', 'data-quality'] });
@@ -250,38 +250,58 @@ const persistDataQuality = async (patch: {
 };
 
 const toggleStrictDuplicateMatch = async () => {
-  await persistDataQuality({ strictDuplicateMatch: !strictDuplicateMatch.value });
-  await refreshAudit();
+  try {
+    await persistDataQuality({ strictDuplicateMatch: !strictDuplicateMatch.value });
+    await refreshAudit();
+  } catch {
+    addErrorNotification(t('analytics.dataQuality.updateFailed'));
+  }
 };
 
 const toggleExcludedReceiptCategory = async (categoryId: string) => {
   const current = new Set(excludedReceiptCategoryIds.value);
   if (current.has(categoryId)) current.delete(categoryId);
   else current.add(categoryId);
-  await persistDataQuality({ excludedReceiptCategoryIds: [...current] });
-  await refreshAudit();
+  try {
+    await persistDataQuality({ excludedReceiptCategoryIds: [...current] });
+    await refreshAudit();
+  } catch {
+    addErrorNotification(t('analytics.dataQuality.updateFailed'));
+  }
 };
 
 const dismissDuplicatePair = async (pair: DataQualityDuplicatePair) => {
   const key = pairKey(pair);
   if (!dismissedSet.value.has(key)) {
     const next = [...dismissedDuplicateKeys.value, key];
-    legacyLocalDismissed.value = next;
-    await persistDataQuality({ dismissedDuplicateKeys: next });
+    try {
+      await persistDataQuality({ dismissedDuplicateKeys: next });
+      legacyLocalDismissed.value = next;
+    } catch {
+      addErrorNotification(t('analytics.dataQuality.updateFailed'));
+    }
   }
 };
 
 const restoreDuplicatePair = async (pair: DataQualityDuplicatePair) => {
   const key = pairKey(pair);
   const next = dismissedDuplicateKeys.value.filter((k) => k !== key);
-  legacyLocalDismissed.value = next;
-  await persistDataQuality({ dismissedDuplicateKeys: next });
+  try {
+    await persistDataQuality({ dismissedDuplicateKeys: next });
+    legacyLocalDismissed.value = next;
+  } catch {
+    addErrorNotification(t('analytics.dataQuality.updateFailed'));
+  }
 };
 
 const resetDismissedDuplicates = async () => {
-  legacyLocalDismissed.value = [];
-  showDismissedDuplicates.value = false;
-  await persistDataQuality({ dismissedDuplicateKeys: [] });
+  try {
+    await persistDataQuality({ dismissedDuplicateKeys: [] });
+    legacyLocalDismissed.value = [];
+    showDismissedDuplicates.value = false;
+  } catch {
+    addErrorNotification(t('analytics.dataQuality.updateFailed'));
+  }
 };
 
 const dismissAllVisibleDuplicates = async () => {
@@ -290,8 +310,12 @@ const dismissAllVisibleDuplicates = async () => {
     next.add(pairKey(pair));
   }
   const arr = [...next];
-  legacyLocalDismissed.value = arr;
-  await persistDataQuality({ dismissedDuplicateKeys: arr });
+  try {
+    await persistDataQuality({ dismissedDuplicateKeys: arr });
+    legacyLocalDismissed.value = arr;
+  } catch {
+    addErrorNotification(t('analytics.dataQuality.updateFailed'));
+  }
 };
 
 const handleDeleteDuplicateTx = async (txId: string) => {

@@ -12,6 +12,7 @@ import { Checkbox } from '@/components/lib/ui/checkbox';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/lib/ui/select';
 import { StatusBadge } from '@/components/lib/ui/status-badge';
 import { useNotificationCenter } from '@/components/notification-center';
+import { maskAmountText } from '@/js/helpers/formatters';
 import type { ProductDetailItem } from '@bt/shared/types';
 import {
   CheckIcon,
@@ -74,7 +75,9 @@ const { data: expandedItems, isLoading: isItemsLoading } = useQuery({
 });
 
 const formatMoney = ({ value, currencyCode }: { value: number; currencyCode: string }): string =>
-  `${new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(value)} ${currencyCode}`;
+  maskAmountText({
+    text: `${new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(value)} ${currencyCode}`,
+  });
 
 const invalidateAll = async () => {
   await Promise.all([

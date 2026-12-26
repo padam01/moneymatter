@@ -20,9 +20,11 @@ jobs:
       tag: ${{ steps.meta.outputs.tag }}
     steps:
       - id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag || 'custom' }}
         run: |
           OWNER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
-          TAG="${{ inputs.tag || 'custom' }}"
+          TAG="$INPUT_TAG"
           echo "owner=$OWNER" >> "$GITHUB_OUTPUT"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 

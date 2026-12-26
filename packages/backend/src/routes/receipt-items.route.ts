@@ -35,13 +35,6 @@ router.put('/transactions/:transactionId/items', authenticateSession, saveTransa
 router.post('/transactions/:transactionId/sync-categories', authenticateSession, syncTransactionCategoriesController);
 router.post('/transactions/sync-all-categories', authenticateSession, syncAllTransactionsCategoriesController);
 router.post('/categories/seed-receipt-presets', authenticateSession, seedReceiptCategoriesController);
-router.post(
-  '/transactions/:transactionId/sync-categories',
-  authenticateSession,
-  syncTransactionCategoriesController,
-);
-router.post('/transactions/sync-all-categories', authenticateSession, syncAllTransactionsCategoriesController);
-router.post('/categories/seed-receipt-presets', authenticateSession, seedReceiptCategoriesController);
 router.post('/attachments/:attachmentId/extract-items', authenticateSession, extractAttachmentItemsController);
 
 router.get('/attachments/unprocessed', authenticateSession, listUnprocessedAttachmentsController);

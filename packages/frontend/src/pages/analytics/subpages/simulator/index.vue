@@ -43,22 +43,63 @@ const initialEvents: SimulatorEvent[] =
     : [];
 const events = ref<SimulatorEvent[]>(initialEvents);
 
-const toNumber = (val: string | number | null | undefined, fallback = 0): number => {
+const clampNumber = (val: string | number | null | undefined, min: number, max: number, fallback: number, integer = false): number => {
   if (val === null || val === undefined || val === '') return fallback;
   const num = Number(val);
-  return Number.isFinite(num) ? num : fallback;
+  if (!Number.isFinite(num)) return fallback;
+  const clamped = Math.min(max, Math.max(min, num));
+  return integer ? Math.round(clamped) : clamped;
 };
 
+const MAX_EVENTS = 25;
+
 const payload = computed<SimulatorRequest>(() => ({
-  horizonMonths: horizonMonths.value,
+  horizonMonths: clampNumber(horizonMonths.value, 6, 60, 36, true),
   simulations: 800,
-  safetyBuffer: safetyBuffer.value,
-  annualInflationPct: annualInflationPct.value,
-  annualReturnPct: annualReturnPct.value,
-  annualVolatilityPct: annualVolatilityPct.value,
-  wantAdjustmentPct: wantAdjustmentPct.value,
-  incomeAdjustmentPct: incomeAdjustmentPct.value,
-  events: events.value,
+  safetyBuffer: clampNumber(safetyBuffer.value, -1_000_000_000, 1_000_000_000, 0),
+  annualInflationPct: clampNumber(annualInflationPct.value, -20, 100, 5),
+  annualReturnPct: clampNumber(annualReturnPct.value, -50, 100, 7),
+  annualVolatilityPct: clampNumber(annualVolatilityPct.value, 0, 100, 12),
+  wantAdjustmentPct: clampNumber(wantAdjustmentPct.value, -100, 200, 0),
+  incomeAdjustmentPct: clampNumber(incomeAdjustmentPct.value, -100, 200, 0),
+  events: events.value.slice(0, MAX_EVENTS).map((e) => {
+    const name = e.name.trim().slice(0, 120) || 'Event';
+    if (e.kind === 'one_time') {
+      return {
+        ...e,
+        name,
+        monthOffset: clampNumber(e.monthOffset, 0, 60, 0, true),
+        amount: clampNumber(e.amount, -1_000_000_000, 1_000_000_000, 0),
+      };
+    }
+    if (e.kind === 'recurring') {
+      return {
+        ...e,
+        name,
+        startMonth: clampNumber(e.startMonth, 1, 60, 1, true),
+        endMonth: e.endMonth != null ? clampNumber(e.endMonth, 1, 60, 1, true) : null,
+        monthlyAmount: clampNumber(e.monthlyAmount, -100_000_000, 100_000_000, 0),
+      };
+    }
+    if (e.kind === 'loan') {
+      return {
+        ...e,
+        name,
+        startMonth: clampNumber(e.startMonth, 1, 60, 1, true),
+        principal: clampNumber(e.principal, 0, 1_000_000_000, 0),
+        downPayment: clampNumber(e.downPayment, 0, 1_000_000_000, 0),
+        annualRatePct: clampNumber(e.annualRatePct, 0, 100, 0),
+        termMonths: clampNumber(e.termMonths, 1, 360, 1, true),
+      };
+    }
+    return {
+      ...e,
+      name,
+      startMonth: clampNumber(e.startMonth, 1, 60, 1, true),
+      durationMonths: clampNumber(e.durationMonths, 1, 60, 1, true),
+      incomeDropPct: clampNumber(e.incomeDropPct, 0, 100, 0),
+    };
+  }),
 }));
 
 // Exclude event names from the reactive key so renaming an event never triggers a re-simulation.
@@ -72,27 +113,22 @@ const debouncedKey = refDebounced(simulationKey, 650);
 
 const { data, isPending, isFetching, isError, refetch } = useQuery({
   queryKey: ['stats', 'simulator', debouncedKey],
-  queryFn: () =>
-    runSimulator({
-      ...payload.value,
-      events: payload.value.events?.map((e) => ({
-        ...e,
-        name: e.name.trim() || 'Event',
-      })),
-    }),
+  queryFn: () => runSimulator(payload.value),
   placeholderData: keepPreviousData,
 });
 
 const nextId = () => `ev-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 
 const addOneTimeEvent = (amount = -500000, monthOffset = 3, name = 'One-time item') => {
+  if (events.value.length >= MAX_EVENTS) return;
   events.value = [
     ...events.value,
-    { id: nextId(), name, kind: 'one_time', monthOffset, amount },
+    { id: nextId(), name: name.slice(0, 120), kind: 'one_time', monthOffset, amount },
   ];
 };
 
 const addLoanEvent = (principal = 2500000, downPayment = 500000) => {
+  if (events.value.length >= MAX_EVENTS) return;
   events.value = [
     ...events.value,
     {
@@ -109,6 +145,7 @@ const addLoanEvent = (principal = 2500000, downPayment = 500000) => {
 };
 
 const addRecurringEvent = () => {
+  if (events.value.length >= MAX_EVENTS) return;
   events.value = [
     ...events.value,
     {
@@ -123,6 +160,7 @@ const addRecurringEvent = () => {
 };
 
 const addIncomePauseEvent = () => {
+  if (events.value.length >= MAX_EVENTS) return;
   events.value = [
     ...events.value,
     {
@@ -383,7 +421,7 @@ const endingDelta = computed(() => {
               type="number"
               size="sm"
               :label="$t('analytics.simulator.controls.safetyBuffer')"
-              @update:model-value="safetyBuffer = toNumber($event, 0)"
+              @update:model-value="safetyBuffer = clampNumber($event, -1_000_000_000, 1_000_000_000, 0)"
             />
 
             <div class="grid grid-cols-2 gap-2.5">
@@ -392,28 +430,28 @@ const endingDelta = computed(() => {
                 type="number"
                 size="sm"
                 :label="$t('analytics.simulator.controls.wantAdjust')"
-                @update:model-value="wantAdjustmentPct = toNumber($event, 0)"
+                @update:model-value="wantAdjustmentPct = clampNumber($event, -100, 200, 0)"
               />
               <InputField
                 :model-value="incomeAdjustmentPct"
                 type="number"
                 size="sm"
                 :label="$t('analytics.simulator.controls.incomeAdjust')"
-                @update:model-value="incomeAdjustmentPct = toNumber($event, 0)"
+                @update:model-value="incomeAdjustmentPct = clampNumber($event, -100, 200, 0)"
               />
               <InputField
                 :model-value="annualInflationPct"
                 type="number"
                 size="sm"
                 :label="$t('analytics.simulator.controls.inflation')"
-                @update:model-value="annualInflationPct = toNumber($event, 0)"
+                @update:model-value="annualInflationPct = clampNumber($event, -20, 100, 5)"
               />
               <InputField
                 :model-value="annualReturnPct"
                 type="number"
                 size="sm"
                 :label="$t('analytics.simulator.controls.returnPct')"
-                @update:model-value="annualReturnPct = toNumber($event, 0)"
+                @update:model-value="annualReturnPct = clampNumber($event, -50, 100, 7)"
               />
             </div>
           </Card>
@@ -423,19 +461,19 @@ const endingDelta = computed(() => {
             <h3 class="text-sm font-semibold">{{ $t('analytics.simulator.events.title') }}</h3>
 
             <div class="flex flex-wrap gap-1.5">
-              <Button size="sm" variant="outline" @click="addOneTimeEvent()">
+              <Button size="sm" variant="outline" :disabled="events.length >= MAX_EVENTS" @click="addOneTimeEvent()">
                 <PlusIcon class="mr-1 size-3" />
                 {{ $t('analytics.simulator.events.addOneTime') }}
               </Button>
-              <Button size="sm" variant="outline" @click="addLoanEvent()">
+              <Button size="sm" variant="outline" :disabled="events.length >= MAX_EVENTS" @click="addLoanEvent()">
                 <PlusIcon class="mr-1 size-3" />
                 {{ $t('analytics.simulator.events.addLoan') }}
               </Button>
-              <Button size="sm" variant="outline" @click="addRecurringEvent()">
+              <Button size="sm" variant="outline" :disabled="events.length >= MAX_EVENTS" @click="addRecurringEvent()">
                 <PlusIcon class="mr-1 size-3" />
                 {{ $t('analytics.simulator.events.addRecurring') }}
               </Button>
-              <Button size="sm" variant="outline" @click="addIncomePauseEvent()">
+              <Button size="sm" variant="outline" :disabled="events.length >= MAX_EVENTS" @click="addIncomePauseEvent()">
                 <PlusIcon class="mr-1 size-3" />
                 {{ $t('analytics.simulator.events.addPause') }}
               </Button>
@@ -453,10 +491,11 @@ const endingDelta = computed(() => {
               >
                 <div class="flex items-end gap-2">
                   <InputField
-                    v-model="ev.name"
+                    :model-value="ev.name"
                     type="text"
                     size="sm"
                     class="flex-1"
+                    @update:model-value="ev.name = String($event ?? '').slice(0, 120)"
                   />
                   <Button size="icon-sm" variant="ghost" @click="removeEvent(ev.id)">
                     <Trash2Icon class="size-3.5" />
@@ -470,14 +509,14 @@ const endingDelta = computed(() => {
                     size="sm"
                     only-positive
                     :label="$t('analytics.simulator.events.monthOffset')"
-                    @update:model-value="ev.monthOffset = toNumber($event, 0)"
+                    @update:model-value="ev.monthOffset = clampNumber($event, 0, 60, 0, true)"
                   />
                   <InputField
                     :model-value="ev.amount"
                     type="number"
                     size="sm"
                     :label="$t('analytics.simulator.events.amount')"
-                    @update:model-value="ev.amount = toNumber($event, 0)"
+                    @update:model-value="ev.amount = clampNumber($event, -1_000_000_000, 1_000_000_000, 0)"
                   />
                 </div>
 
@@ -488,14 +527,14 @@ const endingDelta = computed(() => {
                     size="sm"
                     only-positive
                     :label="$t('analytics.simulator.events.startMonth')"
-                    @update:model-value="ev.startMonth = Math.max(1, toNumber($event, 1))"
+                    @update:model-value="ev.startMonth = clampNumber($event, 1, 60, 1, true)"
                   />
                   <InputField
                     :model-value="ev.monthlyAmount"
                     type="number"
                     size="sm"
                     :label="$t('analytics.simulator.events.amount')"
-                    @update:model-value="ev.monthlyAmount = toNumber($event, 0)"
+                    @update:model-value="ev.monthlyAmount = clampNumber($event, -100_000_000, 100_000_000, 0)"
                   />
                 </div>
 
@@ -506,7 +545,7 @@ const endingDelta = computed(() => {
                     size="sm"
                     only-positive
                     :label="$t('analytics.simulator.events.principal')"
-                    @update:model-value="ev.principal = toNumber($event, 0)"
+                    @update:model-value="ev.principal = clampNumber($event, 0, 1_000_000_000, 0)"
                   />
                   <InputField
                     :model-value="ev.downPayment"
@@ -514,7 +553,7 @@ const endingDelta = computed(() => {
                     size="sm"
                     only-positive
                     :label="$t('analytics.simulator.events.downPayment')"
-                    @update:model-value="ev.downPayment = toNumber($event, 0)"
+                    @update:model-value="ev.downPayment = clampNumber($event, 0, 1_000_000_000, 0)"
                   />
                   <InputField
                     :model-value="ev.annualRatePct"
@@ -522,7 +561,7 @@ const endingDelta = computed(() => {
                     size="sm"
                     only-positive
                     :label="$t('analytics.simulator.events.rate')"
-                    @update:model-value="ev.annualRatePct = toNumber($event, 0)"
+                    @update:model-value="ev.annualRatePct = clampNumber($event, 0, 100, 0)"
                   />
                   <InputField
                     :model-value="ev.termMonths"
@@ -530,7 +569,7 @@ const endingDelta = computed(() => {
                     size="sm"
                     only-positive
                     :label="$t('analytics.simulator.events.term')"
-                    @update:model-value="ev.termMonths = Math.max(1, toNumber($event, 1))"
+                    @update:model-value="ev.termMonths = clampNumber($event, 1, 360, 1, true)"
                   />
                 </div>
 
@@ -541,7 +580,7 @@ const endingDelta = computed(() => {
                     size="sm"
                     only-positive
                     :label="$t('analytics.simulator.events.startMonth')"
-                    @update:model-value="ev.startMonth = Math.max(1, toNumber($event, 1))"
+                    @update:model-value="ev.startMonth = clampNumber($event, 1, 60, 1, true)"
                   />
                   <InputField
                     :model-value="ev.durationMonths"
@@ -549,7 +588,7 @@ const endingDelta = computed(() => {
                     size="sm"
                     only-positive
                     :label="$t('analytics.simulator.events.duration')"
-                    @update:model-value="ev.durationMonths = Math.max(1, toNumber($event, 1))"
+                    @update:model-value="ev.durationMonths = clampNumber($event, 1, 60, 1, true)"
                   />
                   <InputField
                     :model-value="ev.incomeDropPct"
@@ -557,7 +596,7 @@ const endingDelta = computed(() => {
                     size="sm"
                     only-positive
                     :label="$t('analytics.simulator.events.dropPct')"
-                    @update:model-value="ev.incomeDropPct = Math.min(100, Math.max(0, toNumber($event, 0)))"
+                    @update:model-value="ev.incomeDropPct = clampNumber($event, 0, 100, 0)"
                   />
                 </div>
               </div>

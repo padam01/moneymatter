@@ -283,6 +283,53 @@ const renderChart = () => {
 
     const showArea = visibleSeries.value.length <= 2;
 
+    // Let users find points by moving across the plot area, even when markers
+    // are small or multiple receipts overlap on the same day. Placed behind
+    // marks so direct hovering/clicking on circles still works.
+    const findNearestUnitPoint = (event: MouseEvent | PointerEvent) => {
+      const [pointerX, pointerY] = d3.pointer(event, g.node());
+      let nearest: {
+        series: (typeof visibleSeries.value)[number];
+        point: ReceiptAnalyticsPoint;
+        x: number;
+        score: number;
+      } | null = null;
+      for (const series of visibleSeries.value) {
+        for (const point of series.points) {
+          const x = xScale(new Date(`${point.date}T00:00:00`));
+          const y = yScale(point.value);
+          const score = (pointerX - x) ** 2 + (pointerY - y) ** 2 * 0.35;
+          if (!nearest || score < nearest.score) nearest = { series, point, x, score };
+        }
+      }
+      return nearest;
+    };
+
+    g.append('rect')
+      .attr('width', innerWidth)
+      .attr('height', innerHeight)
+      .attr('fill', 'transparent')
+      .style('pointer-events', 'all')
+      .on('pointermove', (event: PointerEvent) => {
+        const nearest = findNearestUnitPoint(event);
+        if (nearest) {
+          showTooltip({
+            event,
+            seriesLabel: nearest.series.label,
+            color: nearest.series.color,
+            point: nearest.point,
+            crosshairX: nearest.x,
+          });
+        }
+      })
+      .on('click', (event: MouseEvent) => {
+        const nearest = findNearestUnitPoint(event);
+        if (nearest?.point.transactionId) {
+          emit('selectPoint', nearest.point);
+        }
+      })
+      .on('pointerleave', hideTooltip);
+
     for (const [seriesIdx, s] of visibleSeries.value.entries()) {
       if (showArea && s.points.length > 1) {
         const gradId = `receipt-area-grad-${seriesIdx}`;
@@ -351,30 +398,6 @@ const renderChart = () => {
           }
         });
     }
-
-    // Let users find points by moving across the plot area, even when markers
-    // are small or multiple receipts overlap on the same day.
-    g.append('rect')
-      .attr('width', innerWidth)
-      .attr('height', innerHeight)
-      .attr('fill', 'transparent')
-      .style('pointer-events', 'all')
-      .on('pointermove', (event: PointerEvent) => {
-        const [pointerX, pointerY] = d3.pointer(event, g.node());
-        let nearest: { series: (typeof visibleSeries.value)[number]; point: ReceiptAnalyticsPoint; x: number; score: number } | null = null;
-        for (const series of visibleSeries.value) {
-          for (const point of series.points) {
-            const x = xScale(new Date(`${point.date}T00:00:00`));
-            const y = yScale(point.value);
-            const score = (pointerX - x) ** 2 + (pointerY - y) ** 2 * 0.35;
-            if (!nearest || score < nearest.score) nearest = { series, point, x, score };
-          }
-        }
-        if (nearest) {
-          showTooltip({ event, seriesLabel: nearest.series.label, color: nearest.series.color, point: nearest.point, crosshairX: nearest.x });
-        }
-      })
-      .on('pointerleave', hideTooltip);
   } else {
     // Grouped bar chart for totalSpent / quantity
     const uniqueDates = [...new Set(allPoints.map((d) => d.date))].toSorted((a, b) => a.localeCompare(b));
@@ -398,6 +421,50 @@ const renderChart = () => {
           .tickFormat((d) => formatAxisDate({ date: new Date(`${d}T00:00:00`) })),
       )
       .call((sel) => sel.select('.domain').attr('stroke', 'currentColor').attr('stroke-opacity', 0.25));
+
+    const findNearestBarPoint = (event: MouseEvent | PointerEvent) => {
+      const [pointerX, pointerY] = d3.pointer(event, g.node());
+      let nearest: {
+        series: (typeof renderedSeries)[number];
+        point: ReceiptAnalyticsPoint;
+        x: number;
+        score: number;
+      } | null = null;
+      for (const series of renderedSeries) {
+        for (const point of series.points) {
+          const x = (x0(point.date) ?? 0) + (x1(series.key) ?? 0) + x1.bandwidth() / 2;
+          const y = yScale(point.value);
+          const score = (pointerX - x) ** 2 + (pointerY - y) ** 2 * 0.35;
+          if (!nearest || score < nearest.score) nearest = { series, point, x, score };
+        }
+      }
+      return nearest;
+    };
+
+    g.append('rect')
+      .attr('width', innerWidth)
+      .attr('height', innerHeight)
+      .attr('fill', 'transparent')
+      .style('pointer-events', 'all')
+      .on('pointermove', (event: PointerEvent) => {
+        const nearest = findNearestBarPoint(event);
+        if (nearest) {
+          showTooltip({
+            event,
+            seriesLabel: nearest.series.label,
+            color: nearest.series.color,
+            point: nearest.point,
+            crosshairX: nearest.x,
+          });
+        }
+      })
+      .on('click', (event: MouseEvent) => {
+        const nearest = findNearestBarPoint(event);
+        if (nearest?.point.transactionId) {
+          emit('selectPoint', nearest.point);
+        }
+      })
+      .on('pointerleave', hideTooltip);
 
     for (const s of renderedSeries) {
       g.selectAll(null)
@@ -442,28 +509,6 @@ const renderChart = () => {
           }
         });
     }
-
-    g.append('rect')
-      .attr('width', innerWidth)
-      .attr('height', innerHeight)
-      .attr('fill', 'transparent')
-      .style('pointer-events', 'all')
-      .on('pointermove', (event: PointerEvent) => {
-        const [pointerX, pointerY] = d3.pointer(event, g.node());
-        let nearest: { series: (typeof renderedSeries)[number]; point: ReceiptAnalyticsPoint; x: number; score: number } | null = null;
-        for (const series of renderedSeries) {
-          for (const point of series.points) {
-            const x = (x0(point.date) ?? 0) + (x1(series.key) ?? 0) + x1.bandwidth() / 2;
-            const y = yScale(point.value);
-            const score = (pointerX - x) ** 2 + (pointerY - y) ** 2 * 0.35;
-            if (!nearest || score < nearest.score) nearest = { series, point, x, score };
-          }
-        }
-        if (nearest) {
-          showTooltip({ event, seriesLabel: nearest.series.label, color: nearest.series.color, point: nearest.point, crosshairX: nearest.x });
-        }
-      })
-      .on('pointerleave', hideTooltip);
   }
 };
 

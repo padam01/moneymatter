@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 export interface IbkrFlexTrade {
   externalKey: string;
   symbol: string;
@@ -106,7 +108,7 @@ function parseAttributes(rawAttrs: string): Record<string, string> {
 }
 
 function extractElements(xml: string, tagName: string): Array<Record<string, string>> {
-  const regex = new RegExp(`<${tagName}\\b([^>]*?)(?:/>|>[\\s\\S]*?</${tagName}>)`, 'g');
+  const regex = new RegExp(`<${tagName}(?=[\\s/>])((?:[^>"']|"[^"]*"|'[^']*')*?)(?:/>|>)`, 'g');
   const results: Array<Record<string, string>> = [];
   let match: RegExpExecArray | null;
   while ((match = regex.exec(xml)) !== null) {
@@ -116,7 +118,7 @@ function extractElements(xml: string, tagName: string): Array<Record<string, str
 }
 
 function extractTextTag(xml: string, tagName: string): string | undefined {
-  const regex = new RegExp(`<${tagName}\\b[^>]*>([\\s\\S]*?)</${tagName}>`, 'i');
+  const regex = new RegExp(`<${tagName}(?=[\\s>])(?:[^>"']|"[^"]*"|'[^']*')*>([\\s\\S]*?)</${tagName}>`, 'i');
   const match = regex.exec(xml);
   return match?.[1] ? decodeXmlEntities(match[1].trim()) : undefined;
 }
@@ -130,7 +132,7 @@ function extractTextTag(xml: string, tagName: string): string | undefined {
 export function normalizeIbkrDateTime(raw: string | undefined, fallbackDate?: string): {
   isoDateTime: string;
   dateOnly: string;
-} {
+} | null {
   const source = (raw || fallbackDate || '').trim();
   const compactMatch = /^(\d{4})(\d{2})(\d{2})(?:[;T,\s]+(\d{2}):?(\d{2}):?(\d{2}))?/.exec(source);
   if (compactMatch) {
@@ -146,8 +148,7 @@ export function normalizeIbkrDateTime(raw: string | undefined, fallbackDate?: st
     return { dateOnly, isoDateTime: `${dateOnly}T${hh}:${mm}:${ss}.000Z` };
   }
 
-  const today = new Date().toISOString().slice(0, 10);
-  return { dateOnly: today, isoDateTime: `${today}T00:00:00.000Z` };
+  return null;
 }
 
 function isSummaryLevel(levelOfDetail: string | null | undefined): boolean {
@@ -194,12 +195,32 @@ export function parseIbkrFlexStatementXml(xml: string): ParsedIbkrFlexStatement 
     const symbol = attrs.symbol || '';
     if (!symbol) continue;
 
-    const { isoDateTime, dateOnly } = normalizeIbkrDateTime(
+    const normalizedDate = normalizeIbkrDateTime(
       attrs.dateTime || (attrs.tradeDate && attrs.tradeTime ? `${attrs.tradeDate};${attrs.tradeTime}` : attrs.tradeDate),
       attrs.reportDate,
     );
+    if (!normalizedDate) continue;
+    const { isoDateTime, dateOnly } = normalizedDate;
 
-    const uniqueId = attrs.tradeID || attrs.ibExecID || attrs.transactionID || `${dateOnly}:${symbol}:${buySell}:${attrs.quantity}:${attrs.tradePrice}:${i}`;
+    const uniqueId =
+      attrs.tradeID ||
+      attrs.ibExecID ||
+      attrs.transactionID ||
+      createHash('sha256')
+        .update(
+          [
+            isoDateTime,
+            symbol,
+            buySell,
+            attrs.quantity || '',
+            attrs.tradePrice || '',
+            attrs.proceeds || '',
+            attrs.ibCommission || '',
+            attrs.currency || '',
+          ].join('|'),
+        )
+        .digest('hex')
+        .slice(0, 24);
     const rawAssetCategory = (attrs.assetCategory || attrs.assetClass || '').toUpperCase();
     const looksLikeFxPair = /^[A-Z]{3}\.[A-Z]{3}$/.test(symbol) && !attrs.isin && !attrs.cusip;
     const assetCategory = rawAssetCategory || (looksLikeFxPair ? 'CASH' : 'STK');
@@ -237,9 +258,24 @@ export function parseIbkrFlexStatementXml(xml: string): ParsedIbkrFlexStatement 
     const type = attrs.type || '';
     if (!type) continue;
 
-    const { isoDateTime, dateOnly } = normalizeIbkrDateTime(attrs.dateTime || attrs.reportDate, attrs.settleDate);
+    const normalizedDate = normalizeIbkrDateTime(attrs.dateTime || attrs.reportDate, attrs.settleDate);
+    if (!normalizedDate) continue;
+    const { isoDateTime, dateOnly } = normalizedDate;
     const uniqueId =
-      attrs.transactionID || `${dateOnly}:${type}:${attrs.currency || ''}:${attrs.amount || '0'}:${attrs.symbol || ''}:${i}`;
+      attrs.transactionID ||
+      createHash('sha256')
+        .update(
+          [
+            isoDateTime,
+            type,
+            attrs.currency || '',
+            attrs.amount || '0',
+            attrs.symbol || '',
+            attrs.description || '',
+          ].join('|'),
+        )
+        .digest('hex')
+        .slice(0, 24);
 
     cashTransactions.push({
       externalKey: `cash:${uniqueId}`,
@@ -284,8 +320,8 @@ export function parseIbkrFlexStatementXml(xml: string): ParsedIbkrFlexStatement 
 
   return {
     accountId: firstStatement?.accountId || null,
-    fromDate: firstStatement?.fromDate ? normalizeIbkrDateTime(firstStatement.fromDate).dateOnly : null,
-    toDate: firstStatement?.toDate ? normalizeIbkrDateTime(firstStatement.toDate).dateOnly : null,
+    fromDate: firstStatement?.fromDate ? (normalizeIbkrDateTime(firstStatement.fromDate)?.dateOnly ?? null) : null,
+    toDate: firstStatement?.toDate ? (normalizeIbkrDateTime(firstStatement.toDate)?.dateOnly ?? null) : null,
     trades,
     cashTransactions,
     openPositions,

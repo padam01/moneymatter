@@ -53,5 +53,4 @@ export const runIbkrSyncController = createController(
     const result = await syncIbkrPortfolio({ userId: user.id, portfolioId: params.id });
     return { data: result };
   },
-  { inBackground: true },
 );

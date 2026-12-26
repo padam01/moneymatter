@@ -6,6 +6,7 @@ import {
   type ReceiptProductNameLanguage,
   type RecordId,
 } from '@bt/shared/types';
+import { getCurrencyDecimals } from '@common/lib/currency-precision';
 import { t } from '@i18n/index';
 import { ValidationError } from '@js/errors';
 import { logger } from '@js/utils/logger';
@@ -25,7 +26,7 @@ import { detectMimeType } from '@services/attachments/attachments.service';
 import { resolveAiExtractionFailure } from '@services/import-export/core/ai-extraction-failure';
 import { extractTextFromFile } from '@services/import-export/statement-parser';
 import { normalizeOptionalBrand, normalizeProductText } from '@services/receipt-items/normalize-text';
-import { normalizeQuantityAndUnit } from '@services/receipt-items/normalize-units';
+import { normalizeReceiptItemQuantity } from '@services/receipt-items/normalize-units';
 import { getUserSettings } from '@services/user-settings/get-user-settings';
 import { type FilePart, Output, type TextPart, generateText } from 'ai';
 import { Op } from 'sequelize';
@@ -104,6 +105,12 @@ async function renderPdfPages({ bytes }: { bytes: Buffer }): Promise<FilePart[]>
     isEvalSupported: false,
   } as Parameters<typeof getDocumentProxy>[1]);
   try {
+    if (pdf.numPages > MAX_SCANNED_PDF_PAGES) {
+      logger.warn('[Receipt Items] Scanned PDF exceeds max pages; truncating', {
+        totalPages: pdf.numPages,
+        maxPages: MAX_SCANNED_PDF_PAGES,
+      });
+    }
     const pages: FilePart[] = [];
     for (let pageNumber = 1; pageNumber <= Math.min(pdf.numPages, MAX_SCANNED_PDF_PAGES); pageNumber++) {
       const png = await renderPageAsImage(pdf, pageNumber, { canvasImport: () => import('@napi-rs/canvas'), scale: 2 });
@@ -346,11 +353,12 @@ export async function extractReceiptItems({
             ? alias.defaultPackageUnit
             : item.packageUnit;
 
-      const { normalizedQuantity, normalizedUnit } = normalizeQuantityAndUnit({
+      const { normalizedQuantity, normalizedUnit } = normalizeReceiptItemQuantity({
         quantity,
         unit: item.unit,
         packageSize: effectivePackageSize,
         packageUnit: effectivePackageUnit,
+        rawName,
       });
 
       const rawDiscount =
@@ -407,44 +415,69 @@ export async function extractReceiptItems({
   const absTxTotal = transactionTotal !== null ? Math.abs(transactionTotal) : null;
 
   // Auto-scale foreign-currency invoices (e.g. EUR/USD/PLN receipt against HUF/USD transaction)
-  // when the detected receipt currency differs from the transaction currency, or as a fallback
-  // when the extracted sum differs from the transaction total by >= 5x.
+  // only when the detected receipt currency differs from the transaction currency.
   const receiptCurrency = answer.currency?.trim().toUpperCase() || null;
   const txCurrency = transactionCurrency?.trim().toUpperCase() || null;
   const currencyDiffers = Boolean(receiptCurrency && txCurrency && receiptCurrency !== txCurrency);
 
-  if (absTxTotal !== null && absTxTotal > 0 && itemsTotal > 0 && items.length > 0) {
+  if (absTxTotal !== null && absTxTotal > 0 && itemsTotal > 0 && items.length > 0 && currencyDiffers) {
     const ratio = absTxTotal / itemsTotal;
-    if (currencyDiffers || ratio >= 5 || ratio <= 0.2) {
-      const scaleMoney = (val: number | null): number | null =>
-        val !== null ? Number((val * ratio).toFixed(2)) : null;
+    let decimals = 2;
+    if (txCurrency) {
+      try {
+        decimals = await getCurrencyDecimals({ userId, code: txCurrency });
+      } catch {
+        decimals = 2;
+      }
+    }
+    const minUnit = Math.pow(10, -decimals);
+    const scaleMoney = (val: number | null): number | null =>
+      val !== null ? Number((val * ratio).toFixed(decimals)) : null;
 
-      let scaledSum = 0;
-      for (let i = 0; i < items.length; i++) {
-        const item = items[i]!;
-        const isLast = i === items.length - 1;
-        const scaledTotal = isLast
-          ? Number(Math.max(0.01, absTxTotal - scaledSum).toFixed(2))
-          : Number((item.totalPrice * ratio).toFixed(2));
-        scaledSum += scaledTotal;
-        item.totalPrice = scaledTotal;
-        item.unitPrice =
-          item.quantity > 0 ? Number((scaledTotal / item.quantity).toFixed(4)) : scaledTotal;
+    let scaledSum = 0;
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i]!;
+      const isLast = i === items.length - 1;
+      const scaledTotal = isLast
+        ? Number(Math.max(minUnit, absTxTotal - scaledSum).toFixed(decimals))
+        : Number((item.totalPrice * ratio).toFixed(decimals));
+      scaledSum += scaledTotal;
+      item.totalPrice = scaledTotal;
+      item.unitPrice = item.quantity > 0 ? Number((scaledTotal / item.quantity).toFixed(4)) : scaledTotal;
+      if (isLast) {
+        const scaledDiscount = scaleMoney(item.discountAmount);
+        if (scaledDiscount !== null && scaledDiscount > 0) {
+          item.discountAmount = scaledDiscount;
+          item.originalTotalPrice = Number((scaledTotal + scaledDiscount).toFixed(decimals));
+        } else if (item.originalTotalPrice !== null) {
+          const scaledOrig = scaleMoney(item.originalTotalPrice);
+          item.originalTotalPrice = scaledOrig !== null && scaledOrig > scaledTotal ? scaledOrig : null;
+          item.discountAmount =
+            item.originalTotalPrice !== null
+              ? Number(Math.max(0, item.originalTotalPrice - scaledTotal).toFixed(decimals))
+              : null;
+        }
+      } else {
         item.originalTotalPrice = scaleMoney(item.originalTotalPrice);
-        item.originalUnitPrice = scaleMoney(item.originalUnitPrice);
         item.discountAmount = scaleMoney(item.discountAmount);
       }
-
-      logger.info('[Receipt Items] Scaled foreign-currency items to transaction total', {
-        userId,
-        receiptCurrency,
-        transactionCurrency: txCurrency,
-        originalItemsTotal: itemsTotal,
-        transactionTotal: absTxTotal,
-        ratio: Number(ratio.toFixed(4)),
-      });
-      itemsTotal = Number(items.reduce((sum, item) => sum + item.totalPrice, 0).toFixed(4));
+      item.originalUnitPrice =
+        item.originalTotalPrice !== null
+          ? item.quantity > 0
+            ? Number((item.originalTotalPrice / item.quantity).toFixed(4))
+            : item.originalTotalPrice
+          : null;
     }
+
+    logger.info('[Receipt Items] Scaled foreign-currency items to transaction total', {
+      userId,
+      receiptCurrency,
+      transactionCurrency: txCurrency,
+      originalItemsTotal: itemsTotal,
+      transactionTotal: absTxTotal,
+      ratio: Number(ratio.toFixed(4)),
+    });
+    itemsTotal = Number(items.reduce((sum, item) => sum + item.totalPrice, 0).toFixed(4));
   }
 
   const totalMismatch = absTxTotal !== null && Math.abs(itemsTotal - absTxTotal) > TOTAL_MISMATCH_TOLERANCE;

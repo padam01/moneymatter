@@ -16,6 +16,19 @@ export const updateReceiptItemTool = defineTool({
     brand: z.string().trim().max(120).nullable().optional().describe('Brand name, or null to clear.'),
     quantity: z.number().positive().optional().describe('Quantity printed on receipt.'),
     unit: z.string().trim().max(32).nullable().optional().describe('Printed unit (e.g. db, pcs, kg, l), or null.'),
+    packageSize: z
+      .number()
+      .positive()
+      .nullable()
+      .optional()
+      .describe('Per-item package size (e.g. 500 for 500g), or null to clear.'),
+    packageUnit: z
+      .string()
+      .trim()
+      .max(32)
+      .nullable()
+      .optional()
+      .describe('Per-item package unit (e.g. g, ml), or null to clear.'),
     normalizedQuantity: z
       .number()
       .positive()
@@ -51,6 +64,8 @@ export const updateReceiptItemTool = defineTool({
       brand: args.brand,
       quantity: args.quantity,
       unit: args.unit,
+      packageSize: args.packageSize,
+      packageUnit: args.packageUnit,
       normalizedQuantity: args.normalizedQuantity,
       unitPrice: args.unitPrice,
       totalPrice: args.totalPrice,

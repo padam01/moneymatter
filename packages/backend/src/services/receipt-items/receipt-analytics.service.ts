@@ -929,7 +929,7 @@ export async function getReceiptItemsAnalytics({
       : useInferred
         ? inferred.normalizedUnit
         : inferred.normalizedUnit ?? (row.normalizedQuantity ? productDefaultUnit : null);
-    const effectiveUnitPrice = effectiveQuantity > 0 ? unitBasisSpent / effectiveQuantity : unitBasisSpent;
+    const effectiveUnitPrice = effectiveQuantity > 0 ? unitBasisSpent / effectiveQuantity : 0;
     const txDate = tx.time instanceof Date ? tx.time : new Date(tx.time);
 
     return {
@@ -981,8 +981,10 @@ export async function getReceiptItemsAnalytics({
       entries: group.entries,
       defaultUnit: group.defaultUnit,
     });
-    if (excluded.length > 0 || detectedUnits.length > 1) {
+    if (excluded.length > 0) {
       excludedFromUnitPriceCount += excluded.length;
+    }
+    if (detectedUnits.length > 1) {
       unitWarnings.push({
         productId,
         productName: group.productName,
@@ -998,8 +1000,8 @@ export async function getReceiptItemsAnalytics({
   const singleProductPartition =
     productIds?.length === 1
       ? partitionEntriesByProductUnit({
-          entries: normalizedRows,
-          defaultUnit: normalizedRows[0]?.productDefaultUnit ?? null,
+          entries: priceAnalyticsRows,
+          defaultUnit: priceAnalyticsRows[0]?.productDefaultUnit ?? null,
         })
       : null;
   const compatibleSeriesRows =

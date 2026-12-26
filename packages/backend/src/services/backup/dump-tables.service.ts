@@ -60,20 +60,23 @@ const isRow = (value: unknown): value is Row => isPlainObject(value);
  * `connections` from the legacy data alone. Never throws.
  */
 export function stripConnectionKeys({ settings }: { settings: unknown }): unknown {
-  if (!isRow(settings) || !isRow(settings.ai)) return settings;
+  if (!isRow(settings)) return settings;
 
-  const ai = omit(settings.ai, ['apiKeys', 'customEndpoints']);
-  if (ai.connections == null) return { ...settings, ai };
+  const base = 'googleMapsApiKey' in settings ? omit(settings, 'googleMapsApiKey') : settings;
+  if (!isRow(base.ai)) return base;
+
+  const ai = omit(base.ai, ['apiKeys', 'customEndpoints']);
+  if (ai.connections == null) return { ...base, ai };
   if (!Array.isArray(ai.connections)) {
     // Fail closed: a shape this can't walk entry by entry might carry ciphertext.
     logger.warn('stripConnectionKeys: settings.ai.connections is not an array; dropping the ai block');
-    return omit(settings, 'ai');
+    return omit(base, 'ai');
   }
 
   const invalidatedAt = new Date().toISOString();
   const lastError = t({
     key: 'ai.connectionKeyNotInBackup',
-    locale: typeof settings.locale === 'string' ? settings.locale : undefined,
+    locale: typeof base.locale === 'string' ? base.locale : undefined,
   });
   const connections = ai.connections.map((connection: unknown) =>
     isRow(connection) && 'keyEncrypted' in connection
@@ -81,7 +84,7 @@ export function stripConnectionKeys({ settings }: { settings: unknown }): unknow
       : connection,
   );
 
-  return { ...settings, ai: { ...ai, connections } };
+  return { ...base, ai: { ...ai, connections } };
 }
 
 function stripAiKeys({ rows }: { rows: Row[] }): void {

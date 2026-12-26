@@ -1,4 +1,4 @@
-import { Unauthorized } from '@js/errors';
+import { BadRequestError, Unauthorized } from '@js/errors';
 import TransactionWebhooks from '@models/transaction-webhooks.model';
 import crypto from 'node:crypto';
 
@@ -120,11 +120,21 @@ export const generateScriptableWidgetJs = async ({
     layoutParam && VALID_LAYOUTS.has(layoutParam) ? (layoutParam as WidgetLayout) : 'auto';
   const theme = THEMES[themeKey];
 
+  let parsedOrigin: URL;
+  try {
+    parsedOrigin = new URL(origin);
+  } catch {
+    throw new BadRequestError({ message: 'Invalid widget origin URL' });
+  }
+  if (parsedOrigin.protocol !== 'http:' && parsedOrigin.protocol !== 'https:') {
+    throw new BadRequestError({ message: 'Invalid widget origin protocol' });
+  }
+
   const query = new URLSearchParams();
   if (fieldsParam?.trim()) query.set('fields', fieldsParam.trim());
   if (timezoneParam?.trim()) query.set('tz', timezoneParam.trim());
   const qs = query.toString();
-  const summaryUrl = `${origin.replace(/\/+$/, '')}/api/v1/webhooks/summary/${rawToken}${qs ? `?${qs}` : ''}`;
+  const summaryUrl = `${parsedOrigin.origin}/api/v1/webhooks/summary/${encodeURIComponent(rawToken)}${qs ? `?${qs}` : ''}`;
 
   return `(async function () {
   const SUMMARY_URL = ${JSON.stringify(summaryUrl)};

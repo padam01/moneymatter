@@ -9,6 +9,7 @@ import InputField from '@/components/fields/input-field.vue';
 import { Button } from '@/components/lib/ui/button';
 import { Callout } from '@/components/lib/ui/callout';
 import { Card } from '@/components/lib/ui/card';
+import { notifyMutationError } from '@/composable/data-queries/use-invalidating-mutation';
 import { useFormatCurrency } from '@/composable/formatters';
 import { useWorkHours } from '@/composable/use-work-hours';
 import { ROUTES_NAMES } from '@/routes';
@@ -28,7 +29,7 @@ import { useRouter } from 'vue-router';
 
 const { t } = useI18n();
 const router = useRouter();
-const { formatBaseCurrency } = useFormatCurrency();
+const { formatBaseCurrency, formatAmountByCurrencyCode } = useFormatCurrency();
 const { formatWorkHours } = useWorkHours();
 const queryClient = useQueryClient();
 
@@ -63,16 +64,19 @@ const createMutation = useMutation({
     note.value = '';
     invalidate();
   },
+  onError: (error) => notifyMutationError({ error, fallbackKey: 'errors.api.unexpectedError' }),
 });
 
 const resolveMutation = useMutation({
   mutationFn: resolveCoolingOffItem,
   onSuccess: invalidate,
+  onError: (error) => notifyMutationError({ error, fallbackKey: 'errors.api.unexpectedError' }),
 });
 
 const deleteMutation = useMutation({
   mutationFn: deleteCoolingOffItem,
   onSuccess: invalidate,
+  onError: (error) => notifyMutationError({ error, fallbackKey: 'errors.api.unexpectedError' }),
 });
 
 const openInSimulator = (item: { name: string; amount: number }) => {
@@ -240,8 +244,8 @@ const formatCountdown = (unlockAt: string): { unlocked: boolean; label: string }
               <div>
                 <div class="font-semibold">{{ item.name }}</div>
                 <div class="text-muted-foreground text-xs">
-                  {{ formatBaseCurrency(item.amount) }}
-                  <span v-if="formatWorkHours(item.amount)">
+                  {{ formatAmountByCurrencyCode({ amount: item.amount, currencyCode: item.currencyCode }) }}
+                  <span v-if="item.currencyCode === data.currencyCode && formatWorkHours(item.amount)">
                     · {{ formatWorkHours(item.amount) }}
                   </span>
                 </div>
@@ -291,6 +295,7 @@ const formatCountdown = (unlockAt: string): { unlocked: boolean; label: string }
                 size="icon-sm"
                 variant="ghost"
                 class="ml-auto"
+                :disabled="deleteMutation.isPending.value"
                 @click="deleteMutation.mutate({ id: item.id })"
               >
                 <Trash2Icon class="size-3.5" />
@@ -321,8 +326,15 @@ const formatCountdown = (unlockAt: string): { unlocked: boolean; label: string }
               </span>
             </div>
             <div class="flex items-center gap-2">
-              <span class="font-semibold">{{ formatBaseCurrency(item.amount) }}</span>
-              <Button size="icon-sm" variant="ghost" @click="deleteMutation.mutate({ id: item.id })">
+              <span class="font-semibold">
+                {{ formatAmountByCurrencyCode({ amount: item.amount, currencyCode: item.currencyCode }) }}
+              </span>
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                :disabled="deleteMutation.isPending.value"
+                @click="deleteMutation.mutate({ id: item.id })"
+              >
                 <Trash2Icon class="size-3.5" />
               </Button>
             </div>

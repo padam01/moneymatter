@@ -167,7 +167,7 @@ def decode_mime_header(value: Optional[str]) -> str:
                 decoded.append(chunk.decode("utf-8", errors="replace"))
         else:
             decoded.append(str(chunk))
-    return " ".join(s.strip() for s in decoded if s).strip()
+    return "".join(decoded).strip()
 
 
 def split_csv_env(name: str, default: str = "") -> list[str]:
@@ -175,22 +175,25 @@ def split_csv_env(name: str, default: str = "") -> list[str]:
     return [strip_accents_lower(item.strip()) for item in raw.split(",") if item.strip()]
 
 
-def load_seen(state_file: Path) -> set[str]:
+def load_seen(state_file: Path) -> dict[str, None]:
     if not state_file.is_file():
-        return set()
+        return {}
     try:
         data = json.loads(state_file.read_text(encoding="utf-8"))
         if isinstance(data, list):
-            return set(str(x) for x in data)
+            return dict.fromkeys(str(x) for x in data)
     except Exception as exc:
         print(f"[warn] Could not read state file {state_file}: {exc}", file=sys.stderr)
-    return set()
+    return {}
 
 
-def save_seen(state_file: Path, seen: set[str]) -> None:
+def save_seen(state_file: Path, seen: dict[str, None]) -> None:
     state_file.parent.mkdir(parents=True, exist_ok=True)
-    # Keep last 4000 keys to prevent unbounded growth across multiple accounts
-    trimmed = sorted(seen)[-4000:]
+    # Keep last 4000 keys in insertion order to prevent unbounded growth across multiple accounts
+    if len(seen) > 4000:
+        for old_key in list(seen.keys())[:-4000]:
+            seen.pop(old_key, None)
+    trimmed = list(seen.keys())[-4000:]
     tmp = state_file.with_suffix(".tmp")
     tmp.write_text(json.dumps(trimmed, indent=2), encoding="utf-8")
     tmp.replace(state_file)
@@ -307,16 +310,23 @@ def upload_attachment(
 def open_imap_connection(account: ImapAccount, insecure_tls: bool) -> imaplib.IMAP4:
     ctx = ssl._create_unverified_context() if insecure_tls else ssl.create_default_context()
     if account.starttls:
-        client = imaplib.IMAP4(account.host, account.port)
-        client.starttls(ssl_context=ctx)
+        client = imaplib.IMAP4(account.host, account.port, timeout=30)
+        try:
+            client.starttls(ssl_context=ctx)
+        except Exception:
+            try:
+                client.shutdown()
+            except Exception:
+                pass
+            raise
         return client
-    return imaplib.IMAP4_SSL(account.host, account.port, ssl_context=ctx)
+    return imaplib.IMAP4_SSL(account.host, account.port, ssl_context=ctx, timeout=30)
 
 
 def scan_account(
     account: ImapAccount,
     endpoint_url: str,
-    seen: set[str],
+    seen: dict[str, None],
     state_file: Path,
     since_date: str,
     max_messages: int,
@@ -381,37 +391,46 @@ def scan_account(
                     skipped += 1
                     continue
 
+                email_had_upload = False
+                email_had_error = False
+                ext_by_mime = {
+                    "application/pdf": ".pdf",
+                    "image/jpeg": ".jpg",
+                    "image/png": ".png",
+                    "image/webp": ".webp",
+                }
+
                 for part in msg.walk():
-                    raw_filename = decode_mime_header(part.get_filename())
-                    if not raw_filename:
+                    if part.is_multipart():
                         continue
                     disp = (part.get("Content-Disposition") or "").strip().lower()
                     content_id = (part.get("Content-ID") or "").strip()
                     # Skip inline email assets (logos, tracking pixels, signatures, SimplePay autoImage-*).
                     if disp.startswith("inline") or (content_id and not disp.startswith("attachment")):
                         continue
-                    if raw_filename.lower().startswith("autoimage-"):
-                        continue
-                    if not filename_matches_filters(
-                        raw_filename, exclude_filename_keywords, require_filename_keywords
-                    ):
-                        skipped += 1
-                        continue
-                    ext = Path(raw_filename).suffix.lower()
-                    ctype_hdr = (part.get_content_type() or "").lower()
-                    if ext not in ALLOWED_EXTENSIONS and ctype_hdr not in ALLOWED_MIME_TYPES:
+
+                    raw_filename = decode_mime_header(part.get_filename())
+                    if raw_filename and raw_filename.lower().startswith("autoimage-"):
                         continue
 
                     payload = part.get_payload(decode=True)
                     if not payload:
                         continue
                     if len(payload) > MAX_FILE_BYTES:
-                        print(f"[account={account.label}] [skip] Too large ({len(payload)} bytes): {raw_filename}")
+                        print(f"[account={account.label}] [skip] Too large ({len(payload)} bytes): {raw_filename or '<unnamed>'}")
                         continue
 
                     detected_mime = detect_mime_from_bytes(payload)
                     if not detected_mime:
-                        print(f"[account={account.label}] [skip] Unsupported magic bytes: {raw_filename}")
+                        if raw_filename:
+                            print(f"[account={account.label}] [skip] Unsupported magic bytes: {raw_filename}")
+                        continue
+
+                    effective_filename = raw_filename or f"receipt{ext_by_mime[detected_mime]}"
+                    if not filename_matches_filters(
+                        effective_filename, exclude_filename_keywords, require_filename_keywords
+                    ):
+                        skipped += 1
                         continue
                     if pdf_only and detected_mime != "application/pdf":
                         continue
@@ -419,8 +438,9 @@ def scan_account(
                         continue
 
                     # Shared across accounts so forwarded copies of the same invoice are uploaded only once
+                    payload_hash = hashlib.sha256(payload).hexdigest()
                     dedup_key = hashlib.sha256(
-                        f"{message_id}::{raw_filename.lower()}::{len(payload)}".encode("utf-8")
+                        f"{message_id}::{effective_filename.lower()}::{len(payload)}::{payload_hash}".encode("utf-8")
                     ).hexdigest()[:24]
                     if dedup_key in seen:
                         skipped += 1
@@ -428,38 +448,48 @@ def scan_account(
 
                     if dry_run:
                         print(
-                            f"[account={account.label}] [dry-run] Would upload: {raw_filename} "
+                            f"[account={account.label}] [dry-run] Would upload: {effective_filename} "
                             f"({detected_mime}, {len(payload)}B) | {subject} | {sender}"
                         )
                         uploaded += 1
                         continue
 
-                    code, resp_text = upload_attachment(
-                        endpoint_url=endpoint_url,
-                        payload=payload,
-                        mime_type=detected_mime,
-                        filename=raw_filename,
-                        subject=subject,
-                        sender=sender,
-                        message_id=message_id,
-                        iso_date=iso_date,
-                        auto_extract=auto_extract,
-                        insecure_tls=insecure_tls,
-                    )
-                    print(f"[account={account.label}] [ok] HTTP {code} {raw_filename} -> {resp_text[:180]}")
-                    seen.add(dedup_key)
-                    save_seen(state_file, seen)
-                    uploaded += 1
+                    try:
+                        code, resp_text = upload_attachment(
+                            endpoint_url=endpoint_url,
+                            payload=payload,
+                            mime_type=detected_mime,
+                            filename=effective_filename,
+                            subject=subject,
+                            sender=sender,
+                            message_id=message_id,
+                            iso_date=iso_date,
+                            auto_extract=auto_extract,
+                            insecure_tls=insecure_tls,
+                        )
+                        print(f"[account={account.label}] [ok] HTTP {code} {effective_filename} -> {resp_text[:180]}")
+                        seen[dedup_key] = None
+                        save_seen(state_file, seen)
+                        uploaded += 1
+                        email_had_upload = True
+                    except urllib.error.HTTPError as exc:
+                        err_body = exc.read().decode("utf-8", errors="replace")[:200]
+                        print(
+                            f"[account={account.label}] [error] Upload failed HTTP {exc.code}: {err_body}",
+                            file=sys.stderr,
+                        )
+                        errors += 1
+                        email_had_error = True
+                    except Exception as exc:
+                        print(
+                            f"[account={account.label}] [error] Failed attachment {effective_filename}: {exc}",
+                            file=sys.stderr,
+                        )
+                        errors += 1
+                        email_had_error = True
 
-                    if mark_seen:
-                        client.store(num, "+FLAGS", "\\Seen")
-            except urllib.error.HTTPError as exc:
-                err_body = exc.read().decode("utf-8", errors="replace")[:200]
-                print(
-                    f"[account={account.label}] [error] Upload failed HTTP {exc.code}: {err_body}",
-                    file=sys.stderr,
-                )
-                errors += 1
+                if mark_seen and email_had_upload and not email_had_error:
+                    client.store(num, "+FLAGS", "\\Seen")
             except Exception as exc:
                 print(f"[account={account.label}] [error] Failed email {num!r}: {exc}", file=sys.stderr)
                 errors += 1

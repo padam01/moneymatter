@@ -24,7 +24,10 @@ export function getOtpEntryReferenceTime({
   const hour = Number(hourText);
   const minute = Number(minuteText);
 
-  if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59) return null;
+  const maxYear = new Date().getUTCFullYear() + 1;
+  if (year < 2000 || year > maxYear || month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59) {
+    return null;
+  }
 
   const wallClockMs = Date.UTC(year, month - 1, day, hour, minute);
   const checkDate = new Date(wallClockMs);

@@ -24,6 +24,7 @@ export const CURRENCY_CODE_COLUMNS: readonly CurrencyCodeColumnSpec[] = [
   { table: 'Currencies', column: 'code' },
   { table: 'Accounts', column: 'currencyCode' },
   { table: 'BudgetPlans', column: 'currencyCode' },
+  { table: 'CoolingOffItems', column: 'currencyCode' },
   { table: 'ExchangeRates', column: 'baseCode' },
   { table: 'ExchangeRates', column: 'quoteCode' },
   { table: 'Goals', column: 'currencyCode' },

@@ -8,15 +8,22 @@ import { INVESTMENT_TRANSACTION_CATEGORY } from '@bt/shared/types/investments';
 import { findOrThrowNotFound } from '@common/utils/find-or-throw-not-found';
 import { decryptToken, encryptToken } from '@common/utils/encryption';
 import { t } from '@i18n/index';
+import { ConflictError, ValidationError } from '@js/errors';
 import { logger } from '@js/utils';
+import { connection as database } from '@models/connection';
+import InvestmentTransaction from '@models/investments/investment-transaction.model';
 import PortfolioBalances from '@models/investments/portfolio-balances.model';
 import PortfolioSyncConnections from '@models/investments/portfolio-sync-connections.model';
 import PortfolioSyncEntries from '@models/investments/portfolio-sync-entries.model';
+import PortfolioTransfers from '@models/investments/portfolio-transfers.model';
 import Portfolios from '@models/investments/portfolios.model';
 import { directCashTransaction, exchangeCurrency } from '@services/investments/portfolios/transfers';
 import { createInvestmentTransaction } from '@services/investments/transactions/create.service';
 import { ensureUserCurrencyConnected } from '@services/sharing/auth/ensure-currency-connected.service';
 import { Big } from 'big.js';
+import { Op } from 'sequelize';
+
+const activeSyncPortfolios = new Set<string>();
 
 import { fetchIbkrFlexStatementXml } from './flex-web-service';
 import {
@@ -71,7 +78,7 @@ export async function upsertIbkrSyncConnection({
 
   const existing = await PortfolioSyncConnections.findOne({ where: { portfolioId, userId } });
   if (!existing && !payload.flexToken?.trim()) {
-    throw new Error('Flex Web Service token is required when connecting IBKR sync.');
+    throw new ValidationError({ message: 'Flex Web Service token is required when connecting IBKR sync.' });
   }
 
   const flexTokenEncrypted = payload.flexToken?.trim()
@@ -226,7 +233,12 @@ async function applySecurityTrade({
 
   const qtyAbs = new Big(trade.quantity).abs().toFixed(10);
   const priceAbs = new Big(trade.tradePrice).abs().toFixed(10);
-  const feesAbs = new Big(trade.commission).abs().toFixed(10);
+  const commissionAbs = new Big(trade.commission).abs();
+  const hasSeparateFeeCurrency =
+    commissionAbs.gt(0) &&
+    Boolean(trade.commissionCurrency) &&
+    trade.commissionCurrency !== trade.currency;
+  const feesAbs = hasSeparateFeeCurrency ? '0' : commissionAbs.toFixed(10);
   const category = trade.buySell === 'BUY' ? INVESTMENT_TRANSACTION_CATEGORY.buy : INVESTMENT_TRANSACTION_CATEGORY.sell;
 
   const created = await createInvestmentTransaction({
@@ -241,6 +253,20 @@ async function applySecurityTrade({
     name: trade.description ? `IBKR: ${trade.description}` : `IBKR: ${trade.symbol}`,
     settlementCurrencyCode: trade.currency,
   });
+
+  if (hasSeparateFeeCurrency && trade.commissionCurrency) {
+    await ensureUserCurrencyConnected({ userId, currencyCode: trade.commissionCurrency });
+    await directCashTransaction({
+      userId,
+      portfolioId,
+      type: 'withdrawal',
+      amount: commissionAbs.toFixed(10),
+      currencyCode: trade.commissionCurrency,
+      date: trade.dateOnly,
+      description: `IBKR fee (${trade.symbol})`,
+      isAdjustment: false,
+    });
+  }
 
   return created.id;
 }
@@ -266,6 +292,21 @@ async function applyCashTransaction({
     cashTx.symbol &&
     (lowerType.includes('dividend') || lowerType.includes('withholding tax') || lowerType.includes('fee'))
   ) {
+    // Positive tax/fee refunds are cash inflows, not tax/fee deductions.
+    if ((lowerType.includes('withholding tax') || lowerType.includes('fee')) && rawAmount.gt(0)) {
+      const transfer = await directCashTransaction({
+        userId,
+        portfolioId,
+        type: 'deposit',
+        amount: absAmount,
+        currencyCode: cashTx.currency,
+        date: cashTx.dateOnly,
+        description: cashTx.description ? `IBKR (${cashTx.type}): ${cashTx.description}` : `IBKR: ${cashTx.type}`,
+        isAdjustment: false,
+      });
+      return transfer.id;
+    }
+
     const { security } = await resolveIbkrSecurityAndHolding({
       userId,
       portfolioId,
@@ -286,7 +327,7 @@ async function applyCashTransaction({
         ? INVESTMENT_TRANSACTION_CATEGORY.fee
         : rawAmount.gt(0)
           ? INVESTMENT_TRANSACTION_CATEGORY.dividend
-          : INVESTMENT_TRANSACTION_CATEGORY.other;
+          : INVESTMENT_TRANSACTION_CATEGORY.fee;
 
     const created = await createInvestmentTransaction({
       userId,
@@ -325,165 +366,206 @@ export async function syncIbkrPortfolio({
   userId: number;
   portfolioId: string;
 }): Promise<IbkrSyncResult> {
-  const connection = await findOrThrowNotFound({
-    query: PortfolioSyncConnections.findOne({ where: { portfolioId, userId } }),
-    message: 'IBKR sync connection not found.',
-  });
-
-  const summary: IbkrSyncSummary = {
-    tradesImported: 0,
-    cashTransactionsImported: 0,
-    fxImported: 0,
-    cashBalancesReconciled: 0,
-    skippedAlreadySynced: 0,
-    warnings: [],
-  };
+  if (activeSyncPortfolios.has(portfolioId)) {
+    throw new ConflictError({ message: 'IBKR sync is already in progress for this portfolio.' });
+  }
+  activeSyncPortfolios.add(portfolioId);
 
   try {
-    const flexToken = decryptToken(connection.flexTokenEncrypted);
-    const xml = await fetchIbkrFlexStatementXml({ flexToken, queryId: connection.queryId });
-    const parsed = parseIbkrFlexStatementXml(xml);
-
-    const existingEntries = await PortfolioSyncEntries.findAll({
-      where: { connectionId: connection.id },
-      attributes: ['externalKey'],
+    const connection = await findOrThrowNotFound({
+      query: PortfolioSyncConnections.findOne({ where: { portfolioId, userId } }),
+      message: 'IBKR sync connection not found.',
     });
-    const seenKeys = new Set(existingEntries.map((entry) => entry.externalKey));
 
-    // Ensure open position securities exist so holdings & prices are tracked even for older positions.
-    for (const pos of parsed.openPositions) {
-      if (pos.assetCategory === 'CASH') continue;
-      try {
-        await ensureUserCurrencyConnected({ userId, currencyCode: pos.currency });
-        await resolveIbkrSecurityAndHolding({
-          userId,
-          portfolioId,
-          hint: {
-            symbol: pos.symbol,
-            description: pos.description,
-            isin: pos.isin,
-            cusip: pos.cusip,
-            assetCategory: pos.assetCategory,
-            listingExchange: pos.listingExchange,
-            currency: pos.currency,
-          },
-        });
-      } catch (error) {
-        summary.warnings.push(
-          `OpenPosition ${pos.symbol}: ${error instanceof Error ? error.message : String(error)}`,
-        );
-      }
-    }
+    const summary: IbkrSyncSummary = {
+      tradesImported: 0,
+      cashTransactionsImported: 0,
+      fxImported: 0,
+      cashBalancesReconciled: 0,
+      skippedAlreadySynced: 0,
+      warnings: [],
+    };
 
-    // Combine trades and cash transactions chronologically so cash & sell checks stay ordered.
-    type TimelineItem =
-      | { kind: 'trade'; isoDateTime: string; data: IbkrFlexTrade }
-      | { kind: 'cash'; isoDateTime: string; data: IbkrFlexCashTransaction };
+    try {
+      const flexToken = decryptToken(connection.flexTokenEncrypted);
+      const xml = await fetchIbkrFlexStatementXml({ flexToken, queryId: connection.queryId });
+      const parsed = parseIbkrFlexStatementXml(xml);
 
-    const timeline: TimelineItem[] = [
-      ...parsed.trades.map((data) => ({ kind: 'trade' as const, isoDateTime: data.isoDateTime, data })),
-      ...parsed.cashTransactions.map((data) => ({ kind: 'cash' as const, isoDateTime: data.isoDateTime, data })),
-    ].toSorted((a, b) => a.isoDateTime.localeCompare(b.isoDateTime));
+      const existingEntries = await PortfolioSyncEntries.findAll({
+        where: { connectionId: connection.id },
+        attributes: ['externalKey'],
+      });
+      const seenKeys = new Set(existingEntries.map((entry) => entry.externalKey));
 
-    for (const item of timeline) {
-      const key = item.data.externalKey;
-      if (seenKeys.has(key)) {
-        summary.skippedAlreadySynced++;
-        continue;
-      }
-
-      try {
-        if (item.kind === 'trade') {
-          if (item.data.assetCategory === 'CASH') {
-            const targetId = await applyFxTrade({ userId, portfolioId, trade: item.data });
-            await recordSyncEntry({
-              connectionId: connection.id,
-              portfolioId,
-              externalKey: key,
-              entryKind: 'fx',
-              targetId,
-            });
-            seenKeys.add(key);
-            if (targetId) summary.fxImported++;
-          } else {
-            const targetId = await applySecurityTrade({ userId, portfolioId, trade: item.data });
-            await recordSyncEntry({
-              connectionId: connection.id,
-              portfolioId,
-              externalKey: key,
-              entryKind: 'trade',
-              targetId,
-            });
-            seenKeys.add(key);
-            summary.tradesImported++;
-          }
-        } else {
-          const targetId = await applyCashTransaction({ userId, portfolioId, cashTx: item.data });
-          await recordSyncEntry({
-            connectionId: connection.id,
-            portfolioId,
-            externalKey: key,
-            entryKind: 'cash',
-            targetId,
-          });
-          seenKeys.add(key);
-          if (targetId) summary.cashTransactionsImported++;
-        }
-      } catch (error) {
-        const msg = error instanceof Error ? error.message : String(error);
-        summary.warnings.push(`${key}: ${msg}`);
-        logger.warn(`[IBKR Sync] Skipped entry ${key} for portfolio ${portfolioId}: ${msg}`);
-      }
-    }
-
-    // Reconcile ending cash balances against IBKR's CashReportCurrency when available.
-    const reportDate = parsed.toDate || new Date().toISOString().slice(0, 10);
-    for (const cashReport of parsed.cashReportCurrencies) {
-      try {
-        await ensureUserCurrencyConnected({ userId, currencyCode: cashReport.currency });
-        const expected = new Big(cashReport.endingCash);
-        const existingBalance = await PortfolioBalances.findOne({
-          where: { portfolioId, currencyCode: cashReport.currency },
-        });
-        const current = existingBalance ? new Big(existingBalance.availableCash.toDecimalString(10)) : new Big(0);
-        const diff = expected.minus(current);
-
-        if (diff.abs().gt('0.01')) {
-          await directCashTransaction({
+      // Ensure open position securities exist so holdings & prices are tracked even for older positions.
+      for (const pos of parsed.openPositions) {
+        if (pos.assetCategory === 'CASH') continue;
+        try {
+          await ensureUserCurrencyConnected({ userId, currencyCode: pos.currency });
+          await resolveIbkrSecurityAndHolding({
             userId,
             portfolioId,
-            type: diff.gt(0) ? 'deposit' : 'withdrawal',
-            amount: diff.abs().toFixed(10),
-            currencyCode: cashReport.currency,
-            date: reportDate,
-            description: 'IBKR cash balance reconciliation',
-            isAdjustment: true,
+            hint: {
+              symbol: pos.symbol,
+              description: pos.description,
+              isin: pos.isin,
+              cusip: pos.cusip,
+              assetCategory: pos.assetCategory,
+              listingExchange: pos.listingExchange,
+              currency: pos.currency,
+            },
           });
-          summary.cashBalancesReconciled++;
+        } catch (error) {
+          summary.warnings.push(
+            `OpenPosition ${pos.symbol}: ${error instanceof Error ? error.message : String(error)}`,
+          );
         }
-      } catch (error) {
-        summary.warnings.push(
-          `CashReport ${cashReport.currency}: ${error instanceof Error ? error.message : String(error)}`,
-        );
       }
+
+      // Combine trades and cash transactions chronologically so cash & sell checks stay ordered.
+      type TimelineItem =
+        | { kind: 'trade'; isoDateTime: string; data: IbkrFlexTrade }
+        | { kind: 'cash'; isoDateTime: string; data: IbkrFlexCashTransaction };
+
+      const timeline: TimelineItem[] = [
+        ...parsed.trades.map((data) => ({ kind: 'trade' as const, isoDateTime: data.isoDateTime, data })),
+        ...parsed.cashTransactions.map((data) => ({ kind: 'cash' as const, isoDateTime: data.isoDateTime, data })),
+      ].toSorted((a, b) => a.isoDateTime.localeCompare(b.isoDateTime));
+
+      for (const item of timeline) {
+        const key = item.data.externalKey;
+        if (seenKeys.has(key)) {
+          summary.skippedAlreadySynced++;
+          continue;
+        }
+
+        try {
+          let importedKind: 'fx' | 'trade' | 'cash' | null = null;
+          await database.sequelize.transaction(async () => {
+            if (item.kind === 'trade') {
+              if (item.data.assetCategory === 'CASH') {
+                const targetId = await applyFxTrade({ userId, portfolioId, trade: item.data });
+                await recordSyncEntry({
+                  connectionId: connection.id,
+                  portfolioId,
+                  externalKey: key,
+                  entryKind: 'fx',
+                  targetId,
+                });
+                if (targetId) importedKind = 'fx';
+              } else {
+                const targetId = await applySecurityTrade({ userId, portfolioId, trade: item.data });
+                await recordSyncEntry({
+                  connectionId: connection.id,
+                  portfolioId,
+                  externalKey: key,
+                  entryKind: 'trade',
+                  targetId,
+                });
+                importedKind = 'trade';
+              }
+            } else {
+              const targetId = await applyCashTransaction({ userId, portfolioId, cashTx: item.data });
+              await recordSyncEntry({
+                connectionId: connection.id,
+                portfolioId,
+                externalKey: key,
+                entryKind: 'cash',
+                targetId,
+              });
+              if (targetId) importedKind = 'cash';
+            }
+          });
+          seenKeys.add(key);
+          if (importedKind === 'fx') summary.fxImported++;
+          else if (importedKind === 'trade') summary.tradesImported++;
+          else if (importedKind === 'cash') summary.cashTransactionsImported++;
+        } catch (error) {
+          const msg = error instanceof Error ? error.message : String(error);
+          summary.warnings.push(`${key}: ${msg}`);
+          logger.warn(`[IBKR Sync] Skipped entry ${key} for portfolio ${portfolioId}: ${msg}`);
+        }
+      }
+
+      // Reconcile ending cash balances against IBKR's CashReportCurrency only when all entries
+      // succeeded and only for currencies with no transactions recorded after parsed.toDate.
+      if (summary.warnings.length === 0 && parsed.toDate && parsed.cashReportCurrencies.length > 0) {
+        const reportDate = parsed.toDate;
+        const cutoffEnd = new Date(`${reportDate}T23:59:59.999Z`);
+        const [laterInvTx, laterTransfers] = await Promise.all([
+          InvestmentTransaction.findAll({
+            where: { portfolioId, date: { [Op.gt]: cutoffEnd } },
+            attributes: ['settlementCurrencyCode'],
+          }),
+          PortfolioTransfers.findAll({
+            where: {
+              [Op.or]: [{ fromPortfolioId: portfolioId }, { toPortfolioId: portfolioId }],
+              date: { [Op.gt]: reportDate },
+            },
+            attributes: ['currencyCode', 'toCurrencyCode'],
+          }),
+        ]);
+
+        const currenciesWithLaterActivity = new Set<string>();
+        for (const tx of laterInvTx) {
+          if (tx.settlementCurrencyCode) currenciesWithLaterActivity.add(tx.settlementCurrencyCode);
+        }
+        for (const tr of laterTransfers) {
+          if (tr.currencyCode) currenciesWithLaterActivity.add(tr.currencyCode);
+          if (tr.toCurrencyCode) currenciesWithLaterActivity.add(tr.toCurrencyCode);
+        }
+
+        for (const cashReport of parsed.cashReportCurrencies) {
+          if (currenciesWithLaterActivity.has(cashReport.currency)) continue;
+          try {
+            await ensureUserCurrencyConnected({ userId, currencyCode: cashReport.currency });
+            const expected = new Big(cashReport.endingCash);
+            const existingBalance = await PortfolioBalances.findOne({
+              where: { portfolioId, currencyCode: cashReport.currency },
+            });
+            const current = existingBalance ? new Big(existingBalance.availableCash.toDecimalString(10)) : new Big(0);
+            const diff = expected.minus(current);
+
+            if (diff.abs().gt('0.01')) {
+              await directCashTransaction({
+                userId,
+                portfolioId,
+                type: diff.gt(0) ? 'deposit' : 'withdrawal',
+                amount: diff.abs().toFixed(10),
+                currencyCode: cashReport.currency,
+                date: reportDate,
+                description: 'IBKR cash balance reconciliation',
+                isAdjustment: true,
+              });
+              summary.cashBalancesReconciled++;
+            }
+          } catch (error) {
+            summary.warnings.push(
+              `CashReport ${cashReport.currency}: ${error instanceof Error ? error.message : String(error)}`,
+            );
+          }
+        }
+      }
+
+      connection.lastSyncAt = new Date();
+      connection.lastSyncStatus = 'success';
+      connection.lastSyncError = null;
+      connection.lastSyncSummary = summary;
+      await connection.save();
+
+      return {
+        connection: toConnectionInfo(connection),
+        summary,
+      };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      connection.lastSyncAt = new Date();
+      connection.lastSyncStatus = 'error';
+      connection.lastSyncError = message;
+      await connection.save();
+      throw error;
     }
-
-    connection.lastSyncAt = new Date();
-    connection.lastSyncStatus = 'success';
-    connection.lastSyncError = null;
-    connection.lastSyncSummary = summary;
-    await connection.save();
-
-    return {
-      connection: toConnectionInfo(connection),
-      summary,
-    };
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    connection.lastSyncAt = new Date();
-    connection.lastSyncStatus = 'error';
-    connection.lastSyncError = message;
-    await connection.save();
-    throw error;
+  } finally {
+    activeSyncPortfolios.delete(portfolioId);
   }
 }

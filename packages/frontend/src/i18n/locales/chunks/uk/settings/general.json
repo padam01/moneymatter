@@ -230,6 +230,15 @@
         "placeholder": "Оберіть тип платежу",
         "successNotification": "Тип платежу за замовчуванням оновлено",
         "errorNotification": "Не вдалося оновити тип платежу за замовчуванням"
+      },
+      "googleMapsApi": {
+        "label": "Ключ API Google Maps",
+        "description": "Необов'язковий ключ для пошуку адрес і магазинів на гео-фінансовій мапі (якщо порожньо, використовується OpenStreetMap).",
+        "placeholder": "AIza...",
+        "save": "Зберегти",
+        "clear": "Очистити",
+        "savedNotification": "Ключ API Google Maps збережено",
+        "clearedNotification": "Ключ API Google Maps видалено"
       }
     },
     "transactions": {

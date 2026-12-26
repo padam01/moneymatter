@@ -663,9 +663,10 @@ export class EnableBankingProvider extends BaseBankDataProvider {
     const apiClient = new EnableBankingApiClient(credentials);
     const connection = await this.getConnection(connectionId);
     const timezone = await getUserTimezone({ userId: connection.userId });
-    const connectionMetadata = connection.metadata as unknown as EnableBankingMetadata;
+    const connectionMetadata = connection.metadata as unknown as EnableBankingMetadata | null;
     const isOtpHungary =
-      connectionMetadata.bankCountry?.toUpperCase() === 'HU' && connectionMetadata.bankName.toLowerCase().includes('otp');
+      connectionMetadata?.bankCountry?.toUpperCase() === 'HU' &&
+      Boolean(connectionMetadata?.bankName?.toLowerCase().includes('otp'));
 
     // Get all transactions for the date range
     const transactions = await apiClient.getAllTransactions(accountApiUid, {
@@ -699,14 +700,15 @@ export class EnableBankingProvider extends BaseBankDataProvider {
 
       // Get the transaction date using priority-based selection
       const description = deriveNoteFromRaw({ rawTransaction: tx });
+      const otpTimezone = 'Europe/Budapest';
       const inferredEntryReferenceTime = isOtpHungary
-        ? getOtpEntryReferenceTime({ entryReference: tx.entry_reference, timezone })
+        ? getOtpEntryReferenceTime({ entryReference: tx.entry_reference, timezone: otpTimezone })
         : null;
       const transactionDateString = getTransactionDateString({ tx });
       const inferredDateMatchesProviderDate =
         !tx.transaction_date ||
         (inferredEntryReferenceTime &&
-          toZonedDateString({ date: inferredEntryReferenceTime, timezone }) === tx.transaction_date);
+          toZonedDateString({ date: inferredEntryReferenceTime, timezone: otpTimezone }) === tx.transaction_date);
       const transactionDate =
         inferredEntryReferenceTime && inferredDateMatchesProviderDate
           ? inferredEntryReferenceTime
@@ -781,11 +783,11 @@ export class EnableBankingProvider extends BaseBankDataProvider {
           const account = await this.getSystemAccount(systemAccountId);
           const connection = await this.getConnection(connectionId);
           this.validateProviderType(connection);
-          const connectionMetadata = connection.metadata as unknown as EnableBankingMetadata;
+          const connectionMetadata = connection.metadata as unknown as EnableBankingMetadata | null;
           const isOtpHungary =
-            connectionMetadata.bankCountry?.toUpperCase() === 'HU' &&
-            connectionMetadata.bankName.toLowerCase().includes('otp');
-          const timezone = isOtpHungary ? await getUserTimezone({ userId }) : 'UTC';
+            connectionMetadata?.bankCountry?.toUpperCase() === 'HU' &&
+            Boolean(connectionMetadata?.bankName?.toLowerCase().includes('otp'));
+          const timezone = isOtpHungary ? 'Europe/Budapest' : 'UTC';
 
           if (!account.externalId) {
             throw new BadRequestError({ message: t({ key: 'accounts.accountNoExternalIdEnableBanking' }) });

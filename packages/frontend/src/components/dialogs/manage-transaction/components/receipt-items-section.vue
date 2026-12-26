@@ -124,6 +124,7 @@ interface EditableItem {
   discountAmount: number | null;
   showDetails: boolean;
   matchSource?: 'alias' | 'product' | 'new';
+  packageManuallyEdited?: boolean;
 }
 
 const { t } = useI18n();
@@ -245,6 +246,7 @@ const handleRawNameBlur = (item: EditableItem) => {
 };
 
 const handleQuickUnitChange = (item: EditableItem, nextUnit: string) => {
+  item.packageManuallyEdited = true;
   item.unit = nextUnit;
   if (!isCountUnit(nextUnit)) {
     item.packageSize = null;
@@ -252,8 +254,32 @@ const handleQuickUnitChange = (item: EditableItem, nextUnit: string) => {
 };
 
 const applyQuickPackPreset = (item: EditableItem, preset: { size: number; unit: string }) => {
+  item.packageManuallyEdited = true;
   item.packageSize = preset.size;
   item.packageUnit = preset.unit;
+};
+
+const deriveSavedPackage = (item: {
+  unit: string | null;
+  productId: string | null;
+  normalizedQuantity: number | null;
+  quantity: number;
+}): { size: number; unit: string } | null => {
+  const savedProdUnit = item.productId ? productById.value.get(item.productId)?.defaultUnit : null;
+  const hasNormalizedMassVol =
+    Boolean(item.normalizedQuantity && item.normalizedQuantity > 0) &&
+    isCountUnit(item.unit ?? '') &&
+    Boolean(savedProdUnit && savedProdUnit !== 'pcs');
+  if (!hasNormalizedMassVol || item.quantity <= 0) return null;
+  return {
+    size: Number(
+      (
+        (item.normalizedQuantity! / item.quantity) *
+        (savedProdUnit === 'kg' ? 1000 : savedProdUnit === 'l' ? 1000 : 1)
+      ).toFixed(2),
+    ),
+    unit: savedProdUnit === 'kg' ? 'g' : savedProdUnit === 'l' ? 'ml' : 'g',
+  };
 };
 
 const getSelectedProductDefaultUnit = (item: EditableItem): string | null => {
@@ -262,11 +288,18 @@ const getSelectedProductDefaultUnit = (item: EditableItem): string | null => {
 };
 
 watch(
+  () => props.transactionId,
+  () => {
+    selectedAttachmentId.value = '';
+  },
+);
+
+watch(
   attachments,
   (list) => {
     const first = list?.[0];
-    if (first && !selectedAttachmentId.value) {
-      selectedAttachmentId.value = first.id;
+    if (!list?.some((att) => att.id === selectedAttachmentId.value)) {
+      selectedAttachmentId.value = first?.id ?? '';
     }
   },
   { immediate: true },
@@ -275,23 +308,10 @@ watch(
 watch(isDialogOpen, (open) => {
   if (!open) return;
   mismatchWarning.value = null;
-  syncTransaction.value = userSettings.value?.receiptItems?.autoSyncTransactionCategories ?? true;
+  syncTransaction.value = userSettings.value?.receiptItems?.autoSyncTransactionCategories ?? false;
   draftItems.value = (savedItems.value ?? []).map((item) => {
     const parsedFromName = isCountUnit(item.unit ?? '') ? parsePackageFromName(item.rawName) : null;
-    const savedProdUnit = item.productId ? productById.value.get(item.productId)?.defaultUnit : null;
-    const hasNormalizedMassVol =
-      Boolean(item.normalizedQuantity && item.normalizedQuantity > 0) &&
-      isCountUnit(item.unit ?? '') &&
-      Boolean(savedProdUnit && savedProdUnit !== 'pcs');
-    const savedPackageSize =
-      hasNormalizedMassVol && item.quantity > 0
-        ? Number(
-            (
-              (item.normalizedQuantity! / item.quantity) *
-              (savedProdUnit === 'kg' ? 1000 : savedProdUnit === 'l' ? 1000 : 1)
-            ).toFixed(2),
-          )
-        : null;
+    const savedPkg = deriveSavedPackage(item);
     return {
       key: item.id,
       rawName: item.rawName,
@@ -303,23 +323,32 @@ watch(isDialogOpen, (open) => {
       quantity: item.quantity,
       unit: normalizeDisplayUnitKey(item.unit) || 'pcs',
       // Always prefer the saved normalizedQuantity/quantity over regex-parsing rawName (fixes e.g. "3X35G" * 3 -> 105g).
-      packageSize: savedPackageSize ?? parsedFromName?.size ?? null,
-      packageUnit:
-        savedPackageSize !== null
-          ? savedProdUnit === 'kg'
-            ? 'g'
-            : savedProdUnit === 'l'
-              ? 'ml'
-              : 'g'
-          : (parsedFromName?.unit ?? 'g'),
+      packageSize: savedPkg?.size ?? parsedFromName?.size ?? null,
+      packageUnit: savedPkg?.unit ?? parsedFromName?.unit ?? 'g',
       normalizedQuantity: item.normalizedQuantity,
       unitPrice: item.unitPrice,
       totalPrice: item.totalPrice,
       originalTotalPrice: item.originalTotalPrice,
       discountAmount: item.discountAmount,
       showDetails: Boolean(item.discountAmount || item.originalTotalPrice || item.brand),
+      packageManuallyEdited: false,
     };
   });
+});
+
+watch(products, () => {
+  if (!isDialogOpen.value || !products.value?.length) return;
+  const savedById = new Map((savedItems.value ?? []).map((s) => [s.id, s]));
+  for (const draft of draftItems.value) {
+    if (draft.packageManuallyEdited) continue;
+    const saved = savedById.get(draft.key);
+    if (!saved) continue;
+    const savedPkg = deriveSavedPackage(saved);
+    if (savedPkg) {
+      draft.packageSize = savedPkg.size;
+      draft.packageUnit = savedPkg.unit;
+    }
+  }
 });
 
 const addEmptyRow = () => {
@@ -639,11 +668,11 @@ const handleSave = async () => {
                 :placeholder="$t('dialogs.manageTransaction.form.receiptItems.placeholders.quantity')"
                 class="border-input bg-input-background focus:border-ring focus:ring-ring/25 h-9 w-20 [appearance:textfield] rounded-md border px-2 text-right text-sm tabular-nums focus:ring-[3px] focus:outline-hidden [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
               />
-              <select
-                :value="QUICK_UNITS.includes(item.unit as (typeof QUICK_UNITS)[number]) ? item.unit : 'custom'"
-                class="border-input bg-input-background focus:border-ring focus:ring-ring/25 h-9 rounded-md border px-2 text-sm [color-scheme:dark] focus:ring-[3px] focus:outline-hidden"
-                @change="handleQuickUnitChange(item, ($event.target as HTMLSelectElement).value === 'custom' ? '' : ($event.target as HTMLSelectElement).value)"
-              >
+                <select
+                  :value="QUICK_UNITS.includes(item.unit as (typeof QUICK_UNITS)[number]) ? item.unit : 'custom'"
+                  class="border-input bg-input-background focus:border-ring focus:ring-ring/25 h-9 rounded-md border px-2 text-sm dark:[color-scheme:dark] focus:ring-[3px] focus:outline-hidden"
+                  @change="handleQuickUnitChange(item, ($event.target as HTMLSelectElement).value === 'custom' ? '' : ($event.target as HTMLSelectElement).value)"
+                >
                 <option v-for="u in QUICK_UNITS" :key="u" :value="u">{{ formatProductUnit(u, $t) }}</option>
                 <option value="custom">{{ $t('dialogs.manageTransaction.form.receiptItems.customUnit') }}</option>
               </select>
@@ -663,10 +692,12 @@ const handleSave = async () => {
                   min="0"
                   :placeholder="$t('dialogs.manageTransaction.form.receiptItems.placeholders.packSize')"
                   class="border-input bg-input-background focus:border-ring focus:ring-ring/25 h-9 w-20 [appearance:textfield] rounded-md border px-2 text-right text-sm tabular-nums focus:ring-[3px] focus:outline-hidden [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                  @input="item.packageManuallyEdited = true"
                 />
                 <select
                   v-model="item.packageUnit"
-                  class="border-input bg-input-background focus:border-ring focus:ring-ring/25 h-9 rounded-md border px-2 text-sm [color-scheme:dark] focus:ring-[3px] focus:outline-hidden"
+                  class="border-input bg-input-background focus:border-ring focus:ring-ring/25 h-9 rounded-md border px-2 text-sm dark:[color-scheme:dark] focus:ring-[3px] focus:outline-hidden"
+                  @change="item.packageManuallyEdited = true"
                 >
                   <option v-for="pu in PACKAGE_UNITS" :key="pu" :value="pu">{{ pu }}</option>
                 </select>

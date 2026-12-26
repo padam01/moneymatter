@@ -243,11 +243,13 @@ export const getGeoMapReport = async ({
     }
 
     if (tx.payee) {
+      const txNote = (tx.note ?? '').trim().slice(0, 80);
+      const autoCity = !payeeOnline && !payeeLoc ? matchCityFromText(`${tx.payee.name} ${tx.note ?? ''}`) : null;
+      const autoOnline =
+        !payeeOnline && !payeeLoc && !autoCity && isAutoOnlineText(`${tx.payee.name} ${tx.note ?? ''}`);
+
       let row = payeeReviewMap.get(tx.payee.id);
       if (!row) {
-        const autoCity = !payeeOnline && !payeeLoc ? matchCityFromText(`${tx.payee.name} ${tx.note ?? ''}`) : null;
-        const autoOnline =
-          !payeeOnline && !payeeLoc && !autoCity && isAutoOnlineText(`${tx.payee.name} ${tx.note ?? ''}`);
         row = {
           payeeId: tx.payee.id,
           payeeName: tx.payee.name,
@@ -271,9 +273,24 @@ export const getGeoMapReport = async ({
                 : null,
           latitude: payeeLoc?.latitude ?? autoCity?.latitude ?? null,
           longitude: payeeLoc?.longitude ?? autoCity?.longitude ?? null,
-          sampleNote: (tx.note ?? '').trim().slice(0, 80),
+          sampleNote: txNote,
         };
         payeeReviewMap.set(tx.payee.id, row);
+      } else {
+        if (!row.sampleNote && txNote) {
+          row.sampleNote = txNote;
+        }
+        if (row.source === 'unmapped') {
+          if (autoCity) {
+            row.source = 'auto_city';
+            row.cityLabel = autoCity.name;
+            row.latitude = autoCity.latitude;
+            row.longitude = autoCity.longitude;
+          } else if (autoOnline) {
+            row.source = 'auto_online';
+            row.cityLabel = 'Online';
+          }
+        }
       }
       row.txCount += 1;
       row.totalAmount = round2(row.totalAmount + amount);
@@ -432,9 +449,47 @@ export const updateGeoPayeeLocationService = async ({
       }
     : { location: { [Op.is]: null } };
 
-  if (isOnline) {
-    await payee.update({ isOnline: true, defaultLocation: null });
-    if (prevLoc) {
+  return Payees.sequelize!.transaction(async (transaction) => {
+    if (isOnline) {
+      await payee.update({ isOnline: true, defaultLocation: null }, { transaction });
+      if (prevLoc) {
+        await Transactions.update(
+          { location: null },
+          {
+            where: {
+              userId,
+              payeeId: payee.id,
+              deletedAt: null,
+              location: {
+                latitude: prevLoc.latitude,
+                longitude: prevLoc.longitude,
+              },
+            },
+            transaction,
+          },
+        );
+      }
+      return { payeeId: payee.id, isOnline: true, defaultLocation: null };
+    }
+
+    const defaultLocation =
+      latitude !== null && longitude !== null ? { latitude, longitude } : null;
+    await payee.update({ isOnline: false, defaultLocation }, { transaction });
+
+    if (defaultLocation) {
+      await Transactions.update(
+        { location: defaultLocation },
+        {
+          where: {
+            userId,
+            payeeId: payee.id,
+            deletedAt: null,
+            ...sameAsPrevWhere,
+          },
+          transaction,
+        },
+      );
+    } else if (prevLoc) {
       await Transactions.update(
         { location: null },
         {
@@ -447,44 +502,11 @@ export const updateGeoPayeeLocationService = async ({
               longitude: prevLoc.longitude,
             },
           },
+          transaction,
         },
       );
     }
-    return { payeeId: payee.id, isOnline: true, defaultLocation: null };
-  }
 
-  const defaultLocation =
-    latitude !== null && longitude !== null ? { latitude, longitude } : null;
-  await payee.update({ isOnline: false, defaultLocation });
-
-  if (defaultLocation) {
-    await Transactions.update(
-      { location: defaultLocation },
-      {
-        where: {
-          userId,
-          payeeId: payee.id,
-          deletedAt: null,
-          ...sameAsPrevWhere,
-        },
-      },
-    );
-  } else if (prevLoc) {
-    await Transactions.update(
-      { location: null },
-      {
-        where: {
-          userId,
-          payeeId: payee.id,
-          deletedAt: null,
-          location: {
-            latitude: prevLoc.latitude,
-            longitude: prevLoc.longitude,
-          },
-        },
-      },
-    );
-  }
-
-  return { payeeId: payee.id, isOnline: false, defaultLocation };
+    return { payeeId: payee.id, isOnline: false, defaultLocation };
+  });
 };

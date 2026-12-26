@@ -58,9 +58,10 @@ async function extractTextFromPDF({
   buffer: Buffer;
   password?: string;
 }): Promise<TextExtractionResult> {
+  let pdf: Awaited<ReturnType<typeof getDocumentProxy>> | null = null;
   try {
     // Disable eval explicitly: hardens against malicious PDFs (CVE-2024-4367-class).
-    const pdf = await getDocumentProxy(new Uint8Array(buffer), {
+    pdf = await getDocumentProxy(new Uint8Array(buffer), {
       isEvalSupported: false,
       password,
     } as Parameters<typeof getDocumentProxy>[1]);
@@ -110,6 +111,8 @@ async function extractTextFromPDF({
       error: error instanceof Error ? error.message : 'Failed to parse PDF',
       errorCode,
     };
+  } finally {
+    await (pdf as { destroy?: () => Promise<void> } | null)?.destroy?.();
   }
 }
 

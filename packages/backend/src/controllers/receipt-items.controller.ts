@@ -9,7 +9,7 @@ import { API_ERROR_CODES,
 import { recordId } from '@common/lib/zod/custom-types';
 import { createController } from '@controllers/helpers/controller-factory';
 import { streamToResponse } from '@controllers/helpers/stream-to-response';
-import { ForbiddenError } from '@js/errors';
+import { ForbiddenError, ValidationError } from '@js/errors';
 import { getRequestFeatureAccess } from '@middlewares/entitlements';
 import {
   deleteProduct,
@@ -140,10 +140,17 @@ const toStringArray = ({ value }: { value: unknown }): string[] | undefined => {
 const parseDateQuery = ({ value, endOfDay }: { value: string | undefined; endOfDay?: boolean }): Date | undefined => {
   if (!value) return undefined;
   if (endOfDay && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
-    return new Date(`${value}T23:59:59.999Z`);
+    const parsedEnd = new Date(`${value}T23:59:59.999Z`);
+    if (Number.isNaN(parsedEnd.getTime())) {
+      throw new ValidationError({ message: `Invalid date: ${value}` });
+    }
+    return parsedEnd;
   }
   const parsed = new Date(value);
-  return Number.isNaN(parsed.getTime()) ? undefined : parsed;
+  if (Number.isNaN(parsed.getTime())) {
+    throw new ValidationError({ message: `Invalid date: ${value}` });
+  }
+  return parsed;
 };
 
 const listProductsSchema = z.object({

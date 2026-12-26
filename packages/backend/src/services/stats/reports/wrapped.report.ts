@@ -94,6 +94,9 @@ export const getWrappedReport = async ({
           attributes: ['id', 'time'],
           where: {
             time: { [Op.gte]: startInstant, [Op.lte]: endInstant },
+            isPlanned: false,
+            excludeFromStats: false,
+            isBalanceAdjustment: false,
           },
         },
         {

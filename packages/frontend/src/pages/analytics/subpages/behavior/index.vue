@@ -5,6 +5,7 @@ import { Callout } from '@/components/lib/ui/callout';
 import { Card } from '@/components/lib/ui/card';
 import { useFormatCurrency } from '@/composable/formatters';
 import { useWorkHours } from '@/composable/use-work-hours';
+import { areAmountsHidden } from '@/js/helpers/formatters';
 import { ROUTES_NAMES } from '@/routes';
 import type {
   BehaviorHeatmapCell,
@@ -66,6 +67,7 @@ const cellOpacity = (wantAmount: number): number => {
 
 const formatCellAmount = (wantAmount: number): string => {
   if (wantAmount <= 0) return '';
+  if (areAmountsHidden.value) return '••••';
   if (wantAmount < 1000) return `${Math.round(wantAmount)}`;
   return `${Math.round(wantAmount / 1000)}k`;
 };

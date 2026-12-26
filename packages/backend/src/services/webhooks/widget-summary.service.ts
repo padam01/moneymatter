@@ -159,9 +159,11 @@ const loadCurrentBudgetSnapshot = async ({
   });
 
   const assigned = roundAmount(Number(view.header.totalAssigned) || 0, decimals);
+  const planCarriedIn = Number(view.header.totalCarriedIn) || 0;
+  const planLimit = roundAmount(Math.max(0, assigned + planCarriedIn), decimals);
   const spent = roundAmount(Math.abs(Number(view.header.totalActivity) || 0), decimals);
   const remaining = roundAmount(Number(view.header.totalAvailable) || 0, decimals);
-  const usagePct = assigned > 0 ? Math.round((spent / assigned) * 1000) / 10 : 0;
+  const usagePct = planLimit > 0 ? Math.round((spent / planLimit) * 1000) / 10 : spent > 0 ? 100 : 0;
   const readyToAssign = roundAmount(Number(view.pool?.readyToAssign ?? 0) || 0, decimals);
 
   let overspentCount = 0;

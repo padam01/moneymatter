@@ -386,12 +386,7 @@ export const getDataQuality = createController(dataQualitySchema, async ({ user,
     timezone: await requestTimezone({ req }),
   };
   return {
-    data: await cachedStatsReport({
-      report: 'data-quality',
-      userId: user.id,
-      params,
-      load: () => getDataQualityReport(params),
-    }),
+    data: await getDataQualityReport(params),
   };
 });
 

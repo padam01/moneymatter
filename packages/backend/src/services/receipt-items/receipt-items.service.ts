@@ -10,6 +10,7 @@ import { roundMoneyValues } from '@common/lib/currency-precision';
 import { Money } from '@common/types/money';
 import { findOrThrowNotFound } from '@common/utils/find-or-throw-not-found';
 import { t } from '@i18n/index';
+import { NotFoundError } from '@js/errors';
 import { logger } from '@js/utils/logger';
 import Categories from '@models/categories.model';
 import { connection } from '@models/index';
@@ -23,7 +24,7 @@ import { extractReceiptItems } from '@services/document-extraction/extract-recei
 import { getTransactionById } from '@services/transactions/get-by-id';
 import { getUserSettings } from '@services/user-settings/get-user-settings';
 import type { Readable } from 'node:stream';
-import type { Transaction } from 'sequelize';
+import { type Transaction, UniqueConstraintError } from 'sequelize';
 
 import { normalizeOptionalBrand, normalizeProductText } from './normalize-text';
 import { normalizeReceiptItemQuantity } from './normalize-units';
@@ -96,7 +97,7 @@ export async function extractItemsFromAttachment({
 }): Promise<ExtractReceiptItemsResult> {
   const { attachment, stream } = await getAttachmentFile({ userId, id: attachmentId });
   const { tx } = await findOrThrowNotFound({
-    query: getTransactionById({ id: attachment.transactionId, userId, requiredPermission: SHARE_PERMISSIONS.read }),
+    query: getTransactionById({ id: attachment.transactionId, userId, requiredPermission: SHARE_PERMISSIONS.write }),
     message: t({ key: 'attachments.transactionNotFound' }),
   });
 
@@ -222,42 +223,53 @@ async function upsertProductAlias({
     packageSize > 0 &&
     Boolean(packageUnit?.trim());
 
+  const aliasUpdateFields = {
+    productId,
+    rawName,
+    brand,
+    normalizedBrand,
+    ...(hasPackage
+      ? {
+          defaultPackageSize: packageSize,
+          defaultPackageUnit: packageUnit!.trim().toLowerCase(),
+        }
+      : {}),
+  };
+
   const existing = await ProductAliases.findOne({
     where: { userId, normalizedName, payeeId },
     transaction,
   });
 
   if (existing) {
-    await existing.update(
-      {
-        productId,
-        rawName,
-        brand,
-        normalizedBrand,
-        ...(hasPackage
-          ? {
-              defaultPackageSize: packageSize,
-              defaultPackageUnit: packageUnit!.trim().toLowerCase(),
-            }
-          : {}),
-      },
-      { transaction },
-    );
+    await existing.update(aliasUpdateFields, { transaction });
   } else {
-    await ProductAliases.create(
-      {
-        userId,
-        productId,
-        payeeId,
-        rawName,
-        normalizedName,
-        brand,
-        normalizedBrand,
-        defaultPackageSize: hasPackage ? packageSize : null,
-        defaultPackageUnit: hasPackage ? packageUnit!.trim().toLowerCase() : null,
-      },
-      { transaction },
-    );
+    try {
+      await connection.sequelize.transaction({ transaction }, async (savepoint) => {
+        await ProductAliases.create(
+          {
+            userId,
+            productId,
+            payeeId,
+            rawName,
+            normalizedName,
+            brand,
+            normalizedBrand,
+            defaultPackageSize: hasPackage ? packageSize : null,
+            defaultPackageUnit: hasPackage ? packageUnit!.trim().toLowerCase() : null,
+          },
+          { transaction: savepoint },
+        );
+      });
+    } catch (error) {
+      if (!(error instanceof UniqueConstraintError)) throw error;
+      const retried = await ProductAliases.findOne({
+        where: { userId, normalizedName, payeeId },
+        transaction,
+      });
+      if (!retried) throw error;
+      await retried.update(aliasUpdateFields, { transaction });
+    }
   }
 }
 
@@ -278,6 +290,17 @@ export async function saveTransactionReceiptItems({
     query: getTransactionById({ id: transactionId, userId, requiredPermission: SHARE_PERMISSIONS.write }),
     message: t({ key: 'attachments.transactionNotFound' }),
   });
+  const ownerUserId = access.ownerUserId;
+
+  if (attachmentId) {
+    const attachment = await TransactionAttachments.findOne({
+      where: { id: attachmentId, transactionId },
+      attributes: ['id'],
+    });
+    if (!attachment) {
+      throw new NotFoundError({ message: t({ key: 'attachments.notFound' }) });
+    }
+  }
 
   await connection.sequelize.transaction(async (dbTransaction) => {
     await ReceiptItems.destroy({ where: { transactionId }, transaction: dbTransaction });
@@ -293,7 +316,7 @@ export async function saveTransactionReceiptItems({
         rawName,
       });
       const productId = await resolveOrCreateProduct({
-        userId,
+        userId: ownerUserId,
         item,
         inferredDefaultUnit: computedNorm.normalizedUnit,
         transaction: dbTransaction,
@@ -347,7 +370,7 @@ export async function saveTransactionReceiptItems({
 
       await ReceiptItems.create(
         {
-          userId,
+          userId: ownerUserId,
           transactionId,
           attachmentId,
           productId,
@@ -369,7 +392,7 @@ export async function saveTransactionReceiptItems({
 
       if (productId && rawName) {
         await upsertProductAlias({
-          userId,
+          userId: ownerUserId,
           productId,
           payeeId: tx.payeeId ?? null,
           rawName,
