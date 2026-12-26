@@ -51,7 +51,7 @@ const { formatBaseCurrency } = useFormatCurrency();
 const { addSuccessNotification, addErrorNotification } = useNotificationCenter();
 const isMobile = useWindowBreakpoints(CUSTOM_BREAKPOINTS.uiMobile, { wait: 50 });
 
-const { isDialogVisible, dialogProps, isCompactDialog, handleRecordClick, closeDialog } = useManageTransactionDialog();
+const { isDialogVisible, dialogProps, handleRecordClick, closeDialog } = useManageTransactionDialog();
 const { data: userSettings, patchAsync: patchUserSettingsAsync } = useUserSettings();
 const categoriesStore = useCategoriesStore();
 
@@ -899,7 +899,7 @@ const addTagToProduct = async (product: DataQualityProductItem, event: Event) =>
     </template>
 
     <!-- Real transaction detail/edit modal -->
-    <TransactionDetailsModal v-model:open="isDialogVisible" :mobile="isMobile" :is-compact="isCompactDialog">
+    <TransactionDetailsModal v-model:open="isDialogVisible" :mobile="isMobile">
       <ManageTransactionDialogContent v-bind="dialogProps" @close-modal="handleDialogClose" />
     </TransactionDetailsModal>
   </div>

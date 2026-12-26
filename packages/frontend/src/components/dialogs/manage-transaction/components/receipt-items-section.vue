@@ -338,7 +338,9 @@ watch(isDialogOpen, (open) => {
 
 watch(products, () => {
   if (!isDialogOpen.value || !products.value?.length) return;
-  const savedById = new Map((savedItems.value ?? []).map((s) => [s.id, s]));
+  const savedById = new Map<string, NonNullable<typeof savedItems.value>[number]>(
+    (savedItems.value ?? []).map((s) => [String(s.id), s]),
+  );
   for (const draft of draftItems.value) {
     if (draft.packageManuallyEdited) continue;
     const saved = savedById.get(draft.key);
