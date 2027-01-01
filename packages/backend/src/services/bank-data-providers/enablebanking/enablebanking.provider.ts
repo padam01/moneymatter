@@ -12,7 +12,7 @@ import {
 import { getCurrencyDecimals } from '@common/lib/currency-precision';
 import { Money } from '@common/types/money';
 import { toMoneyColumnValue } from '@common/types/money-column';
-import { parseProviderDate, toZonedDateString } from '@common/utils/date';
+import { parseProviderDate } from '@common/utils/date';
 import { t } from '@i18n/index';
 import { BadRequestError, ForbiddenError, NotFoundError, ValidationError } from '@js/errors';
 import { logger } from '@js/utils';
@@ -71,7 +71,7 @@ import { parseBalanceAmount, resolveDailyClosingBalances } from './utils/daily-c
 import { hasDependentRows } from './utils/has-dependent-rows';
 import { generateState, validatePrivateKey, validateState } from './utils/jwt-utils';
 import { generateTransactionHash, getTransactionDateString } from './utils/transaction-hash';
-import { getOtpEntryReferenceTime } from './utils/otp-entry-reference-time';
+import { resolveInferredEntryReferenceTime } from './utils/revolut-entry-reference-time';
 import {
   cleanMerchantName,
   deriveNoteFromRaw,
@@ -669,6 +669,7 @@ export class EnableBankingProvider extends BaseBankDataProvider {
     const isOtpHungary =
       connectionMetadata?.bankCountry?.toUpperCase() === 'HU' &&
       Boolean(connectionMetadata?.bankName?.toLowerCase().includes('otp'));
+    const isRevolut = Boolean(connectionMetadata?.bankName?.toLowerCase().includes('revolut'));
 
     // Get all transactions for the date range
     const transactions = await apiClient.getAllTransactions(accountApiUid, {
@@ -702,21 +703,18 @@ export class EnableBankingProvider extends BaseBankDataProvider {
 
       // Get the transaction date using priority-based selection
       const description = deriveNoteFromRaw({ rawTransaction: tx });
-      const otpTimezone = 'Europe/Budapest';
-      const inferredEntryReferenceTime = isOtpHungary
-        ? getOtpEntryReferenceTime({ entryReference: tx.entry_reference, timezone: otpTimezone })
-        : null;
+      const inferredEntryReferenceTime = resolveInferredEntryReferenceTime({
+        entryReference: tx.entry_reference,
+        rawTransaction: tx,
+        isOtpHungary,
+        isRevolut,
+      });
       const transactionDateString = getTransactionDateString({ tx });
-      const inferredDateMatchesProviderDate =
-        !tx.transaction_date ||
-        (inferredEntryReferenceTime &&
-          toZonedDateString({ date: inferredEntryReferenceTime, timezone: otpTimezone }) === tx.transaction_date);
-      const transactionDate =
-        inferredEntryReferenceTime && inferredDateMatchesProviderDate
-          ? inferredEntryReferenceTime
-          : transactionDateString
-            ? parseProviderDate({ value: transactionDateString, timezone })
-            : new Date();
+      const transactionDate = inferredEntryReferenceTime
+        ? inferredEntryReferenceTime
+        : transactionDateString
+          ? parseProviderDate({ value: transactionDateString, timezone })
+          : new Date();
 
       let amount: Money;
       try {
@@ -738,10 +736,7 @@ export class EnableBankingProvider extends BaseBankDataProvider {
         metadata: {
           // Parsed/extracted fields for easy access
           transactionDate: tx.transaction_date,
-          inferredTransactionDateTime:
-            inferredEntryReferenceTime && inferredDateMatchesProviderDate
-              ? inferredEntryReferenceTime.toISOString()
-              : null,
+          inferredTransactionDateTime: inferredEntryReferenceTime ? inferredEntryReferenceTime.toISOString() : null,
           valueDate: tx.value_date,
           bookingDate: tx.booking_date,
           debtorName: tx.debtor?.name || null,
@@ -789,7 +784,7 @@ export class EnableBankingProvider extends BaseBankDataProvider {
           const isOtpHungary =
             connectionMetadata?.bankCountry?.toUpperCase() === 'HU' &&
             Boolean(connectionMetadata?.bankName?.toLowerCase().includes('otp'));
-          const timezone = isOtpHungary ? 'Europe/Budapest' : 'UTC';
+          const isRevolut = Boolean(connectionMetadata?.bankName?.toLowerCase().includes('revolut'));
 
           if (!account.externalId) {
             throw new BadRequestError({ message: t({ key: 'accounts.accountNoExternalIdEnableBanking' }) });
@@ -1187,8 +1182,12 @@ export class EnableBankingProvider extends BaseBankDataProvider {
             }
           }
 
-          if (isOtpHungary) {
-            const backfilledCount = await this.backfillOtpEntryReferenceTimes({ account, timezone });
+          if (isOtpHungary || isRevolut) {
+            const backfilledCount = await this.backfillEntryReferenceTimes({
+              account,
+              isOtpHungary,
+              isRevolut,
+            });
             updatedCount += backfilledCount;
           }
 
@@ -1245,14 +1244,18 @@ export class EnableBankingProvider extends BaseBankDataProvider {
    *
    * Days whose ladder does not resolve keep the value already stored.
    */
-  /** Backfill purchase timestamps on historical OTP rows already in the ledger. */
-  private async backfillOtpEntryReferenceTimes({
+  /** Backfill purchase timestamps on historical OTP / Revolut rows already in the ledger. */
+  private async backfillEntryReferenceTimes({
     account,
-    timezone,
+    isOtpHungary,
+    isRevolut,
   }: {
     account: Accounts;
-    timezone: string;
+    isOtpHungary: boolean;
+    isRevolut: boolean;
   }): Promise<number> {
+    const checkedFlagKey = isOtpHungary ? 'otpEntryReferenceChecked' : 'revolutEntryReferenceChecked';
+    const providerLabel = isOtpHungary ? 'OTP' : 'Revolut';
     const candidates = await findTransactions({
       planned: 'exclude',
       access: 'unscoped-internal',
@@ -1263,7 +1266,7 @@ export class EnableBankingProvider extends BaseBankDataProvider {
         [Op.and]: [
           Sequelize.literal(`"externalData"->>'entryReference' IS NOT NULL`),
           Sequelize.literal(`"externalData"->>'inferredTransactionDateTime' IS NULL`),
-          Sequelize.literal(`"externalData"->>'otpEntryReferenceChecked' IS NULL`),
+          Sequelize.literal(`"externalData"->>'${checkedFlagKey}' IS NULL`),
         ],
       },
     });
@@ -1275,7 +1278,7 @@ export class EnableBankingProvider extends BaseBankDataProvider {
         transaction.update({
           externalData: {
             ...externalData,
-            otpEntryReferenceChecked: true,
+            [checkedFlagKey]: true,
           },
         });
 
@@ -1285,17 +1288,13 @@ export class EnableBankingProvider extends BaseBankDataProvider {
         continue;
       }
 
-      const inferredDate = getOtpEntryReferenceTime({
+      const inferredDate = resolveInferredEntryReferenceTime({
         entryReference: String(externalData.entryReference ?? ''),
-        timezone,
+        rawTransaction,
+        isOtpHungary,
+        isRevolut,
       });
       if (!inferredDate) {
-        await markChecked();
-        continue;
-      }
-
-      const providerDate = rawTransaction.transaction_date;
-      if (providerDate && toZonedDateString({ date: inferredDate, timezone }) !== providerDate) {
         await markChecked();
         continue;
       }
@@ -1319,7 +1318,7 @@ export class EnableBankingProvider extends BaseBankDataProvider {
         externalData: {
           ...externalData,
           inferredTransactionDateTime: inferredDate.toISOString(),
-          otpEntryReferenceChecked: true,
+          [checkedFlagKey]: true,
         },
       });
       await syncLegsOfMains({ mainIds: [transaction.id] });
@@ -1327,7 +1326,7 @@ export class EnableBankingProvider extends BaseBankDataProvider {
     }
 
     if (updatedCount > 0) {
-      logger.info(`Enable Banking sync: backfilled ${updatedCount} historical OTP transaction times`, {
+      logger.info(`Enable Banking sync: backfilled ${updatedCount} historical ${providerLabel} transaction times`, {
         accountId: account.id,
       });
     }
