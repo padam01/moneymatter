@@ -92,6 +92,7 @@ describe('Enable Banking dedup improvements (E2E)', () => {
     const row = await Transactions.findByPk(id);
     return (row!.externalData ?? {}) as {
       entryReference?: string | null;
+      bookingDate?: string | null;
       rawTransaction?: { status?: string };
     };
   }
@@ -713,7 +714,7 @@ describe('Enable Banking dedup improvements (E2E)', () => {
       });
 
       // Booked re-issue: fresh entry_reference, different text, and no
-      // transaction_date so the date jumps to booking_date three days later.
+      // transaction_date (only booking_date three days later).
       helpers.enablebanking.setFixedTransactions([
         {
           ...CARD_BOOKED,
@@ -732,12 +733,13 @@ describe('Enable Banking dedup improvements (E2E)', () => {
       expect(upgraded.note).toBe('Lunch with Ann');
       expect(upgraded.categoryId).toBe(userCategoryId);
       expect(upgraded.originalId).not.toBe(pendingTx.originalId);
-      // The pending row sat on transaction_date; booking_date appearing must move it.
-      expect(new Date(upgraded.time).toISOString().slice(0, 10)).toBe('2025-01-13');
-      expect(new Date(upgraded.time).getTime()).not.toBe(new Date(pendingTx.time).getTime());
+      // Preserve the pending row's transaction_date instead of jumping to booking_date.
+      expect(new Date(upgraded.time).toISOString().slice(0, 10)).toBe('2025-01-10');
+      expect(new Date(upgraded.time).getTime()).toBe(new Date(pendingTx.time).getTime());
 
       const externalData = await readExternalData({ id: upgraded.id });
       expect(externalData.rawTransaction?.status).toBe('BOOK');
+      expect(externalData.bookingDate).toBe('2025-01-13');
       expect(externalData.entryReference).toBe('booked_ref_001');
     });
 

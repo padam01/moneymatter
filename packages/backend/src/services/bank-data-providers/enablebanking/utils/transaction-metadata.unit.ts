@@ -15,6 +15,7 @@ import {
   isPreBookingRow,
   isPreBookingStatus,
   isRevokedStatus,
+  shouldUpdateTransactionTimeOnSync,
   syncGeneratedNote,
   toEditMergeSide,
   withoutUndefinedValues,
@@ -297,5 +298,73 @@ describe('toEditMergeSide', () => {
     });
 
     expect(result.note).toBeNull();
+  });
+});
+
+describe('shouldUpdateTransactionTimeOnSync', () => {
+  it('preserves pending transaction_date when booked copy omits transaction_date and jumps to booking_date', () => {
+    expect(
+      shouldUpdateTransactionTimeOnSync({
+        existingMeta: { transactionDate: '2026-12-30' },
+        incomingMeta: { bookingDate: '2027-01-01' },
+        bookingDateAppeared: true,
+        pendingBecameBooked: true,
+      }),
+    ).toBe(false);
+  });
+
+  it('preserves pending transaction_date when booked copy overwrites transaction_date with settlement day', () => {
+    expect(
+      shouldUpdateTransactionTimeOnSync({
+        existingMeta: { transactionDate: '2026-12-30' },
+        incomingMeta: { transactionDate: '2027-01-01', bookingDate: '2027-01-01' },
+        bookingDateAppeared: true,
+        pendingBecameBooked: true,
+      }),
+    ).toBe(false);
+  });
+
+  it('preserves existing valueDate when bookingDate appears without a transactionDate', () => {
+    expect(
+      shouldUpdateTransactionTimeOnSync({
+        existingMeta: { valueDate: '2026-12-30' },
+        incomingMeta: { valueDate: '2026-12-30', bookingDate: '2027-01-01' },
+        bookingDateAppeared: true,
+        pendingBecameBooked: true,
+      }),
+    ).toBe(false);
+  });
+
+  it('updates time when transactionDate appears for the first time', () => {
+    expect(
+      shouldUpdateTransactionTimeOnSync({
+        existingMeta: { bookingDate: '2026-12-31' },
+        incomingMeta: { transactionDate: '2026-12-30', bookingDate: '2026-12-31' },
+        bookingDateAppeared: false,
+        pendingBecameBooked: false,
+      }),
+    ).toBe(true);
+  });
+
+  it('updates time when an inferred transaction datetime appears', () => {
+    expect(
+      shouldUpdateTransactionTimeOnSync({
+        existingMeta: { transactionDate: '2026-12-30' },
+        incomingMeta: { transactionDate: '2026-12-30', inferredTransactionDateTime: '2026-12-30T14:22:00.000Z' },
+        bookingDateAppeared: false,
+        pendingBecameBooked: true,
+      }),
+    ).toBe(true);
+  });
+
+  it('updates time on booking/bookingDate if the stored row had no provider date at all', () => {
+    expect(
+      shouldUpdateTransactionTimeOnSync({
+        existingMeta: {},
+        incomingMeta: { bookingDate: '2027-01-01' },
+        bookingDateAppeared: true,
+        pendingBecameBooked: true,
+      }),
+    ).toBe(true);
   });
 });

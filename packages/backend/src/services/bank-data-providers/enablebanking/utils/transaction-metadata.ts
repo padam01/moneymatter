@@ -177,3 +177,31 @@ export function toEditMergeSide({ tx }: { tx: EditMergeSide }): EditMergeSide {
     categorizationMeta: tx.categorizationMeta,
   };
 }
+
+/**
+ * Whether an incoming Enable Banking sync payload should overwrite a stored row's `time`.
+ * Preserves the original purchase/value date when a bank drops `transaction_date` (or
+ * shifts it to the settlement day) upon booking; only updates when a more accurate
+ * transaction timestamp arrives or no provider date was stored yet.
+ */
+export function shouldUpdateTransactionTimeOnSync({
+  existingMeta,
+  incomingMeta,
+  bookingDateAppeared,
+  pendingBecameBooked,
+}: {
+  existingMeta: Record<string, unknown> | null | undefined;
+  incomingMeta: Record<string, unknown> | null | undefined;
+  bookingDateAppeared: boolean;
+  pendingBecameBooked: boolean;
+}): boolean {
+  const inferredTransactionDateTimeAppeared =
+    !existingMeta?.inferredTransactionDateTime && Boolean(incomingMeta?.inferredTransactionDateTime);
+  if (inferredTransactionDateTimeAppeared) return true;
+
+  const transactionDateAppeared = !existingMeta?.transactionDate && Boolean(incomingMeta?.transactionDate);
+  if (transactionDateAppeared) return true;
+
+  const hadNoProviderDate = !existingMeta?.transactionDate && !existingMeta?.valueDate && !existingMeta?.bookingDate;
+  return hadNoProviderDate && (bookingDateAppeared || pendingBecameBooked);
+}

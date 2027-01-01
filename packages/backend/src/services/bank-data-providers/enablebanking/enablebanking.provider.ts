@@ -85,6 +85,7 @@ import {
   isPreBookingStatus,
   isRevokedStatus,
   parseBookingDay,
+  shouldUpdateTransactionTimeOnSync,
   syncGeneratedNote,
   whereNoEntryReference,
   wherePreBookingStatus,
@@ -1049,6 +1050,7 @@ export class EnableBankingProvider extends BaseBankDataProvider {
               const bookingDateAppeared = !existingMeta?.bookingDate && Boolean(tx.metadata?.bookingDate);
               const inferredTransactionDateTimeAppeared =
                 !existingMeta?.inferredTransactionDateTime && Boolean(tx.metadata?.inferredTransactionDateTime);
+              const transactionDateAppeared = !existingMeta?.transactionDate && Boolean(tx.metadata?.transactionDate);
               // A stored pre-booking row must leave the pending pool the moment its
               // booked copy arrives, whichever tier matched it. While it still reads
               // PDNG or HOLD, findExistingTransactionForSync can merge an unrelated
@@ -1065,12 +1067,23 @@ export class EnableBankingProvider extends BaseBankDataProvider {
               // Read before the merge below overwrites the stored payload.
               const storedSyncNote = syncGeneratedNote({ tx: existingTx });
               if (
-                (bookingDateAppeared || inferredTransactionDateTimeAppeared || pendingBecameBooked) &&
+                shouldUpdateTransactionTimeOnSync({
+                  existingMeta,
+                  incomingMeta: tx.metadata,
+                  bookingDateAppeared,
+                  pendingBecameBooked,
+                }) &&
                 existingTx.time.getTime() !== tx.date.getTime()
               ) {
                 updates.time = tx.date;
               }
-              if (bookingDateAppeared || inferredTransactionDateTimeAppeared || updates.originalId || pendingBecameBooked) {
+              if (
+                bookingDateAppeared ||
+                inferredTransactionDateTimeAppeared ||
+                transactionDateAppeared ||
+                updates.originalId ||
+                pendingBecameBooked
+              ) {
                 // Merge, never replace: create-time keys the incoming payload omits
                 // (merchantName, which payee extraction reads) must survive.
                 const mergedExternalData = {
